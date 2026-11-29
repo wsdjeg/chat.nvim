@@ -34,6 +34,7 @@
 | [001](./001-project-scoped-tools.md) | 项目级工具目录(按会话 cwd 发现) | design |
 | [002](./002-mcp2-stateless-client.md) | MCP 2.0 无状态客户端适配(2026-07-28 规范) | design |
 | [003](./003-finish-reason-handling.md) | finish_reason 处理统一与兜底 | partial — 第 1 层兜底已落地 |
+| [007](./007-memory-system-gaps.md) | 记忆系统能力缺口(写回工具 / cwd 作用域 / 自动召回) | draft |
 | [lark-acl-bindings](./lark-acl-bindings.md) | Lark ACL / 多路绑定 / P2P 私聊 | partial — P1–P3 已落地 |
 
 > `lark-acl-bindings.md` 早于编号约定,保留原名(代码注释按此路径引用)。
