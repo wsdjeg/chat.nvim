@@ -296,6 +296,105 @@ function M.authorize_url(opts)
   return s.authorize_url .. '?' .. table.concat(query, '&')
 end
 
+--- Test-only pin for the host platform.
+local platform_override = nil
+
+--- Host platform, used to pick the browser command (internal export for
+--- tests, so the assertions mean the same thing on every CI runner).
+--- @return 'win32'|'mac'|'unix'
+function M._platform()
+  if platform_override then
+    return platform_override
+  end
+  if vim.fn.has('win32') == 1 then
+    return 'win32'
+  elseif vim.fn.has('mac') == 1 then
+    return 'mac'
+  end
+  return 'unix'
+end
+
+--- Pin the platform for tests (nil restores detection).
+--- @param platform? 'win32'|'mac'|'unix'
+function M._set_platform(platform)
+  platform_override = platform
+end
+
+--- Test-only pin for `vim.ui.open`'s own escaping (nil restores detection).
+local ui_escapes_override = nil
+
+--- Whether the running `vim.ui.open` already escapes cmd metacharacters.
+---
+--- 0.12 hands the URL to `cmd.exe /c start` verbatim, so a query string is cut
+--- at the first `&` unless the caller escapes it. master (0.13) added that
+--- escaping inside `vim.ui.open` itself:
+---
+---     elseif open_cmd[1] == 'cmd.exe' and not path:find('[%s"]') then
+---       path = path:gsub('([&|<>^%%!])', '^%1')
+---
+--- Escaping twice is not harmless: `^&` becomes `^^^&`, cmd reads `^^` as one
+--- literal `^` and `^&` as one literal `&`, so the browser receives
+--- `client_id=cli_x^&response_type=code` - the caret leaks into the parameter
+--- value. Hence the version check instead of an unconditional `gsub`.
+--- @return boolean
+function M._ui_open_escapes()
+  if ui_escapes_override ~= nil then
+    return ui_escapes_override
+  end
+  local v = vim.version()
+  -- 0.13 is where the escaping landed; anything older needs ours.
+  return v.major > 0 or v.minor >= 13
+end
+
+--- Pin `vim.ui.open`'s escaping for tests (nil restores detection).
+--- @param value? boolean
+function M._set_ui_open_escapes(value)
+  ui_escapes_override = value
+end
+
+--- Escape `url` for the command line cmd.exe parses (internal export for tests).
+---
+--- `^` is cmd's own escape character, so it has to be doubled *first*.
+--- Escaping `&` before `^` would rewrite the caret that was just inserted
+--- (`^&` -> `^^&`) and turn an escaped `&` into a literal `^` plus an escaped
+--- `&`.
+--- @param url string
+--- @return string
+function M._cmd_escape(url)
+  if type(url) ~= 'string' then
+    return url
+  end
+  return (url:gsub('%^', '^^'):gsub('&', '^&'))
+end
+
+--- The URL to hand to `vim.ui.open`, escaped only when that is needed
+--- (internal export for tests).
+--- @param url string
+--- @param platform 'win32'|'mac'|'unix'
+--- @param ui_escapes boolean Whether `vim.ui.open` escapes on its own
+--- @return string
+function M._ui_open_url(url, platform, ui_escapes)
+  if type(url) ~= 'string' then
+    return url
+  end
+  -- `open` and `xdg-open` receive argv directly: a `^` would reach the browser
+  -- instead of the shell, and corrupt the URL.
+  if platform ~= 'win32' then
+    return url
+  end
+  -- A newer Neovim escapes inside `vim.ui.open`; see `_ui_open_escapes()`.
+  if ui_escapes then
+    return url
+  end
+  -- libuv quotes an argv element that contains whitespace or `"`, and cmd
+  -- treats `&` inside double quotes literally. Escaping there would inject a
+  -- literal `^` into the URL, so leave such paths alone.
+  if url:find('[%s"]') then
+    return url
+  end
+  return M._cmd_escape(url)
+end
+
 --- Spawn command for opening `url`, per platform (internal export for tests).
 ---
 --- The URL MUST travel as a single argv element. Anything that re-parses a
@@ -306,21 +405,15 @@ end
 --- @param platform? 'win32'|'mac'|'unix' Override for tests
 --- @return string[]
 function M._browser_command(url, platform)
-  if not platform then
-    if vim.fn.has('win32') == 1 then
-      platform = 'win32'
-    elseif vim.fn.has('mac') == 1 then
-      platform = 'mac'
-    else
-      platform = 'unix'
-    end
-  end
+  platform = platform or M._platform()
 
   if platform == 'win32' then
     -- `cmd.exe /c start <url>` is the trap: cmd re-parses its arguments and
     -- an unquoted `&` ends the command, so the browser received only
     -- `?client_id=...`. rundll32 gets the URL as one argv element and runs no
-    -- shell at all, so `&`, `%` and `^` stay literal.
+    -- shell at all, so `&`, `%` and `^` stay literal. No escaping here either:
+    -- `_cmd_escape()` is for the shell path, and a literal `^` would show up
+    -- in the browser's address bar.
     return { 'rundll32.exe', 'url.dll,FileProtocolHandler', url }
   elseif platform == 'mac' then
     return { 'open', url }
@@ -336,7 +429,14 @@ function M.open_browser(url)
     -- `vim.ui.open` reports failure by returning (nil, err); it does not raise.
     -- A bare `pcall` therefore calls every failure a success and skips the
     -- fallback below, which is exactly how the truncated URL got through.
-    local ok, handle = pcall(vim.ui.open, url)
+    --
+    -- On Windows 0.12 the URL travels through cmd.exe, which cuts the query at
+    -- the first `&`; `_ui_open_url()` escapes it there and leaves every other
+    -- platform (and newer Neovim) untouched.
+    local ok, handle = pcall(
+      vim.ui.open,
+      M._ui_open_url(url, M._platform(), M._ui_open_escapes())
+    )
     if ok and handle ~= nil then
       return true
     end
@@ -355,7 +455,10 @@ local function oauth_error(res)
   -- error_description = "..." }
   if type(res.error) == 'string' and res.error ~= '' then
     local msg = res.error
-    if type(res.error_description) == 'string' and res.error_description ~= '' then
+    if
+      type(res.error_description) == 'string'
+      and res.error_description ~= ''
+    then
       msg = msg .. ': ' .. res.error_description
     end
     return msg
@@ -385,7 +488,10 @@ end
 --- @return integer|nil jobid
 local function post_token(body, callback)
   if not curl.is_available() then
-    callback(nil, 'curl is not installed or not in PATH. Please install curl first.')
+    callback(
+      nil,
+      'curl is not installed or not in PATH. Please install curl first.'
+    )
     return nil
   end
 
@@ -421,7 +527,10 @@ local function post_token(body, callback)
     end,
     on_exit = function(_, code, signal)
       if signal ~= 0 then
-        finish(nil, string.format('OAuth token request cancelled (signal: %d)', signal))
+        finish(
+          nil,
+          string.format('OAuth token request cancelled (signal: %d)', signal)
+        )
         return
       end
 
@@ -453,8 +562,13 @@ local function post_token(body, callback)
       end
 
       local fields = type(res.data) == 'table' and res.data or res
-      if type(fields.access_token) ~= 'string' or fields.access_token == '' then
-        finish(nil, 'OAuth response carries no access_token: ' .. raw:sub(1, 500))
+      if
+        type(fields.access_token) ~= 'string' or fields.access_token == ''
+      then
+        finish(
+          nil,
+          'OAuth response carries no access_token: ' .. raw:sub(1, 500)
+        )
         return
       end
 
@@ -481,7 +595,9 @@ local function apply(fields)
   -- is in flight would otherwise be handed out already dead.
   state.expires_at = os.time() + (tonumber(fields.expires_in) or 7200) - 300
 
-  if type(fields.refresh_token) == 'string' and fields.refresh_token ~= '' then
+  if
+    type(fields.refresh_token) == 'string' and fields.refresh_token ~= ''
+  then
     state.refresh_token = fields.refresh_token
     local refresh_in = tonumber(fields.refresh_token_expires_in)
     -- 0 means "unknown": `refresh()` then still tries, and a rejected refresh
@@ -579,7 +695,9 @@ function M.refresh(callback)
     return nil
   end
 
-  if state.refresh_expires_at > 0 and os.time() >= state.refresh_expires_at then
+  if
+    state.refresh_expires_at > 0 and os.time() >= state.refresh_expires_at
+  then
     -- Expired refresh token: retrying cannot work, and keeping it around would
     -- hide the real reason behind an "invalid_grant" from the server.
     M.logout()
@@ -685,7 +803,8 @@ function M.login(opts)
   end
 
   log.notify(
-    'Lark authorization: open ' .. url
+    'Lark authorization: open '
+      .. url
       .. ' then paste the code from the redirected URL'
   )
 

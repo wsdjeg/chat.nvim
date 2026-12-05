@@ -44,6 +44,12 @@ function TestLarkUserAuth:setUp()
   job.intercept()
   user_auth.reset()
 
+  -- Both pins decide how the URL reaches `vim.ui.open`; leaving them on
+  -- detection would make the assertions depend on the CI runner's OS and
+  -- Neovim version.
+  user_auth._set_platform(nil)
+  user_auth._set_ui_open_escapes(nil)
+
   self.storage_dir = vim.fn.tempname() .. '_lark_user_auth_test/'
   vim.fn.mkdir(self.storage_dir, 'p')
   config.setup({
@@ -71,6 +77,8 @@ function TestLarkUserAuth:tearDown()
   curl.is_available = self._orig_available
   vim.ui.open = self._orig_ui_open
   vim.fn.jobstart = self._orig_jobstart
+  user_auth._set_platform(nil)
+  user_auth._set_ui_open_escapes(nil)
   job.reset()
   user_auth.reset()
   vim.fn.delete(self.storage_dir, 'rf')
@@ -213,6 +221,46 @@ end
 
 -- ─── opening the consent page ─────────────────────────────
 
+function TestLarkUserAuth:test_cmd_escape_doubles_caret_before_ampersand()
+  -- `^` is cmd's own escape character, so it has to be doubled *first*.
+  -- Escaping `&` before `^` would rewrite the caret that was just inserted
+  -- and turn the separator into a literal `^` followed by a bare `&`.
+  lu.assertEquals(user_auth._cmd_escape('a&b'), 'a^&b')
+  lu.assertEquals(user_auth._cmd_escape('a^b'), 'a^^b')
+  lu.assertEquals(user_auth._cmd_escape('a^&b'), 'a^^^&b')
+  lu.assertEquals(user_auth._cmd_escape('plain'), 'plain')
+end
+
+function TestLarkUserAuth:test_ui_open_url_escapes_only_for_windows_012()
+  local url = 'https://accounts.feishu.cn/x?client_id=a&response_type=code'
+
+  -- 0.12 Windows hands the URL to `cmd.exe /c start`, which cuts it at the
+  -- first `&`: the browser only got `?client_id=...` and the consent page was
+  -- left without redirect_uri, scope and response_type.
+  lu.assertEquals(
+    user_auth._ui_open_url(url, 'win32', false),
+    'https://accounts.feishu.cn/x?client_id=a^&response_type=code'
+  )
+
+  -- 0.13 escapes inside `vim.ui.open` itself; escaping twice yields `^^^&`,
+  -- which cmd collapses to a literal `^` plus a bare `&` - the same truncation
+  -- with a caret leaking into the query.
+  lu.assertEquals(user_auth._ui_open_url(url, 'win32', true), url)
+
+  -- `open` and `xdg-open` receive argv directly, so a `^` would reach the
+  -- browser instead of the shell.
+  lu.assertEquals(user_auth._ui_open_url(url, 'mac', false), url)
+  lu.assertEquals(user_auth._ui_open_url(url, 'unix', false), url)
+end
+
+function TestLarkUserAuth:test_ui_open_url_leaves_quoted_urls_alone()
+  -- libuv quotes an argv element containing whitespace or `"`, and cmd keeps
+  -- `&` literal inside double quotes. Escaping there would inject a `^` into
+  -- the address bar.
+  local url = 'https://accounts.feishu.cn/x?q=a b&response_type=code'
+  lu.assertEquals(user_auth._ui_open_url(url, 'win32', false), url)
+end
+
 function TestLarkUserAuth:test_browser_command_windows_never_goes_through_cmd()
   local url = user_auth.authorize_url()
   local cmd = user_auth._browser_command(url, 'win32')
@@ -227,6 +275,10 @@ function TestLarkUserAuth:test_browser_command_windows_never_goes_through_cmd()
   local line = table.concat(cmd, ' ')
   lu.assertNil(line:find('cmd.exe', 1, true), 'no shell in front of the URL')
   lu.assertNil(line:find('start', 1, true), 'no `start` argument parsing')
+
+  -- rundll32 runs no shell, so the URL must reach it unescaped: a `^` here
+  -- would end up in the browser's address bar.
+  lu.assertNil(cmd[3]:find('^', 1, true), 'no cmd escaping on the spawn path')
 
   -- The parameters that went missing must still be inside that single argv
   -- element, not split across several.
@@ -251,10 +303,12 @@ function TestLarkUserAuth:test_browser_command_keeps_url_whole_on_mac_and_linux(
   end
 end
 
-function TestLarkUserAuth:test_open_browser_uses_vim_ui_open_when_it_works()
+function TestLarkUserAuth:test_open_browser_escapes_for_cmd_on_windows_012()
   local url = 'https://accounts.feishu.cn/x?client_id=a&response_type=code'
   local opened
 
+  user_auth._set_platform('win32')
+  user_auth._set_ui_open_escapes(false)
   vim.ui.open = function(u)
     opened = u
     return { wait = function() end }
@@ -264,12 +318,45 @@ function TestLarkUserAuth:test_open_browser_uses_vim_ui_open_when_it_works()
   end
 
   lu.assertTrue(user_auth.open_browser(url))
-  lu.assertEquals(opened, url)
+  lu.assertEquals(
+    opened,
+    'https://accounts.feishu.cn/x?client_id=a^&response_type=code',
+    'the query has to survive cmd.exe on 0.12'
+  )
+end
+
+function TestLarkUserAuth:test_open_browser_leaves_url_alone_where_no_shell_runs()
+  local url = 'https://accounts.feishu.cn/x?client_id=a&response_type=code'
+
+  for _, case in ipairs({
+    { platform = 'mac', ui_escapes = false },
+    { platform = 'unix', ui_escapes = false },
+    -- 0.13+ escapes inside `vim.ui.open`; a second pass would corrupt it.
+    { platform = 'win32', ui_escapes = true },
+  }) do
+    local opened
+    user_auth._set_platform(case.platform)
+    user_auth._set_ui_open_escapes(case.ui_escapes)
+    vim.ui.open = function(u)
+      opened = u
+      return { wait = function() end }
+    end
+
+    lu.assertTrue(user_auth.open_browser(url))
+    lu.assertEquals(
+      opened,
+      url,
+      case.platform .. ' ui_escapes=' .. tostring(case.ui_escapes)
+    )
+  end
 end
 
 function TestLarkUserAuth:test_open_browser_falls_back_when_ui_open_returns_nil()
   local url = user_auth.authorize_url()
   local started
+
+  user_auth._set_platform('win32')
+  user_auth._set_ui_open_escapes(false)
 
   -- `vim.ui.open` signals failure by returning nil; it does not raise. A bare
   -- `pcall` therefore treated every failure as a success and kept the broken
@@ -284,7 +371,10 @@ function TestLarkUserAuth:test_open_browser_falls_back_when_ui_open_returns_nil(
 
   lu.assertTrue(user_auth.open_browser(url))
   lu.assertNotNil(started, 'the fallback has to run when ui.open reported failure')
+  -- rundll32 runs no shell, so the fallback must receive the raw URL: carrying
+  -- the cmd-level `^` over would put it in the browser's address bar.
   lu.assertEquals(started.cmd[#started.cmd], url, 'the full URL, query intact')
+  lu.assertNil(started.cmd[#started.cmd]:find('^', 1, true), 'unescaped fallback')
   lu.assertTrue(started.opts.detach, 'the browser must not block Neovim')
 end
 
