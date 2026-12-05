@@ -1,11 +1,14 @@
 # chat.nvim
 
-`chat.nvim` is a lightweight, extensible chat plugin for Neovim with AI integration.
-Chat with AI assistants directly in your editor through a clean floating window:
-23 AI providers, a three-tier memory system, 49 built-in tools, the Model Context
-Protocol, IM integrations, and an HTTP API for external access.
+**Your Personal AI Agent, Native to Neovim.**
 
-Full documentation: **<https://nvim.chat>**
+An extensible AI agent runtime built around Neovim. Connect AI models, persistent
+memory, local tools, MCP servers, and messaging platforms — all within one
+unified environment.
+
+23 AI providers · 49 built-in tools · three-tier memory · MCP · 7 IM integrations · built-in HTTP API
+
+[Documentation](https://nvim.chat) · [Installation](https://nvim.chat/getting-started/installation/) · [GitHub Issues](https://github.com/wsdjeg/chat.nvim/issues)
 
 [![Run Tests](https://github.com/wsdjeg/chat.nvim/actions/workflows/test.yml/badge.svg)](https://github.com/wsdjeg/chat.nvim/actions/workflows/test.yml)
 [![GitHub License](https://img.shields.io/github/license/wsdjeg/chat.nvim)](LICENSE)

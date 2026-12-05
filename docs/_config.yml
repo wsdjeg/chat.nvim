@@ -1,6 +1,6 @@
 # Site settings
 title: chat.nvim
-description: A lightweight, extensible chat plugin for Neovim with AI integration
+description: An extensible AI agent runtime for Neovim - AI models, persistent memory, local tools, MCP servers, and messaging platforms in one unified environment
 baseurl: "" # Leave empty for user/organization sites, or use "/repo-name" for project sites
 url: "https://nvim.chat" # Your domain
 

@@ -20,6 +20,68 @@ $nav-child-link-color: $accent-color;
   font-size: 0.95em;
 }
 
+// Hero section (home page)
+.hero {
+  text-align: center;
+  padding: 2.5rem 0 1rem;
+
+  .hero-title {
+    font-size: 2.75rem;
+    line-height: 1.2;
+    font-weight: 700;
+    letter-spacing: -1px;
+    color: $primary-color;
+    margin: 0 0 1rem;
+  }
+
+  .hero-subtitle {
+    font-size: 1.05em;
+    line-height: 1.7;
+    max-width: 46rem;
+    margin: 0 auto 1.75rem;
+    opacity: 0.85;
+  }
+
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    justify-content: center;
+    margin-bottom: 1.25rem;
+
+    .btn {
+      padding: 0.5rem 1.25rem;
+      border-radius: 6px;
+      border: 1px solid $secondary-color;
+      background: $secondary-color;
+      color: #fff;
+      text-decoration: none;
+      transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+
+      &:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+        opacity: 0.92;
+        text-decoration: none;
+      }
+    }
+  }
+
+  .hero-stats {
+    font-size: 0.85em;
+    opacity: 0.75;
+    margin: 0;
+  }
+}
+
+.hero-image {
+  display: block;
+  max-width: 100%;
+  margin: 1.5rem auto 0;
+  border-radius: 8px;
+  border: 1px solid rgba(128, 128, 128, 0.2);
+}
+
 // Feature grid
 .feature-grid {
   display: grid;
@@ -78,5 +140,17 @@ table {
   .feature-grid {
     grid-template-columns: 1fr;
   }
+
+  .hero {
+    .hero-title {
+      font-size: 2rem;
+      letter-spacing: -0.5px;
+    }
+
+    .hero-subtitle {
+      font-size: 1em;
+    }
+  }
 }
+
 

@@ -4,14 +4,45 @@ title: Home
 nav_order: 1
 ---
 
-<p class="fs-9">A lightweight, extensible chat plugin for Neovim with AI integration.</p>
+<div class="hero">
+  <p class="hero-title">Your Personal AI Agent,<br>Native to Neovim.</p>
+  <p class="hero-subtitle">
+    An extensible AI agent runtime built around Neovim. Connect AI models,
+    persistent memory, local tools, MCP servers, and messaging platforms —
+    all within one unified environment.
+  </p>
+  <div class="hero-actions">
+    <a href="./getting-started/installation/" class="btn fs-5">Get Started</a>
+    <a href="https://github.com/wsdjeg/chat.nvim" class="btn fs-5">View on GitHub</a>
+    <a href="https://github.com/wsdjeg/chat.nvim/releases" class="btn fs-5">Releases</a>
+  </div>
+  <p class="hero-stats">
+    23 AI providers · 49 built-in tools · three-tier memory · MCP · 7 IM integrations · built-in HTTP API
+  </p>
+</div>
 
-<p class="fs-6 fw-300">Chat with AI assistants directly in your editor using a clean, floating window interface.</p>
+<img class="hero-image" src="https://github.com/user-attachments/assets/42ea71b2-7b0f-497e-b236-d9ae5a207a8a" alt="chat.nvim">
 
-<p>
-  <a href="https://github.com/wsdjeg/chat.nvim" class="btn fs-5 mb-4 mb-md-0">View on GitHub</a>
-  <a href="https://github.com/wsdjeg/chat.nvim/releases" class="btn fs-5 mb-4 mb-md-0">Releases</a>
-</p>
+---
+
+## 🤔 Why chat.nvim?
+
+<div class="feature-grid">
+  <div class="feature-card">
+    <h3>🤖 An agent, not just a chat box</h3>
+    <p>Reads and writes files, runs Git, greps your codebase, searches the web, and drives build targets — 49 local tools plus any MCP server you plug in.</p>
+  </div>
+
+  <div class="feature-card">
+    <h3>🧠 It remembers you</h3>
+    <p>Working, daily, and long-term memory are extracted from conversations and recalled by priority, so context survives across sessions and restarts.</p>
+  </div>
+
+  <div class="feature-card">
+    <h3>📍 Stays where you work</h3>
+    <p>Lives in your editor with parallel sessions per working directory — and reaches you over Discord, Lark, Slack, Telegram, or a plain HTTP API.</p>
+  </div>
+</div>
 
 ---
 
@@ -22,60 +53,60 @@ nav_order: 1
     <h3>🧠 Three-Tier Memory</h3>
     <p>Working, daily, and long-term memory system with automatic extraction and priority-based retrieval.</p>
   </div>
-  
+
   <div class="feature-card">
-    <h3>🔄 Parallel Sessions</h3>
-    <p>Run multiple conversations with different AI models, each maintaining separate context and settings.</p>
+    <h3>🔥 23 AI Providers</h3>
+    <p>DeepSeek, OpenAI, Anthropic, GitHub Models, Gemini, Ollama, Qwen, Volcengine, Moonshot, and more — with multi-key rotation and automatic failover.</p>
   </div>
-  
-  <div class="feature-card">
-    <h3>🤖 23 AI Providers</h3>
-    <p>Built-in support for DeepSeek, OpenAI, Anthropic, GitHub AI, Gemini, Ollama, and many more AI services.</p>
-  </div>
-  
+
   <div class="feature-card">
     <h3>🛠️ 49 Built-in Tools</h3>
-    <p>File operations, Git integration, web search, memory management, scheduling, user profiles, and extensible custom tools.</p>
+    <p>File operations, Git integration, web search and fetch, email, scheduling, user profiles, plans, plus your own custom tools.</p>
   </div>
-  
+
+  <div class="feature-card">
+    <h3>🔍 Lazy Tool Discovery</h3>
+    <p>Only essential tools are sent with each request; the rest are activated on demand through a built-in catalog, keeping prompts small.</p>
+  </div>
+
+  <div class="feature-card">
+    <h3>🔄 Parallel Sessions</h3>
+    <p>Run multiple conversations with different AI models and working directories, each maintaining separate context and settings.</p>
+  </div>
+
   <div class="feature-card">
     <h3>🔌 MCP Protocol</h3>
     <p>Native Model Context Protocol support for extended tool capabilities via stdio and HTTP transports.</p>
   </div>
-  
+
   <div class="feature-card">
     <h3>💬 IM Integration</h3>
     <p>Connect Discord, Telegram, Slack, Lark, DingTalk, WeCom, and WeChat for remote AI interaction.</p>
   </div>
-  
+
   <div class="feature-card">
     <h3>🌐 HTTP API</h3>
     <p>Built-in HTTP server for receiving external messages with API key authentication.</p>
   </div>
-  
+
   <div class="feature-card">
     <h3>👤 User Profiles</h3>
     <p>Manage user profiles (人物画像) for personalized, context-aware AI assistance with per-user preferences and skills.</p>
   </div>
-  
+
   <div class="feature-card">
     <h3>⏰ Scheduled Tasks</h3>
     <p>Create one-time or recurring scheduled tasks that persist across Neovim restarts and trigger LLM actions.</p>
   </div>
-  
+
   <div class="feature-card">
     <h3>📝 Zettelkasten</h3>
     <p>Note-taking support via zettelkasten.nvim integration for knowledge management.</p>
   </div>
-  
-  <div class="feature-card">
-    <h3>🔍 Picker Integration</h3>
-    <p>Seamless integration with picker.nvim for browsing history and switching providers/models.</p>
-  </div>
-  
+
   <div class="feature-card">
     <h3>⚡ Streaming Responses</h3>
-    <p>Real-time AI responses with cancellation support, RenderMarkdown rendering, and token usage tracking.</p>
+    <p>Real-time AI responses with cancellation support, RenderMarkdown rendering, auto-continuation, and token usage tracking.</p>
   </div>
 </div>
 
@@ -97,7 +128,7 @@ Using [lazy.nvim](https://github.com/folke/lazy.nvim):
 }
 ```
 
-Using [nvim-plug](https://github.com/junegunn/vim-plug):
+Using [nvim-plug](https://github.com/wsdjeg/nvim-plug):
 
 ```lua
 require('plug').add({
@@ -111,8 +142,22 @@ require('plug').add({
 })
 ```
 
-{: .info }
+> **Requires** Neovim 0.9+ and [job.nvim](https://github.com/wsdjeg/job.nvim).
 > See the [Installation Guide](./getting-started/installation/) for detailed setup instructions.
+
+### Configure and run
+
+```lua
+require('chat').setup({
+  provider = 'deepseek',
+  model = 'deepseek-v4-flash',
+  api_key = {
+    deepseek = 'your-deepseek-api-key',
+  },
+})
+```
+
+Then run `:Chat`, type your prompt, and press `<CR>`.
 
 ---
 
