@@ -12,9 +12,12 @@ Read and write Feishu/Lark Bitable (多维表格) records **and fields**.
 ## Prerequisites
 
 - **App scope**: the Lark app needs the `bitable:app` permission
-- **Collaborator**: the bot must be added as a collaborator of the Bitable (or
-  of the containing knowledge space). Without this the API answers
-  `91403` / `1254302`.
+- **Collaborator**: with the default `identity = "tenant"`, the bot must be
+  added as a collaborator of the Bitable (or of the containing knowledge
+  space). Without this the API answers `91403` / `1254302`.
+- **User authorization**: when the bot cannot be added as a collaborator, use
+  `identity = "user"` and authorize the app as yourself once with
+  `:Chat lark auth`. See [Identity](#identity).
 - **Credentials**: `integrations.lark.app_id` and `app_secret` in your config.
   The tool shares the tenant token cache with the Lark IM integration.
 
@@ -62,6 +65,7 @@ require('chat').setup({
 | Parameter    | Type    | Description                                                        |
 | ------------ | ------- | ------------------------------------------------------------------ |
 | `action`     | string  | One of the actions above (default: `list_tables`)                  |
+| `identity`   | string  | Who the request speaks as: `tenant` (default) or `user`. See [Identity](#identity) |
 | `app_token`  | string  | Bitable app token, the `bascn...` segment of the base URL (required) |
 | `table_id`   | string  | Table id (`tbl...`), required for every action except `list_tables` |
 | `record_id`  | string  | Record id (`rec...`), required for `get` / `update` / `delete`     |
@@ -72,6 +76,64 @@ require('chat').setup({
 | `body`       | object  | Raw search body: `filter` / `sort` / `field_names`                 |
 | `page_size`  | integer | Page size, maximum 500                                             |
 | `page_token` | string  | Pagination cursor from a previous page                             |
+
+## Identity
+
+Every action can run as one of two identities:
+
+| `identity`        | Token                 | Reaches                                          |
+| ----------------- | --------------------- | ------------------------------------------------ |
+| `tenant` (default) | `tenant_access_token` | Only bases the **bot** was added to as a collaborator |
+| `user`            | `user_access_token`   | Bases the **authorizing person** can open          |
+
+`tenant` is the default, so a setup that already works keeps working unchanged.
+When a base belongs to you or a colleague and the bot cannot be invited (common
+for personal bases, or when the workspace forbids adding apps), the API answers
+`91403` / `1254302` even though the scope is correct — retry with
+`identity="user"`:
+
+```
+@bitable action="search" app_token="bascnABC123" table_id="tbl1" identity="user"
+```
+
+`user` requires a **one time** authorization, because there is no way to obtain
+a user token from a tool call: the consent page needs a human.
+
+```vim
+:Chat lark auth      " opens the consent page, asks for the code
+:Chat lark status    " shows whether a token is stored and how long it lasts
+:Chat lark logout    " forget the stored authorization
+```
+
+The authorization is stored in `{storage_dir}/integration/lark_user.json` and
+the access token is renewed automatically with the refresh token (2 hours on
+Feishu), so the consent step is not repeated per call or per restart. To paste
+a code you already copied, pass it directly:
+
+```vim
+:Chat lark auth https://localhost/callback?code=abc123
+```
+
+The `redirect_uri` must be registered in the app's *安全设置 → 重定向 URL*;
+override it and the scope with:
+
+```lua
+require('chat').setup({
+  integrations = {
+    lark = {
+      app_id = 'cli_xxxxxxxxxxxx',
+      app_secret = 'xxxxxxxxxxxxxxxx',
+      user = {
+        redirect_uri = 'https://localhost/callback',
+        scope = 'bitable:app offline_access',
+      },
+    },
+  },
+})
+```
+
+`offline_access` is what makes Feishu issue a refresh token — without it the
+consent step would have to be repeated every two hours.
 
 ## Finding the IDs
 
@@ -194,13 +256,20 @@ returns both.
 >   without firing the request — a cancelled write never touches your table
 > - The tenant token is cached and shared with the Lark IM integration; a
 >   single refresh covers both
-> - Reading and writing both need the bot to be a collaborator of the Bitable
+> - The user token is renewed from the stored refresh token, so `identity="user"`
+>   survives a restart without asking you to authorize again
+> - The app secret and the authorization code travel over stdin, never in argv,
+>   where other processes could read them via `ps`
+> - Reading and writing need the bot to be a collaborator of the Bitable, unless
+>   `identity="user"` is used
 
 ## Troubleshooting
 
 | Error              | Cause                                                    |
 | ------------------ | -------------------------------------------------------- |
-| `91403` / `1254302`| The bot is not a collaborator of the Bitable              |
+| `91403` / `1254302`| The bot is not a collaborator of the Bitable. Add the bot, or retry with `identity="user"` |
 | `1254005`          | The app is missing the `bitable:app` scope               |
 | `Invalid JSON`     | Network/proxy returned a non-JSON page (check `log_id`)  |
+| `user_access_token is not available` | No stored authorization — run `:Chat lark auth` |
+| `invalid_grant`    | The refresh token was revoked or expired — run `:Chat lark auth` again |
 

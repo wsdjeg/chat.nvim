@@ -10,11 +10,23 @@ local job = require('job')
 
 local bitable = require('chat.tools.bitable')
 local auth = require('chat.integrations.lark.auth')
+local user_auth = require('chat.integrations.lark.user_auth')
 local async = require('chat.sessions.async')
 
 local TOKEN_JSON = vim.json.encode({
   tenant_access_token = 't-abc123',
   expire = 7200,
+})
+
+local USER_TOKEN_JSON = vim.json.encode({
+  code = 0,
+  data = {
+    access_token = 'u-abc123',
+    refresh_token = 'r-abc123',
+    expires_in = 7200,
+    refresh_token_expires_in = 2592000,
+    scope = 'bitable:app offline_access',
+  },
 })
 
 --- Collect jobs whose command line contains `fragment`.
@@ -39,6 +51,7 @@ function TestBitable:setUp()
   job.reset()
   job.intercept()
   auth.reset()
+  user_auth.reset()
 
   self.storage_dir = vim.fn.tempname() .. '_bitable_test/'
   vim.fn.mkdir(self.storage_dir, 'p')
@@ -63,6 +76,7 @@ function TestBitable:tearDown()
   curl.is_available = self._orig_available
   job.reset()
   auth.reset()
+  user_auth.reset()
   vim.fn.delete(self.storage_dir, 'rf')
 end
 
@@ -553,6 +567,135 @@ function TestBitable:testCancelWhileWaitingForTokenField()
     'cancelled call must not create a field'
   )
   lu.assertNil(received, 'no callback after cancellation')
+end
+
+-- ─── identity ───────────────────────────────────────────
+
+function TestBitable:testUnknownIdentity()
+  local res = call({
+    action = 'list_tables',
+    app_token = 'bascnABC',
+    identity = 'nope',
+  })
+  lu.assertNotNil(res.error)
+  lu.assertStrContains(res.error, 'Unknown identity')
+  lu.assertStrContains(res.error, 'tenant')
+  lu.assertStrContains(res.error, 'user')
+end
+
+function TestBitable:testDefaultIdentityUsesTenantToken()
+  auth._set_token('t-cached')
+  user_auth._set_tokens({ access_token = 'u-cached', refresh_token = 'r-1' })
+
+  call({ action = 'list_tables', app_token = 'bascnABC' })
+
+  local j = first_job('bitable/v1/apps/bascnABC/tables')
+  lu.assertNotNil(j)
+  -- The default must stay the app identity: switching tools to the user token
+  -- silently would break every config that only relies on the bot.
+  lu.assertStrContains(table.concat(j.cmd, ' '), 'Bearer t-cached')
+end
+
+function TestBitable:testUserIdentityUsesUserToken()
+  auth._set_token('t-cached')
+  user_auth._set_tokens({ access_token = 'u-cached', refresh_token = 'r-1' })
+
+  call({
+    action = 'list_tables',
+    app_token = 'bascnABC',
+    identity = 'user',
+  })
+
+  local j = first_job('bitable/v1/apps/bascnABC/tables')
+  lu.assertNotNil(j)
+  -- This is the whole point of the feature: a base the bot was never added to
+  -- is reachable with the authorizing person's permission.
+  lu.assertStrContains(table.concat(j.cmd, ' '), 'Bearer u-cached')
+end
+
+function TestBitable:testUserIdentityColdTokenReturnsHandle()
+  -- A stored authorization whose access token already expired: the refresh is
+  -- asynchronous, so the tool must report a synthetic handle (the session needs
+  -- a handle synchronously, exactly like the tenant cold-token path).
+  user_auth._set_tokens({
+    access_token = 'u-stale',
+    refresh_token = 'r-1',
+    expires_in = -1,
+  })
+
+  local res = call({
+    action = 'list_tables',
+    app_token = 'bascnABC',
+    identity = 'user',
+  })
+
+  lu.assertNil(res.jobid)
+  lu.assertNotNil(res.mcp_tool_call_id)
+  lu.assertTrue(res.mcp_tool_call_id < 0)
+  lu.assertNotNil(first_job('authen/v2/oauth/token'), 'refresh request started')
+  lu.assertNil(first_job('bitable/v1/apps/bascnABC/tables'), 'request waits for the token')
+end
+
+function TestBitable:testUserIdentityNotAuthorizedSurfacesHint()
+  local received
+  local res = tools.call('bitable', {
+    action = 'list_tables',
+    app_token = 'bascnABC',
+    identity = 'user',
+  }, {
+    cwd = self.cwd,
+    callback = function(r)
+      received = r
+    end,
+  })
+
+  lu.assertNotNil(res.mcp_tool_call_id)
+  lu.assertNotNil(received, 'callback fired without a stored authorization')
+  lu.assertNotNil(received.error)
+  -- The hint names the command: without it the user cannot tell a missing
+  -- authorization from a bad app_token.
+  lu.assertStrContains(received.error, ':Chat lark auth')
+  lu.assertEquals(received.mcp_tool_call_id, res.mcp_tool_call_id)
+end
+
+function TestBitable:testUserIdentityRefreshesExpiredToken()
+  auth._set_token('t-cached')
+  user_auth._set_tokens({
+    access_token = 'u-stale',
+    refresh_token = 'r-1',
+    expires_in = -1,
+  })
+
+  local received
+  local res = tools.call('bitable', {
+    action = 'list_tables',
+    app_token = 'bascnABC',
+    identity = 'user',
+  }, {
+    cwd = self.cwd,
+    callback = function(r)
+      received = r
+    end,
+  })
+
+  -- The access token is dead, so the refresh runs first and the request waits.
+  lu.assertNotNil(res.mcp_tool_call_id)
+
+  local token_job, token_id = first_job('authen/v2/oauth/token')
+  lu.assertNotNil(token_job, 'refresh request started')
+  lu.assertEquals(vim.json.decode(token_job.stdin[1]).grant_type, 'refresh_token')
+
+  job.emit_stdout(token_id, { USER_TOKEN_JSON })
+  job.emit_exit(token_id, 0)
+
+  local real_job, real_id = first_job('bitable/v1/apps/bascnABC/tables')
+  lu.assertNotNil(real_job, 'real request started once the token arrived')
+  lu.assertStrContains(table.concat(real_job.cmd, ' '), 'Bearer u-abc123')
+
+  job.emit_stdout(real_id, { vim.json.encode({ code = 0, data = {} }) })
+  job.emit_exit(real_id, 0)
+  lu.assertNotNil(received)
+  lu.assertEquals(received.mcp_tool_call_id, res.mcp_tool_call_id)
 end
 
 -- ─── scheme / info ──────────────────────────────────────

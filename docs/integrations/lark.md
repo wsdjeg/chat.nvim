@@ -170,6 +170,9 @@ list are in [Configuration Reference](#configuration-reference).
 | `integrations.lark.p2p.greeting`   | `string`   | see below     | Text sent when a private chat is opened           |
 | `integrations.lark.p2p.auto_create`| `boolean`  | `true`        | Open a private chat for allowed users on connect  |
 | `integrations.lark.p2p.cwd_root`   | `string`   | first `allowed_path` | Root for per-chat p2p workspaces         |
+| `integrations.lark.user.redirect_uri` | `string` | `'https://localhost/callback'` | Redirect URI of the user authorization, must be registered in the app |
+| `integrations.lark.user.scope`     | `string`   | `'bitable:app offline_access'` | Scope requested for the user authorization |
+| `integrations.lark.user.authorize_url` | `string` | Feishu consent endpoint | Override for tenants exposing the legacy consent page |
 
 Every ACL list accepts an `open_id` (`ou_...`), an email address, or a mobile
 number. `open_id` entries cost zero API calls; email / mobile entries are
@@ -222,6 +225,9 @@ require('chat').setup({
 | Command             | Description                                        |
 | ------------------- | -------------------------------------------------- |
 | `:Chat bridge lark` | Bind the current session to the Lark chat           |
+| `:Chat lark auth`   | Authorize the app as **yourself** (user_access_token); accepts a code/redirect URL as an argument |
+| `:Chat lark status` | Show whether a user authorization is stored and how long it lasts |
+| `:Chat lark logout` | Forget the stored user authorization               |
 | `/allow @user`      | In-chat: grant the mentioned user access (admins)  |
 | `/deny @user`       | In-chat: revoke access from the user (admins)      |
 | `/acl`              | In-chat: reply with the current mode and id lists  |
@@ -481,6 +487,33 @@ the tools you actually use, then release a new version:
 | `bitable`     | `bitable:app`        | [bitable](../tools/bitable.md)         |
 | `lark_sheets` | `sheets:spreadsheet` | [lark_sheets](../tools/lark_sheets.md) |
 | `lark_docx`   | `docx:document`      | [lark_docx](../tools/lark_docx.md)     |
+
+### Two identities
+
+The chat integration always speaks as the **app** (`tenant_access_token`): the
+bot reads and writes only the chats it was added to. A tool call can do the
+same, or speak as **you**:
+
+| Identity           | Token                 | Who it acts as                                       |
+| ------------------ | --------------------- | ---------------------------------------------------- |
+| `tenant` (default) | `tenant_access_token` | The bot. Only documents the bot is a collaborator of |
+| `user`             | `user_access_token`   | The person who ran `:Chat lark auth`                 |
+
+`user` is what makes a personal Bitable reachable when the bot cannot be
+invited as a collaborator (the API answers `91403` / `1254302` otherwise). The
+authorization is stored in `{storage_dir}/integration/lark_user.json` and the
+access token is renewed automatically from the refresh token — `offline_access`
+has to be in the scope for that to work.
+
+```vim
+:Chat lark auth      " consent page -> paste the code from the redirect
+:Chat lark status    " stored? how long does the access/refresh token last
+:Chat lark logout    " forget it
+```
+
+`redirect_uri` must be registered in the app's *安全设置 → 重定向 URL*. Override
+it with `integrations.lark.user.redirect_uri`; the requested permission set is
+`integrations.lark.user.scope`.
 
 ---
 

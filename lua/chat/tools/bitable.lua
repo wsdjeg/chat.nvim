@@ -7,10 +7,20 @@
 -- action from context. `enum` on `action` is used instead of oneOf, because
 -- many models handle oneOf poorly (see get_weather.lua for the same note).
 --
+-- Two identities are supported (`identity`):
+--   * tenant (default): the request speaks as the app. The bot reads and
+--     writes only bases it was explicitly added to as a collaborator.
+--   * user: the request speaks as the person who authorized the app through
+--     `:Chat lark auth` (see integrations/lark/user_auth.lua). This is the
+--     way to reach a base the bot was never invited to.
+--
 -- Prerequisites (worth mentioning to the user when calls fail):
---   * the app needs the `bitable:app` scope
---   * the bot must be added as a collaborator of the Bitable (or of the
---     containing knowledge space), otherwise the API answers 91403/1254302
+--   * the app needs the `bitable:app` scope (both identities)
+--   * tenant identity: the bot must be added as a collaborator of the Bitable
+--     (or of the containing knowledge space), otherwise the API answers
+--     91403/1254302. When that is impossible, retry with identity="user".
+--   * user identity: `:Chat lark auth` must have completed; the refresh token
+--     is renewed automatically afterwards
 --   * `app_token` is the `bascn...` segment of the base URL, not `table_id`
 --     (`tbl...`) and not a wiki `node_token`
 --   * there is no discovery action: the Bitable API has no list-apps endpoint,
@@ -21,8 +31,12 @@ local M = {}
 local curl = require('chat.curl')
 local job = require('job')
 local auth = require('chat.integrations.lark.auth')
+local user_auth = require('chat.integrations.lark.user_auth')
 
 local API_BASE = 'https://open.feishu.cn/open-apis/bitable/v1/apps'
+
+-- Who the request speaks as. Order matters: the first entry is the default.
+local IDENTITIES = { 'tenant', 'user' }
 
 -- Handles handed to the session for requests that first need a token.
 -- Negative ids mirror how MCP tools report asynchronous work: the session
@@ -81,6 +95,28 @@ local FIELD_ACTIONS = {
   create_field = true,
   update_field = true,
 }
+
+--- Resolve the token source for an identity.
+---
+--- auth.lua (tenant) and user_auth.lua (user) expose the same
+--- `(cached, fetch)` contract on purpose, so the request path below does not
+--- branch on identity: only the module and the label differ.
+--- @param identity string 'tenant' or 'user'
+--- @return table { cached: fun(): string|nil, fetch: fun(cb), label: string }
+local function token_source(identity)
+  if identity == 'user' then
+    return {
+      cached = user_auth.cached,
+      fetch = user_auth.ensure,
+      label = 'user_access_token',
+    }
+  end
+  return {
+    cached = auth.cached_token,
+    fetch = auth.fetch_token,
+    label = 'tenant_access_token',
+  }
+end
 
 --- Build the request body for an action; nil when the action has none.
 --- @param action table Tool arguments
@@ -243,7 +279,7 @@ end
 --- @param action table Tool arguments
 --- @param name string Action name
 --- @param body table|nil Request body
---- @param token string tenant_access_token
+--- @param token string tenant_access_token or user_access_token
 --- @param ctx ChatToolContext
 --- @param handle table handle fields to echo back
 --- @return integer|nil jobid
@@ -302,6 +338,7 @@ end
 ---@field body? table Raw search request body
 ---@field page_size? integer Page size (max 500)
 ---@field page_token? string Pagination cursor
+---@field identity? string 'tenant' (app, default) or 'user' (authorized person)
 
 ---@param action ChatToolsBitableAction
 ---@param ctx ChatToolContext
@@ -333,15 +370,28 @@ function M.bitable(action, ctx)
     return { error = body_err }
   end
 
+  local identity = action.identity or 'tenant'
+  if not vim.tbl_contains(IDENTITIES, identity) then
+    return {
+      error = string.format(
+        'Unknown identity: %s. Must be one of: %s.',
+        tostring(identity),
+        table.concat(IDENTITIES, ', ')
+      ),
+    }
+  end
+
   if not curl.is_available() then
     return {
       error = 'curl is not installed or not in PATH. Please install curl first.',
     }
   end
 
+  local source = token_source(identity)
+
   -- Fast path: the token is cached, so the request can start right away and
   -- the caller gets a real jobid (cancel kills the actual curl process).
-  local token = auth.cached_token()
+  local token = source.cached()
   if token then
     -- The exit callback captures this table by reference, so assigning
     -- `handle.jobid` after job.start() is visible when the callback fires.
@@ -380,7 +430,7 @@ function M.bitable(action, ctx)
 
   local handle = { mcp_tool_call_id = handle_id }
 
-  auth.fetch_token(function(new_token, err)
+  source.fetch(function(new_token, err)
     local alive = pending_handles[handle_id]
     pending_handles[handle_id] = nil
     async.unregister_cancel_handler(handle_id)
@@ -390,7 +440,7 @@ function M.bitable(action, ctx)
     end
     if not new_token then
       ctx.callback(vim.tbl_extend('force', handle, {
-        error = err or 'failed to obtain tenant_access_token',
+        error = err or ('failed to obtain ' .. source.label),
       }))
       return
     end
@@ -417,6 +467,14 @@ function M.scheme()
 Read and write Feishu/Lark Bitable (多维表格) records and fields.
 
 ENDPOINT SHAPE: apps/{app_token}/tables/{table_id}/records|fields
+
+IDENTITY (`identity`):
+- "tenant" (default): the request speaks as the app. The bot only sees bases
+  it was added to as a collaborator; anything else answers 91403/1254302.
+- "user": the request speaks as the person who authorized the app through
+  `:Chat lark auth` (user_access_token). Use this when the base belongs to you
+  or a colleague and the bot cannot be added as a collaborator. It needs a one
+  time authorization by the user; the token is renewed automatically.
 
 ACTIONS:
 - list_tables: list the tables of a Bitable (needs app_token)
@@ -477,8 +535,10 @@ Omit body to list records. page_size max 500 — loop with page_token for
 bigger tables.
 
 TROUBLESHOOTING:
-- 91403 / 1254302: the bot is not a collaborator of the Bitable
+- 91403 / 1254302: the bot is not a collaborator of the Bitable. Ask the user
+  to add the bot, OR retry with identity="user" (after `:Chat lark auth`).
 - 1254005: missing bitable:app scope on the app
+- user identity error "not authorized": the user must run `:Chat lark auth`
 ]],
       parameters = {
         type = 'object',
@@ -500,6 +560,11 @@ TROUBLESHOOTING:
               'batch_update',
             },
             description = 'Action to perform (default: "list_tables")',
+          },
+          identity = {
+            type = 'string',
+            enum = { 'tenant', 'user' },
+            description = 'Who the request speaks as: "tenant" (the app/bot, default) or "user" (the authorized person; needs a one time `:Chat lark auth`)',
           },
           app_token = {
             type = 'string',
@@ -573,11 +638,16 @@ function M.info(action, _)
   if arguments.field_id then
     parts[#parts + 1] = 'field=' .. arguments.field_id
   end
+  -- Tenant is the default, so only an explicit user identity is worth showing.
+  if arguments.identity and arguments.identity ~= 'tenant' then
+    parts[#parts + 1] = 'identity=' .. arguments.identity
+  end
   return table.concat(parts, ' ')
 end
 
 -- Internal export for tests.
 M._ROUTES = ROUTES
+M._IDENTITIES = IDENTITIES
 
 return M
 

@@ -116,6 +116,84 @@ vim.api.nvim_create_user_command('Chat', function(opt)
       end, 1000)
       require('chat.log').notify('MCP servers restarting')
     end
+  elseif #opt.fargs > 0 and opt.fargs[1] == 'lark' then
+    -- User-identity authorization for the Lark tools. The tools default to the
+    -- app (tenant) token, which only reaches documents the bot was added to as
+    -- a collaborator; a user token reaches the bases and sheets that belong to
+    -- the authorizing person. The consent flow is inherently interactive, so
+    -- it lives here rather than in a tool call.
+    local user_auth = require('chat.integrations.lark.user_auth')
+    local log = require('chat.log')
+    local subcmd = opt.fargs[2]
+
+    if subcmd == 'auth' then
+      -- `:Chat lark auth <code|redirect-url>` skips the browser + prompt step,
+      -- which is what a re-authorization from an already copied URL needs.
+      local code = opt.fargs[3]
+      local started, err = user_auth.login({
+        code = code,
+        callback = function(ok, cb_err)
+          vim.schedule(function()
+            if ok then
+              log.notify('Lark user authorization stored')
+            else
+              log.notify(
+                'Lark authorization failed: ' .. (cb_err or 'unknown'),
+                'WarningMsg'
+              )
+            end
+          end)
+        end,
+      })
+      if not started then
+        log.notify(
+          'Lark authorization: ' .. (err or 'unknown'),
+          'WarningMsg'
+        )
+      end
+    elseif subcmd == 'status' then
+      local info = user_auth.status()
+      local lines = { 'Lark user authorization' }
+
+      if info.authorized then
+        lines[#lines + 1] = '  state: authorized'
+        if info.has_access_token then
+          lines[#lines + 1] = string.format(
+            '  access token: valid (%d min left)',
+            math.floor(info.expires_in / 60)
+          )
+        else
+          -- Expected between sessions: the next authenticated call renews it
+          -- with the refresh token instead of asking the user again.
+          lines[#lines + 1] = '  access token: expired (renewed on next call)'
+        end
+        if info.refresh_expires_in then
+          lines[#lines + 1] = string.format(
+            '  refresh token: valid (%d days left)',
+            math.floor(info.refresh_expires_in / 86400)
+          )
+        else
+          lines[#lines + 1] = '  refresh token: present'
+        end
+        if info.scope then
+          lines[#lines + 1] = '  scope: ' .. info.scope
+        end
+      else
+        lines[#lines + 1] = '  state: not authorized'
+        lines[#lines + 1] = '  run :Chat lark auth to authorize as yourself'
+      end
+
+      lines[#lines + 1] = '  file: ' .. info.path
+      log.notify(table.concat(lines, '\n'))
+    elseif subcmd == 'logout' then
+      if user_auth.logout() then
+        log.notify('Lark user authorization removed')
+      else
+        log.notify('No stored Lark user authorization', 'WarningMsg')
+      end
+    else
+      log.notify('Usage: :Chat lark auth|status|logout', 'WarningMsg')
+    end
   elseif #opt.fargs > 0 and opt.fargs[1] == 'cd' then
     if #opt.fargs >= 2 then
       local dir = vim.fs.normalize(vim.fn.fnamemodify(opt.fargs[2], ':p'))
@@ -259,6 +337,16 @@ end, {
       })
     end
 
+    if pre_cursor:match('^Chat lark ') then
+      return vim.tbl_filter(function(t)
+        return vim.startswith(t, arglead)
+      end, {
+        'auth',
+        'status',
+        'logout',
+      })
+    end
+
     -- Subcommand completion
     return vim.tbl_filter(function(t)
       return vim.startswith(t, arglead)
@@ -273,6 +361,7 @@ end, {
       'load',
       'share',
       'mcp',
+      'lark',
       'preview',
       'bridge',
       'unbridge',
