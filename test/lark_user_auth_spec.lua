@@ -60,10 +60,17 @@ function TestLarkUserAuth:setUp()
   curl.is_available = function()
     return true
   end
+
+  -- `open_browser` shells out to these; keep the originals so a failing
+  -- assertion cannot leave a stub behind for the next test.
+  self._orig_ui_open = vim.ui.open
+  self._orig_jobstart = vim.fn.jobstart
 end
 
 function TestLarkUserAuth:tearDown()
   curl.is_available = self._orig_available
+  vim.ui.open = self._orig_ui_open
+  vim.fn.jobstart = self._orig_jobstart
   job.reset()
   user_auth.reset()
   vim.fn.delete(self.storage_dir, 'rf')
@@ -202,6 +209,100 @@ function TestLarkUserAuth:test_authorize_url_requires_app_id()
   local url, err = user_auth.authorize_url()
   lu.assertNil(url)
   lu.assertStrContains(err, 'app_id')
+end
+
+-- ─── opening the consent page ─────────────────────────────
+
+function TestLarkUserAuth:test_browser_command_windows_never_goes_through_cmd()
+  local url = user_auth.authorize_url()
+  local cmd = user_auth._browser_command(url, 'win32')
+
+  -- The URL has to be exactly one argv element. `cmd.exe /c start <url>` was
+  -- the bug: cmd re-parses its arguments, an unquoted `&` ends the command,
+  -- and the browser only received `?client_id=...` — every other parameter
+  -- silently disappeared.
+  lu.assertEquals(#cmd, 3)
+  lu.assertEquals(cmd[3], url)
+
+  local line = table.concat(cmd, ' ')
+  lu.assertNil(line:find('cmd.exe', 1, true), 'no shell in front of the URL')
+  lu.assertNil(line:find('start', 1, true), 'no `start` argument parsing')
+
+  -- The parameters that went missing must still be inside that single argv
+  -- element, not split across several.
+  lu.assertStrContains(cmd[3], 'client_id=cli_test_app')
+  lu.assertStrContains(cmd[3], 'redirect_uri=')
+  lu.assertStrContains(cmd[3], 'response_type=code')
+end
+
+function TestLarkUserAuth:test_browser_command_keeps_url_whole_on_mac_and_linux()
+  local url = 'https://accounts.feishu.cn/open-apis/authen/v1/authorize'
+    .. '?client_id=cli_x&redirect_uri=https%3A%2F%2Flocalhost%2Fcallback'
+    .. '&response_type=code'
+
+  lu.assertEquals(user_auth._browser_command(url, 'mac'), { 'open', url })
+  lu.assertEquals(user_auth._browser_command(url, 'unix'), { 'xdg-open', url })
+
+  -- `open` and `xdg-open` receive argv directly, so `&` is literal for them;
+  -- a shell would need quoting here, which is why no string command is used.
+  for _, platform in ipairs({ 'mac', 'unix' }) do
+    local cmd = user_auth._browser_command(url, platform)
+    lu.assertEquals(cmd[#cmd], url)
+  end
+end
+
+function TestLarkUserAuth:test_open_browser_uses_vim_ui_open_when_it_works()
+  local url = 'https://accounts.feishu.cn/x?client_id=a&response_type=code'
+  local opened
+
+  vim.ui.open = function(u)
+    opened = u
+    return { wait = function() end }
+  end
+  vim.fn.jobstart = function()
+    error('fallback must not run when vim.ui.open handled the URL')
+  end
+
+  lu.assertTrue(user_auth.open_browser(url))
+  lu.assertEquals(opened, url)
+end
+
+function TestLarkUserAuth:test_open_browser_falls_back_when_ui_open_returns_nil()
+  local url = user_auth.authorize_url()
+  local started
+
+  -- `vim.ui.open` signals failure by returning nil; it does not raise. A bare
+  -- `pcall` therefore treated every failure as a success and kept the broken
+  -- command path, which is what left the consent page without parameters.
+  vim.ui.open = function()
+    return nil, 'no handler found'
+  end
+  vim.fn.jobstart = function(cmd, opts)
+    started = { cmd = cmd, opts = opts }
+    return 1
+  end
+
+  lu.assertTrue(user_auth.open_browser(url))
+  lu.assertNotNil(started, 'the fallback has to run when ui.open reported failure')
+  lu.assertEquals(started.cmd[#started.cmd], url, 'the full URL, query intact')
+  lu.assertTrue(started.opts.detach, 'the browser must not block Neovim')
+end
+
+function TestLarkUserAuth:test_open_browser_falls_back_when_ui_open_raises()
+  local url = 'https://accounts.feishu.cn/x?client_id=a&response_type=code'
+  local started
+
+  vim.ui.open = function()
+    error('no handler')
+  end
+  vim.fn.jobstart = function(cmd)
+    started = cmd
+    return 1
+  end
+
+  lu.assertTrue(user_auth.open_browser(url))
+  lu.assertNotNil(started)
+  lu.assertEquals(started[#started], url)
 end
 
 -- ─── exchange ─────────────────────────────────────────────

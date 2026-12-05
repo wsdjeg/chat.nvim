@@ -296,27 +296,55 @@ function M.authorize_url(opts)
   return s.authorize_url .. '?' .. table.concat(query, '&')
 end
 
+--- Spawn command for opening `url`, per platform (internal export for tests).
+---
+--- The URL MUST travel as a single argv element. Anything that re-parses a
+--- command line treats `&` as a command separator and cuts the URL at the
+--- first query parameter, which drops `redirect_uri`, `scope` and
+--- `response_type` and leaves the consent page with nothing to work with.
+--- @param url string
+--- @param platform? 'win32'|'mac'|'unix' Override for tests
+--- @return string[]
+function M._browser_command(url, platform)
+  if not platform then
+    if vim.fn.has('win32') == 1 then
+      platform = 'win32'
+    elseif vim.fn.has('mac') == 1 then
+      platform = 'mac'
+    else
+      platform = 'unix'
+    end
+  end
+
+  if platform == 'win32' then
+    -- `cmd.exe /c start <url>` is the trap: cmd re-parses its arguments and
+    -- an unquoted `&` ends the command, so the browser received only
+    -- `?client_id=...`. rundll32 gets the URL as one argv element and runs no
+    -- shell at all, so `&`, `%` and `^` stay literal.
+    return { 'rundll32.exe', 'url.dll,FileProtocolHandler', url }
+  elseif platform == 'mac' then
+    return { 'open', url }
+  end
+  return { 'xdg-open', url }
+end
+
 --- Open a URL in the desktop browser, best effort.
 --- @param url string
 --- @return boolean
 function M.open_browser(url)
   if type(vim.ui.open) == 'function' then
-    local ok = pcall(vim.ui.open, url)
-    if ok then
+    -- `vim.ui.open` reports failure by returning (nil, err); it does not raise.
+    -- A bare `pcall` therefore calls every failure a success and skips the
+    -- fallback below, which is exactly how the truncated URL got through.
+    local ok, handle = pcall(vim.ui.open, url)
+    if ok and handle ~= nil then
       return true
     end
   end
-  local cmd
-  if vim.fn.has('win32') == 1 then
-    cmd = { 'cmd.exe', '/c', 'start', url }
-  elseif vim.fn.has('mac') == 1 then
-    cmd = { 'open', url }
-  else
-    cmd = { 'xdg-open', url }
-  end
+
   -- Detached: the browser must not keep Neovim's job list busy, and its exit
   -- code is irrelevant.
-  return vim.fn.jobstart(cmd, { detach = true }) > 0
+  return vim.fn.jobstart(M._browser_command(url), { detach = true }) > 0
 end
 
 --- Turn an OAuth error response into a message.
