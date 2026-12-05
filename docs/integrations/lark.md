@@ -515,6 +515,16 @@ has to be in the scope for that to work.
 it with `integrations.lark.user.redirect_uri`; the requested permission set is
 `integrations.lark.user.scope`.
 
+Opening the consent page is best effort. The URL is printed to the log either
+way, so the authorization also works on a headless server or on Termux: copy the
+URL elsewhere, consent, and paste the code from the redirect back into the
+prompt. The opener that gets used is chosen by looking it up on `$PATH`, not by
+asking whether `vim.ui.open` exists — that function ships with every Neovim
+0.10+ build and resolves to an `xdg-open` Termux does not have. Android tries
+`termux-open-url` (from `termux-tools`), then
+`am start -a android.intent.action.VIEW`; Linux tries `xdg-open`, then `wslview`
+for WSL images that ship neither.
+
 ---
 
 ## Technical Details

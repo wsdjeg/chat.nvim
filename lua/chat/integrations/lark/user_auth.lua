@@ -299,9 +299,22 @@ end
 --- Test-only pin for the host platform.
 local platform_override = nil
 
+--- Whether Neovim runs on Android, where the desktop openers do not exist.
+---
+--- Termux builds report the `android` feature; other Android packages do not,
+--- so the `PREFIX` directory Termux exports is the second signal.
+--- @return boolean
+local function is_android()
+  if vim.fn.has('android') == 1 then
+    return true
+  end
+  local prefix = vim.env.PREFIX
+  return type(prefix) == 'string' and prefix:find('com.termux', 1, true) ~= nil
+end
+
 --- Host platform, used to pick the browser command (internal export for
 --- tests, so the assertions mean the same thing on every CI runner).
---- @return 'win32'|'mac'|'unix'
+--- @return 'win32'|'mac'|'android'|'unix'
 function M._platform()
   if platform_override then
     return platform_override
@@ -310,14 +323,37 @@ function M._platform()
     return 'win32'
   elseif vim.fn.has('mac') == 1 then
     return 'mac'
+  elseif is_android() then
+    -- Checked before the `unix` fallback: Termux is a unix build with no
+    -- `xdg-open`, which is exactly why it needs its own opener.
+    return 'android'
   end
   return 'unix'
 end
 
 --- Pin the platform for tests (nil restores detection).
---- @param platform? 'win32'|'mac'|'unix'
+--- @param platform? 'win32'|'mac'|'android'|'unix'
 function M._set_platform(platform)
   platform_override = platform
+end
+
+--- Test-only pin for the executable lookup (nil restores `vim.fn.executable`).
+local executable_override = nil
+
+--- Whether `cmd` is installed and reachable on `$PATH`.
+--- @param cmd string
+--- @return integer 1 when found, 0 otherwise
+local function is_executable(cmd)
+  if executable_override then
+    return executable_override(cmd)
+  end
+  return vim.fn.executable(cmd)
+end
+
+--- Pin the executable lookup for tests (nil restores detection).
+--- @param lookup? fun(cmd: string): integer
+function M._set_executable(lookup)
+  executable_override = lookup
 end
 
 --- Test-only pin for `vim.ui.open`'s own escaping (nil restores detection).
@@ -370,15 +406,15 @@ end
 --- The URL to hand to `vim.ui.open`, escaped only when that is needed
 --- (internal export for tests).
 --- @param url string
---- @param platform 'win32'|'mac'|'unix'
+--- @param platform 'win32'|'mac'|'android'|'unix'
 --- @param ui_escapes boolean Whether `vim.ui.open` escapes on its own
 --- @return string
 function M._ui_open_url(url, platform, ui_escapes)
   if type(url) ~= 'string' then
     return url
   end
-  -- `open` and `xdg-open` receive argv directly: a `^` would reach the browser
-  -- instead of the shell, and corrupt the URL.
+  -- `open`, `xdg-open` and `termux-open-url` receive argv directly: a `^` would
+  -- reach the browser instead of the shell, and corrupt the URL.
   if platform ~= 'win32' then
     return url
   end
@@ -395,17 +431,50 @@ function M._ui_open_url(url, platform, ui_escapes)
   return M._cmd_escape(url)
 end
 
+--- Openers to try on Android (internal export for tests).
+---
+--- `termux-open-url` ships with `termux-tools`, which every Termux install has;
+--- plain Android has no such helper, but `/system/bin/am` can start the intent
+--- itself.
+--- @param url string
+--- @return table[] { { cmd, argv-tail }, ... }
+local function android_openers(url)
+  return {
+    { 'termux-open-url', { url } },
+    { 'am', { 'start', '-a', 'android.intent.action.VIEW', '-d', url } },
+  }
+end
+
+--- Openers to try on Linux and WSL (internal export for tests).
+--- @param url string
+--- @return table[] { { cmd, argv-tail }, ... }
+local function unix_openers(url)
+  return {
+    { 'xdg-open', { url } },
+    { 'wslview', { url } },
+  }
+end
+
 --- Spawn command for opening `url`, per platform (internal export for tests).
 ---
 --- The URL MUST travel as a single argv element. Anything that re-parses a
 --- command line treats `&` as a command separator and cuts the URL at the
 --- first query parameter, which drops `redirect_uri`, `scope` and
 --- `response_type` and leaves the consent page with nothing to work with.
+---
+--- The opener is chosen by looking it up on `$PATH`, not by asking whether
+--- `vim.ui.open` exists: that function is present in every Neovim 0.10+ build,
+--- Termux included, where it resolves to an `xdg-open` that was never
+--- installed. Selecting a command that is known to be missing is what made
+--- `:Chat lark auth` silently open nothing on Android.
 --- @param url string
---- @param platform? 'win32'|'mac'|'unix' Override for tests
---- @return string[]
-function M._browser_command(url, platform)
+--- @param platform? 'win32'|'mac'|'android'|'unix' Override for tests
+--- @param executable? fun(cmd: string): integer Lookup override for tests
+--- @return string[]|nil command
+--- @return string|nil err
+function M._browser_command(url, platform, executable)
   platform = platform or M._platform()
+  executable = executable or is_executable
 
   if platform == 'win32' then
     -- `cmd.exe /c start <url>` is the trap: cmd re-parses its arguments and
@@ -418,21 +487,41 @@ function M._browser_command(url, platform)
   elseif platform == 'mac' then
     return { 'open', url }
   end
-  return { 'xdg-open', url }
+
+  local candidates = platform == 'android' and android_openers(url)
+    or unix_openers(url)
+  for _, candidate in ipairs(candidates) do
+    if executable(candidate[1]) == 1 then
+      local cmd = { candidate[1] }
+      vim.list_extend(cmd, candidate[2])
+      return cmd
+    end
+  end
+
+  if platform == 'android' then
+    return nil, 'no Android opener found: install termux-tools '
+      .. '(termux-open-url), or use a browser-extension hand-off'
+  end
+  return nil, 'no browser opener found: install xdg-open '
+    .. '(package xdg-utils) or wslview on WSL'
 end
 
---- Open a URL in the desktop browser, best effort.
+--- Open a URL in the browser, best effort.
+---
+--- A `false` return is not an error: `login()` prints the URL either way, so
+--- the user can copy it by hand on a headless box.
 --- @param url string
---- @return boolean
+--- @return boolean opened
 function M.open_browser(url)
+  -- `vim.ui.open` exists in every Neovim 0.10+ build, Termux included, so its
+  -- *presence* says nothing about whether a browser can be launched; only its
+  -- result does (`(nil, err)` when it finds no handler, never a raise). It
+  -- runs first anyway because a plugin may have overridden it.
+  --
+  -- On Windows 0.12 the URL travels through cmd.exe, which cuts the query at
+  -- the first `&`; `_ui_open_url()` escapes it there and leaves every other
+  -- platform (and newer Neovim) untouched.
   if type(vim.ui.open) == 'function' then
-    -- `vim.ui.open` reports failure by returning (nil, err); it does not raise.
-    -- A bare `pcall` therefore calls every failure a success and skips the
-    -- fallback below, which is exactly how the truncated URL got through.
-    --
-    -- On Windows 0.12 the URL travels through cmd.exe, which cuts the query at
-    -- the first `&`; `_ui_open_url()` escapes it there and leaves every other
-    -- platform (and newer Neovim) untouched.
     local ok, handle = pcall(
       vim.ui.open,
       M._ui_open_url(url, M._platform(), M._ui_open_escapes())
@@ -442,9 +531,17 @@ function M.open_browser(url)
     end
   end
 
+  local cmd = M._browser_command(url)
+  if not cmd then
+    -- Starting a job for a missing binary only yields exit code 127 after the
+    -- job is already detached, i.e. it reports success and opens nothing.
+    -- Returning false here is what the caller can act on.
+    return false
+  end
+
   -- Detached: the browser must not keep Neovim's job list busy, and its exit
   -- code is irrelevant.
-  return vim.fn.jobstart(M._browser_command(url), { detach = true }) > 0
+  return vim.fn.jobstart(cmd, { detach = true }) > 0
 end
 
 --- Turn an OAuth error response into a message.
@@ -798,8 +895,14 @@ function M.login(opts)
     return nil, err
   end
 
+  -- The notify below always carries the URL, so `open_browser` failing is not
+  -- fatal: on a headless box (or a Termux without an opener) the user still
+  -- gets something to copy.
   if opts.open ~= false then
-    M.open_browser(url)
+    if not M.open_browser(url) then
+      log.warn('[Lark] Could not open a browser automatically; open the URL '
+        .. 'below by hand.')
+    end
   end
 
   log.notify(

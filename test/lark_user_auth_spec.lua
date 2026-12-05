@@ -6,6 +6,7 @@ local lu = require('luaunit')
 local job = require('job')
 local config = require('chat.config')
 local curl = require('chat.curl')
+local log = require('chat.log')
 
 local user_auth = require('chat.integrations.lark.user_auth')
 
@@ -50,6 +51,14 @@ function TestLarkUserAuth:setUp()
   user_auth._set_platform(nil)
   user_auth._set_ui_open_escapes(nil)
 
+  -- Which opener exists is a property of the machine, not of the code:
+  -- Termux has no `xdg-open`, and no desktop runner has `termux-open-url`.
+  -- Pinning the lookup keeps every assertion true on all of them.
+  self._executables = { ['xdg-open'] = 1, wslview = 1 }
+  user_auth._set_executable(function(cmd)
+    return self._executables[cmd] or 0
+  end)
+
   self.storage_dir = vim.fn.tempname() .. '_lark_user_auth_test/'
   vim.fn.mkdir(self.storage_dir, 'p')
   config.setup({
@@ -71,14 +80,17 @@ function TestLarkUserAuth:setUp()
   -- assertion cannot leave a stub behind for the next test.
   self._orig_ui_open = vim.ui.open
   self._orig_jobstart = vim.fn.jobstart
+  self._orig_notify = log.notify
 end
 
 function TestLarkUserAuth:tearDown()
   curl.is_available = self._orig_available
   vim.ui.open = self._orig_ui_open
   vim.fn.jobstart = self._orig_jobstart
+  log.notify = self._orig_notify
   user_auth._set_platform(nil)
   user_auth._set_ui_open_escapes(nil)
+  user_auth._set_executable(nil)
   job.reset()
   user_auth.reset()
   vim.fn.delete(self.storage_dir, 'rf')
@@ -247,10 +259,11 @@ function TestLarkUserAuth:test_ui_open_url_escapes_only_for_windows_012()
   -- with a caret leaking into the query.
   lu.assertEquals(user_auth._ui_open_url(url, 'win32', true), url)
 
-  -- `open` and `xdg-open` receive argv directly, so a `^` would reach the
-  -- browser instead of the shell.
+  -- `open`, `xdg-open` and `termux-open-url` receive argv directly, so a `^`
+  -- would reach the browser instead of the shell.
   lu.assertEquals(user_auth._ui_open_url(url, 'mac', false), url)
   lu.assertEquals(user_auth._ui_open_url(url, 'unix', false), url)
+  lu.assertEquals(user_auth._ui_open_url(url, 'android', false), url)
 end
 
 function TestLarkUserAuth:test_ui_open_url_leaves_quoted_urls_alone()
@@ -301,6 +314,73 @@ function TestLarkUserAuth:test_browser_command_keeps_url_whole_on_mac_and_linux(
     local cmd = user_auth._browser_command(url, platform)
     lu.assertEquals(cmd[#cmd], url)
   end
+end
+
+function TestLarkUserAuth:test_browser_command_android_never_selected_xdg_open()
+  local url = 'https://accounts.feishu.cn/x?client_id=a&response_type=code'
+  self._executables = { ['termux-open-url'] = 1, am = 1 }
+
+  local cmd, err = user_auth._browser_command(url, 'android')
+  lu.assertNil(err)
+  -- `termux-open-url` (termux-tools) is present in every Termux install; it is
+  -- tried before the raw `am` intent form.
+  lu.assertEquals(cmd, { 'termux-open-url', url })
+  lu.assertNil(
+    table.concat(cmd, ' '):find('xdg-open', 1, true),
+    'xdg-open does not exist on Android'
+  )
+end
+
+function TestLarkUserAuth:test_browser_command_android_falls_back_to_am()
+  local url = 'https://accounts.feishu.cn/x?code=1'
+  -- Plain Android has no termux-tools, but `/system/bin/am` can start the
+  -- intent itself. The URL still has to be a single argv element.
+  self._executables = { am = 1 }
+
+  local cmd = user_auth._browser_command(url, 'android')
+  lu.assertEquals(cmd[1], 'am')
+  lu.assertEquals(cmd[#cmd], url, 'the URL stays one argv element')
+  lu.assertStrContains(table.concat(cmd, ' '), 'android.intent.action.VIEW')
+end
+
+function TestLarkUserAuth:test_browser_command_unix_falls_back_to_wslview()
+  local url = 'https://accounts.feishu.cn/x?code=1'
+  -- WSL images often ship no `xdg-open`; `wslview` opens the Windows browser.
+  self._executables = { wslview = 1 }
+
+  lu.assertEquals(
+    user_auth._browser_command(url, 'unix'),
+    { 'wslview', url }
+  )
+end
+
+function TestLarkUserAuth:test_browser_command_reports_missing_opener()
+  local url = 'https://accounts.feishu.cn/x?code=1'
+  self._executables = {}
+
+  local cmd, err = user_auth._browser_command(url, 'android')
+  lu.assertNil(cmd)
+  lu.assertStrContains(err, 'termux-open-url')
+
+  local cmd2, err2 = user_auth._browser_command(url, 'unix')
+  lu.assertNil(cmd2)
+  lu.assertStrContains(err2, 'xdg-open')
+end
+
+function TestLarkUserAuth:test_platform_detects_termux_through_prefix()
+  if vim.fn.has('win32') == 1 or vim.fn.has('mac') == 1 then
+    -- Those platforms short-circuit before the Android check.
+    return
+  end
+
+  local original = vim.env.PREFIX
+  -- Only Termux publishes `has('android')`; any other Android package - and a
+  -- Linux runner - is identified by the PREFIX Termux exports.
+  vim.env.PREFIX = '/data/data/com.termux/files/usr'
+  local platform = user_auth._platform()
+  vim.env.PREFIX = original
+
+  lu.assertEquals(platform, 'android')
 end
 
 function TestLarkUserAuth:test_open_browser_escapes_for_cmd_on_windows_012()
@@ -382,6 +462,9 @@ function TestLarkUserAuth:test_open_browser_falls_back_when_ui_open_raises()
   local url = 'https://accounts.feishu.cn/x?client_id=a&response_type=code'
   local started
 
+  -- The platform has to be pinned: the fallback now resolves its opener on
+  -- `$PATH`, and detection on a Termux CI box would pick `am` instead.
+  user_auth._set_platform('unix')
   vim.ui.open = function()
     error('no handler')
   end
@@ -393,6 +476,47 @@ function TestLarkUserAuth:test_open_browser_falls_back_when_ui_open_raises()
   lu.assertTrue(user_auth.open_browser(url))
   lu.assertNotNil(started)
   lu.assertEquals(started[#started], url)
+end
+
+function TestLarkUserAuth:test_open_browser_reports_no_opener_instead_of_spawning_it()
+  local url = 'https://accounts.feishu.cn/x?client_id=a&response_type=code'
+
+  -- The Termux case: `vim.ui.open` exists in every 0.10+ build and resolves to
+  -- `xdg-open`, which was never installed. Asking whether the *function* is
+  -- there therefore said nothing; the old fallback then spawned the same
+  -- missing binary and `detach` hid the exit code 127.
+  self._executables = {}
+  user_auth._set_platform('android')
+  vim.ui.open = function()
+    return nil, 'no handler'
+  end
+  vim.fn.jobstart = function()
+    error('a missing opener must not be spawned')
+  end
+
+  lu.assertFalse(
+    user_auth.open_browser(url),
+    'a failed launch has to surface as false, not as a detached job'
+  )
+end
+
+function TestLarkUserAuth:test_open_browser_uses_android_opener_when_ui_open_fails()
+  local url = 'https://accounts.feishu.cn/x?client_id=a&response_type=code'
+  local started
+
+  user_auth._set_platform('android')
+  self._executables = { ['termux-open-url'] = 1 }
+  vim.ui.open = function()
+    return nil, 'no handler'
+  end
+  vim.fn.jobstart = function(cmd, opts)
+    started = { cmd = cmd, opts = opts }
+    return 1
+  end
+
+  lu.assertTrue(user_auth.open_browser(url))
+  lu.assertEquals(started.cmd, { 'termux-open-url', url })
+  lu.assertTrue(started.opts.detach, 'the browser must not block Neovim')
 end
 
 -- ─── exchange ─────────────────────────────────────────────
@@ -699,6 +823,47 @@ function TestLarkUserAuth:test_login_without_credentials()
   local started, err = user_auth.login({ open = false })
   lu.assertNil(started)
   lu.assertStrContains(err, 'app_id')
+end
+
+function TestLarkUserAuth:test_login_still_shows_the_url_without_a_browser()
+  local url_shown
+
+  -- A headless box (or a Termux without an opener) cannot launch a browser.
+  -- The URL has to reach the user anyway: pasting it elsewhere is the whole
+  -- fallback, so a failed `open_browser` must not abort the authorization.
+  self._executables = {}
+  user_auth._set_platform('android')
+  vim.ui.open = function()
+    return nil, 'no handler'
+  end
+  vim.fn.jobstart = function()
+    error('no opener to start')
+  end
+  log.notify = function(msg)
+    url_shown = msg
+  end
+
+  local orig_input = vim.ui.input
+  local captured
+  vim.ui.input = function(_, on_input)
+    if on_input then
+      on_input(nil)
+    end
+  end
+
+  local started = user_auth.login({
+    callback = function(ok, err)
+      captured = { ok = ok, err = err }
+    end,
+  })
+
+  vim.ui.input = orig_input
+
+  lu.assertTrue(started)
+  lu.assertStrContains(url_shown, 'https://accounts.feishu.cn')
+  lu.assertStrContains(url_shown, 'client_id=cli_test_app')
+  -- No opener means no exchange: the user cancelled instead.
+  lu.assertStrContains(captured.err, 'cancelled')
 end
 
 function TestLarkUserAuth:test_status_reports_path()
