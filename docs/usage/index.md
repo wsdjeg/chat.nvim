@@ -37,6 +37,9 @@ chat.nvim provides several commands to manage your AI conversations. The main co
 | `:Chat preview`       | Open HTML preview of current session in browser     |
 | `:Chat bridge <platform>` | Bind current session to external platform        |
 | `:Chat unbridge [platform...]` | Unbind integrations (no argument unbinds all) |
+| `:Chat weixin login`  | Sign in to personal WeChat by scanning a QR code    |
+| `:Chat weixin status` | Show WeChat login, polling state and credential file |
+| `:Chat weixin logout` | Log out and clear stored WeChat credentials         |
 
 ---
 

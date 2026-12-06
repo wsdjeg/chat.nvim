@@ -42,6 +42,19 @@ local function is_login_fresh()
 end
 
 --------------------------------------------------
+-- Check if a QR code is still pending
+-- True from the moment the flow starts until the QR is confirmed or expires.
+-- `started_at` is only stamped once the QR image arrives, so a flow that is
+-- still fetching its QR (started_at == nil) counts as in progress too.
+--------------------------------------------------
+local function in_progress()
+  if login_state.status ~= 'wait' and login_state.status ~= 'scaned' then
+    return false
+  end
+  return login_state.started_at == nil or is_login_fresh()
+end
+
+--------------------------------------------------
 -- Display QR code as ASCII art
 --------------------------------------------------
 local qr_buf = -1
@@ -417,6 +430,9 @@ function M.get_state()
     started_at = login_state.started_at,
     status = login_state.status,
     is_fresh = is_login_fresh(),
+    -- A QR is on screen and still scannable; the command layer uses this to
+    -- refuse starting a second flow while one is pending.
+    in_progress = in_progress(),
   }
 
   -- Include login result when confirmed

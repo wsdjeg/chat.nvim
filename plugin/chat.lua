@@ -194,6 +194,44 @@ vim.api.nvim_create_user_command('Chat', function(opt)
     else
       log.notify('Usage: :Chat lark auth|status|logout', 'WarningMsg')
     end
+  elseif #opt.fargs > 0 and opt.fargs[1] == 'weixin' then
+    -- Personal WeChat sign-in. Login is a QR-code handshake that has to run
+    -- inside the editor (the QR is drawn in a floating window), so it belongs
+    -- in a user command rather than a tool call.
+    local weixin = require('chat.integrations.weixin')
+    local log = require('chat.log')
+    local subcmd = opt.fargs[2]
+
+    if subcmd == 'login' then
+      -- The facade answers `(started, err)`; the outcome of an accepted
+      -- attempt arrives later through the callback, which needs vim.schedule:
+      -- it runs from a job callback and must not touch notify directly.
+      local started, err = weixin.login(function(result, login_err)
+        vim.schedule(function()
+          if login_err then
+            log.notify(
+              'Weixin login failed: ' .. login_err,
+              'WarningMsg'
+            )
+          elseif result then
+            log.notify('Weixin logged in as ' .. (result.account_id or '?'))
+          end
+        end)
+      end)
+      if not started then
+        log.notify('Weixin login: ' .. (err or 'unknown'), 'WarningMsg')
+      end
+    elseif subcmd == 'status' then
+      log.notify(weixin.status())
+    elseif subcmd == 'logout' then
+      if weixin.logout() then
+        log.notify('Weixin logged out, credentials cleared')
+      else
+        log.notify('Weixin was not logged in', 'WarningMsg')
+      end
+    else
+      log.notify('Usage: :Chat weixin login|status|logout', 'WarningMsg')
+    end
   elseif #opt.fargs > 0 and opt.fargs[1] == 'cd' then
     if #opt.fargs >= 2 then
       local dir = vim.fs.normalize(vim.fn.fnamemodify(opt.fargs[2], ':p'))
@@ -347,6 +385,16 @@ end, {
       })
     end
 
+    if pre_cursor:match('^Chat weixin ') then
+      return vim.tbl_filter(function(t)
+        return vim.startswith(t, arglead)
+      end, {
+        'login',
+        'status',
+        'logout',
+      })
+    end
+
     -- Subcommand completion
     return vim.tbl_filter(function(t)
       return vim.startswith(t, arglead)
@@ -362,6 +410,7 @@ end, {
       'share',
       'mcp',
       'lark',
+      'weixin',
       'preview',
       'bridge',
       'unbridge',

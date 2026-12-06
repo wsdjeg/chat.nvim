@@ -531,14 +531,28 @@ local Login = require('chat.integrations.weixin.login')
 
 --------------------------------------------------
 -- Public API: Start QR code login
+--
+-- Returns `(started, err)` so the command layer can report a refusal instead
+-- of silently doing nothing:
+--   true   QR flow started; the outcome arrives through `callback`
+--   false  refused (a QR is already pending) or the request never started
 --------------------------------------------------
 function M.login(callback)
+  local login_state = Login.get_state()
+  if login_state.in_progress then
+    return false, 'a login is already in progress, scan the QR code on screen'
+  end
+
   log.info('[Weixin] Starting QR code login...')
 
-  Login.start_qr_login({
+  local jobid = Login.start_qr_login({
     callback = function(result, err)
       if err then
         log.error('[Weixin] Login failed: ' .. err)
+        -- Reset the flow. A failed fetch leaves `status` at "wait" with no
+        -- started_at, which in_progress() would read as pending forever and
+        -- block every later login attempt.
+        Login.clear()
         if callback then
           callback(nil, err)
         end
@@ -593,6 +607,14 @@ function M.login(callback)
       })
     end,
   })
+
+  if not jobid or jobid <= 0 then
+    Login.clear()
+    log.error('[Weixin] Failed to request the QR code')
+    return false, 'failed to request the QR code'
+  end
+
+  return true
 end
 
 --------------------------------------------------
@@ -603,13 +625,87 @@ function M.get_login_state()
 end
 
 --------------------------------------------------
+-- Public API: Human-readable status (used by `:Chat weixin status`)
+--
+-- One string, so the command layer stays a single `log.notify` call and the
+-- wording is testable without driving a user command.
+--------------------------------------------------
+function M.status()
+  local info = State.get_info()
+  local login = Login.get_state()
+  local lines = { 'Weixin (personal WeChat)' }
+
+  if info.has_credentials then
+    lines[#lines + 1] = '  state: connected'
+    if info.account_id then
+      lines[#lines + 1] = '  account: ' .. info.account_id
+    end
+    local polling = 'idle'
+    if not info.is_running then
+      polling = 'stopped'
+    elseif info.is_polling then
+      polling = 'running'
+    end
+    lines[#lines + 1] = '  polling: ' .. polling
+  else
+    lines[#lines + 1] = '  state: not logged in'
+    if login.in_progress then
+      if login.status == 'scaned' then
+        lines[#lines + 1] = '  qr: scanned, waiting for confirmation'
+      else
+        lines[#lines + 1] = '  qr: waiting for scan'
+      end
+    end
+    lines[#lines + 1] = '  run :Chat weixin login to sign in'
+  end
+
+  if info.session then
+    lines[#lines + 1] = '  session: ' .. info.session
+  end
+  if info.context_token_count > 0 then
+    lines[#lines + 1] = string.format(
+      '  conversations cached: %d',
+      info.context_token_count
+    )
+  end
+  if info.last_from_user_id then
+    lines[#lines + 1] = '  last sender: ' .. info.last_from_user_id
+  end
+  lines[#lines + 1] = '  file: ' .. info.path
+
+  return table.concat(lines, '\n')
+end
+
+--------------------------------------------------
 -- Public API: Logout
+--
+-- Returns whether there was anything to log out from, so `:Chat weixin
+-- logout` can say "was not logged in" instead of claiming success.
 --------------------------------------------------
 function M.logout()
+  local had_credentials = State.has_credentials()
+
   M.disconnect()
+
+  -- Drop queued messages: without credentials every send would fail
+  local dropped = #message_queue
+  message_queue = {}
+  send_jobid = -1
+  if dropped > 0 then
+    log.info(
+      string.format('[Weixin] Logout dropped %d queued message(s)', dropped)
+    )
+  end
+
   State.clear()
   Api.clear_credentials()
+
+  -- Drop any pending QR flow so a stale code cannot be confirmed afterwards
+  Login.clear()
+  Login.close_qrcode()
+
   log.info('[Weixin] Logged out, credentials cleared')
+  return had_credentials
 end
 
 return M

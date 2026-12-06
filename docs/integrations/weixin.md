@@ -35,17 +35,16 @@ Weixin integration for personal WeChat accounts via QR code login.
 
 ### 1. First-Time Login
 
-Run the following Lua command in Neovim:
-
 ```vim
-:lua require('chat.integrations.weixin').login()
+:Chat weixin login
 ```
 
-A QR code will be displayed in a floating window.
+A QR code is displayed in a floating window.
 
 {: .info }
 
-> The QR code is generated via the OpenClaw WeChat Gateway.
+> The QR code is generated via the OpenClaw WeChat Gateway, so the first run
+> downloads `qrcode-terminal` through `npx`.
 
 ### 2. Scan QR Code
 
@@ -75,11 +74,62 @@ Subsequent restarts will auto-connect using saved credentials.
 
 ## Commands
 
-| Command                                                | Description                  |
-| ------------------------------------------------------ | ---------------------------- |
-| `:lua require('chat.integrations.weixin').login()`     | Start QR code login          |
-| `:lua require('chat.integrations.weixin').logout()`    | Logout and clear credentials |
-| `:lua require('chat.integrations.weixin').get_state()` | Check connection status      |
+| Command                | Description                                            |
+| ---------------------- | ------------------------------------------------------ |
+| `:Chat weixin login`   | Start QR code login                                    |
+| `:Chat weixin status`  | Show login state, polling state and the credential file |
+| `:Chat weixin logout`  | Logout and clear credentials                           |
+
+### `:Chat weixin status`
+
+```text
+Weixin (personal WeChat)
+  state: connected
+  account: ilink_bot_xxx
+  polling: running
+  session: 2024-01-15-10-30-00
+  conversations cached: 3
+  last sender: wx_user_yyy
+  file: /home/user/.local/share/nvim/chat/integration/weixin.json
+```
+
+`state: not logged in` means no credentials are stored. When a QR code is
+already on screen the report says so instead of pretending the integration is
+idle:
+
+```text
+  state: not logged in
+  qr: waiting for scan
+  run :Chat weixin login to sign in
+```
+
+`polling` reads `stopped` (credentials stored but no polling timer — e.g. the
+command was issued before `:Chat` started the integration), `running` (a
+long-poll is in flight) or `idle` (timer armed, no request in flight).
+
+### Login is exclusive
+
+A second `:Chat weixin login` while a QR code is still scannable is refused:
+
+```text
+Weixin login: a login is already in progress, scan the QR code on screen
+```
+
+That is deliberate: starting a second flow would orphan the first QR code and
+leave two pollers competing for the same confirmation. Send `logout` (or wait
+for the QR to expire) before retrying.
+
+### Lua equivalents
+
+The command surface is a thin wrapper over the module, so scripted setups can
+call it directly:
+
+```lua
+require('chat.integrations.weixin').login()      -- (started, err)
+require('chat.integrations.weixin').status()      -- string
+require('chat.integrations.weixin').logout()      -- boolean: had credentials
+require('chat.integrations.weixin').get_state()   -- table
+```
 
 ---
 
@@ -181,7 +231,8 @@ media reference), which is not implemented.
 
 1. Check if the floating window is created
 2. Verify the gateway is accessible
-3. Check Neovim logs for errors
+3. Check that `npx` is on `PATH` — the QR is rendered by `qrcode-terminal`
+4. Check Neovim logs for errors
 
 ### Login Failed
 
@@ -193,15 +244,28 @@ media reference), which is not implemented.
 2. Check network connectivity
 3. Try scanning again with a fresh QR code
 
+### "A login is already in progress"
+
+**Symptom**: `:Chat weixin login` refuses to start.
+
+**Cause**: A QR code from an earlier attempt is still scannable, so the new
+request would orphan it.
+
+**Solution**:
+
+1. Finish the scan from the QR code already on screen, or
+2. Run `:Chat weixin logout` to drop the pending flow, then `:Chat weixin login`
+3. A failed QR fetch (`QR code not obtained`) resets the flow automatically —
+   retry right away in that case
+
 ### Connection Lost
 
 **Symptom**: Messages not being received after restart.
 
 **Solution**:
 
-1. Check if credentials are saved
-2. Run `:lua require('chat.integrations.weixin').get_state()` to check status
-3. Re-login if credentials expired
+1. Check if credentials are saved with `:Chat weixin status`
+2. Re-login with `:Chat weixin login` if the report says `not logged in`
 
 ---
 
@@ -212,9 +276,8 @@ media reference), which is not implemented.
 > - Never share your QR code with others
 > - Credentials are stored locally in `{storage_dir}/integration/weixin.json`
 > - Logout to clear credentials when switching devices
-> - Use `:lua require('chat.integrations.weixin').logout()` to clear state
-
----
+> - `:Chat weixin logout` also drops queued messages and any pending QR flow,
+>   so a code shown before logout can no longer be confirmed
 
 ---
 

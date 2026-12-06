@@ -47,6 +47,14 @@ local state = {
 }
 
 --------------------------------------------------
+-- Path of the credential file
+-- Exposed so `:Chat weixin status` can point at the file it reports on.
+--------------------------------------------------
+function M.get_path()
+  return STATE_FILE
+end
+
+--------------------------------------------------
 -- Save state to disk
 --------------------------------------------------
 function M.save()
@@ -292,7 +300,9 @@ function M.get_info()
     typing_ticket_count = vim.tbl_count(state.typing_tickets),
     session = state.session,
     has_credentials = M.has_credentials(),
+    account_id = state.account_id,
     last_from_user_id = state.last_from_user_id,
+    path = STATE_FILE,
   }
 end
 
