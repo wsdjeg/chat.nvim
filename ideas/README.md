@@ -17,6 +17,8 @@
 
 - **完全实现后删除文件,README 里也不再列出** —— 想法池只放还没做的事。
   实现的留档看 git 历史、代码与 `docs/`,不在 `ideas/` 占位
+- 已放弃的想法同样删除文件,在下面「已放弃(已删除)」里留一行原因,
+  避免以后重复讨论
 - 部分实现的保留,状态标 `partial`,避免把未做的部分一起删掉
 
 ## 想法文件写什么
@@ -31,13 +33,18 @@
 
 | 编号 | 想法 | 状态 |
 |------|------|------|
-| [001](./001-project-scoped-tools.md) | 项目级工具目录(按会话 cwd 发现) | design |
 | [002](./002-mcp2-stateless-client.md) | MCP 2.0 无状态客户端适配(2026-07-28 规范) | design |
 | [003](./003-finish-reason-handling.md) | finish_reason 处理统一与兜底 | partial — 第 1 层兜底已落地 |
 | [007](./007-memory-system-gaps.md) | 记忆系统能力缺口(写回工具 / cwd 作用域 / 自动召回) | draft |
 | [lark-acl-bindings](./lark-acl-bindings.md) | Lark ACL / 多路绑定 / P2P 私聊 | partial — P1–P3 已落地 |
 
 > `lark-acl-bindings.md` 早于编号约定,保留原名(代码注释按此路径引用)。
+
+## 已放弃(已删除)
+
+- 001 项目级工具目录(按会话 cwd 发现)→ **不做**:从 working 目录
+  加载并执行任意 Lua,等同于 clone 陌生仓库 + 打开会话即执行其中的代码
+  (与 `exrc` 同类风险),安全边界不可接受
 
 ## 已完成(已删除)
 
