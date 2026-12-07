@@ -304,6 +304,34 @@ end
 -- The poll timer handle is released on disconnect
 -- ===========================================================================
 
+--- True when one of the frames above the wrapper is the lark poll module.
+---
+--- `debug.getinfo` reports the allocating chunk, so this attributes each
+--- handle to its owner. Scanning a traceback string instead would be
+--- unreliable: LuaJIT truncates long chunk names from the left, and the path
+--- separator differs per platform.
+---
+--- The level walk starts at 2 (the frame that called this helper) and tolerates
+--- a short wrapper chain, so an extra indirection in `uv.new_timer` cannot
+--- silently turn the filter into "record nothing".
+---
+---@return boolean
+local function is_poll_allocation()
+  for level = 2, 5 do
+    local info = debug.getinfo(level, 'S')
+    if not info then
+      break
+    end
+    -- Chunk names are prefixed with '@' for file-backed chunks; normalize the
+    -- separator so both `lark/poll.lua` and `lark\poll.lua` match.
+    local source = info.source:gsub('\\', '/')
+    if source:find('lark/poll.lua', 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
 function TestLarkPoll:test_disconnect_closes_poll_timer()
   -- connect() allocates a fresh timer every time, so a disconnect() that only
   -- stops it leaks one uv handle per connect/disconnect cycle. The handle is
@@ -313,11 +341,19 @@ function TestLarkPoll:test_disconnect_closes_poll_timer()
   -- A fetch in flight owns a second timer, its 5s watchdog. An intercepted job
   -- never exits, so nothing but disconnect() can release it here: leaving it
   -- armed is exactly the regression this test pins.
+  --
+  -- Only handles allocated *by the poll module* are recorded. The vim.wait()
+  -- calls below pump the event loop, and unrelated modules (message queue,
+  -- memory persistence, scheduler, typing timers) lazily create timers of
+  -- their own. Counting those made the assertion order-dependent: it failed
+  -- on a handle this test never owned.
   local created = {}
   local real_new_timer = vim.uv.new_timer
   vim.uv.new_timer = function()
     local timer = real_new_timer()
-    created[#created + 1] = timer
+    if is_poll_allocation() then
+      created[#created + 1] = timer
+    end
     return timer
   end
 
@@ -350,7 +386,7 @@ function TestLarkPoll:test_disconnect_closes_poll_timer()
   for index, timer in ipairs(created) do
     lu.assertTrue(
       timer:is_closing(),
-      'timer #' .. index .. ' must be closed, not only stopped'
+      'poll timer #' .. index .. ' must be closed, not only stopped'
     )
   end
 end
@@ -553,5 +589,4 @@ function TestLarkPoll:test_image_message_delivered_with_marker()
   lu.assertEquals(1, #received)
   lu.assertEquals('[image]', received[1].content)
 end
-
 
