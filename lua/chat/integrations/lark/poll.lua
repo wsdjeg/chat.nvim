@@ -27,6 +27,12 @@ function M.new(ctx)
   -- afterwards can tell it no longer belongs to the chain that started it.
   local poll_generation = 0
 
+  -- In-flight request watchdogs, keyed by their timer. disconnect() closes
+  -- every entry: the generation bump already detaches the fetch, so an armed
+  -- watchdog has nothing left to release and would only hold a uv handle open
+  -- for up to its timeout.
+  local watchdogs = {}
+
   local function save_state()
     return ctx.save_state()
   end
@@ -625,13 +631,20 @@ function M.new(ctx)
       -- still reports its exit afterwards.
       local settled = false
       local timeout = uv.new_timer()
+      -- Tracked so disconnect() can close it. A fetch detached by the
+      -- generation bump is never settled by disconnect() itself: it keeps this
+      -- timer open until curl exits or the 5s timeout fires.
+      watchdogs[timeout] = true
       local function settle()
         if settled then
           return
         end
         settled = true
-        timeout:stop()
+        watchdogs[timeout] = nil
+        -- disconnect() may have closed it already (see below): stopping a
+        -- closing handle raises, and closing twice is pointless.
         if not timeout:is_closing() then
+          timeout:stop()
           timeout:close()
         end
         done()
@@ -821,6 +834,18 @@ function M.new(ctx)
       end
       state.timer = nil
     end
+
+    -- A fetch interrupted mid-request still owns its 5s watchdog. The
+    -- generation bump above detaches it, so nothing it reports matters any
+    -- more: close the handles here instead of letting curl (which may never
+    -- report again) or the timeout decide when they are released.
+    for timer in pairs(watchdogs) do
+      if not timer:is_closing() then
+        timer:stop()
+        timer:close()
+      end
+    end
+    watchdogs = {}
 
     state.is_running = false
     state.is_fetching = false

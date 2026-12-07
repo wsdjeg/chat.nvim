@@ -309,6 +309,10 @@ function TestLarkPoll:test_disconnect_closes_poll_timer()
   -- stops it leaks one uv handle per connect/disconnect cycle. The handle is
   -- captured by wrapping new_timer: `state.timer` is cleared by disconnect(),
   -- so the reference has to be kept outside the integration.
+  --
+  -- A fetch in flight owns a second timer, its 5s watchdog. An intercepted job
+  -- never exits, so nothing but disconnect() can release it here: leaving it
+  -- armed is exactly the regression this test pins.
   local created = {}
   local real_new_timer = vim.uv.new_timer
   vim.uv.new_timer = function()
@@ -321,8 +325,18 @@ function TestLarkPoll:test_disconnect_closes_poll_timer()
     self.lark.connect(function() end)
     wait(200)
 
-    -- The polling timer, plus one watchdog per fetched container.
-    lu.assertTrue(#created > 0, 'timers created while polling')
+    -- Resolve the token so the poll tick reaches fetch_container: without it
+    -- the request never starts, no watchdog is armed, and the assertion below
+    -- would pass while testing nothing.
+    feed_token_and_bot()
+    wait(200)
+    lu.assertNotNil(
+      find_job('container_id=oc_main'),
+      'the container fetch must be in flight'
+    )
+
+    -- The polling timer, plus the watchdog of the fetch in flight.
+    lu.assertTrue(#created > 1, 'timers created while polling')
 
     self.lark.disconnect()
     wait(100)
