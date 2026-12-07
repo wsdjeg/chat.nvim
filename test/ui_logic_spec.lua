@@ -459,6 +459,147 @@ function TestPreview:test_code_block_no_language()
   lu.assertStrContains(html, 'language-plaintext')
 end
 
+-- ─── Mobile / narrow-viewport layout ─────────────────────────────────────
+-- Regression: a single long unbroken token (API request id, URL, tool
+-- output line) used to stretch the message cards past the window edge on
+-- phones, and the cards did not all inherit the width of their parent.
+TestPreviewLayout = {}
+
+local function css_style(html)
+  return html:match('<style>(.-)</style>') or ''
+end
+
+--- All declaration blocks whose header ends with `selector {`, searched in a
+--- raw CSS string (the whole <style> body, or a slice such as a media query).
+--- A selector can appear more than once: in the shared width-constraint list
+--- (which ends with the last selector), in its own rule, and inside a media
+--- query. Callers below therefore assert "some block declares X" instead of
+--- assuming a single canonical block.
+local function css_blocks(style, selector)
+  local blocks, pos = {}, 1
+  while true do
+    local start = style:find(selector .. ' {', pos, true)
+    if not start then
+      break
+    end
+    local stop = style:find('}', start, true)
+    table.insert(blocks, style:sub(start, stop or #style))
+    pos = start + 1
+  end
+  return blocks
+end
+
+local function assert_css(style, selector, decl)
+  for _, block in ipairs(css_blocks(style, selector)) do
+    if block:find(decl, 1, true) then
+      return
+    end
+  end
+  lu.fail(string.format('%s must declare %q', selector, decl))
+end
+
+function TestPreviewLayout:test_viewport_meta_allows_mobile_width()
+  local html = preview.generate_html({ id = 's', messages = {} })
+  lu.assertStrContains(html, 'width=device-width')
+  lu.assertStrContains(html, 'viewport-fit=cover')
+end
+
+function TestPreviewLayout:test_error_card_breaks_long_tokens()
+  -- "request_id=..." has no spaces: only `overflow-wrap: anywhere`
+  -- (or break-word with a zero-min-content layout) keeps it in the card.
+  local long_id = 'req_' .. string.rep('0123456789abcdef', 4)
+  local html = preview.generate_html({
+    id = 's',
+    messages = {
+      {
+        role = 'assistant',
+        error = 'API Error 400: ' .. long_id,
+        created = os.time(),
+      },
+    },
+  })
+  lu.assertStrContains(html, long_id)
+  lu.assertStrContains(html, '<div class="error-message">')
+  assert_css(css_style(html), '.error-message', 'overflow-wrap: anywhere')
+end
+
+function TestPreviewLayout:test_all_text_blocks_break_long_tokens()
+  local html = preview.generate_html({ id = 's', messages = {} })
+  local style = css_style(html)
+  local selectors = {
+    '.message-content',
+    '.reasoning-content',
+    '.tool-arguments',
+    '.tool-result-content',
+    '.tool-error',
+    '.meta-value',
+    '.meta-value-scrollable',
+    '.tool-call-header',
+    '.tool-result-header',
+    '.error-message',
+  }
+  for _, selector in ipairs(selectors) do
+    assert_css(style, selector, 'overflow-wrap: anywhere')
+  end
+end
+
+function TestPreviewLayout:test_cards_respect_parent_width()
+  local html = preview.generate_html({ id = 's', messages = {} })
+  local style = css_style(html)
+  -- one shared constraint list covers every message component, so they do
+  -- not each need their own ad-hoc width rule
+  lu.assertStrContains(style, 'max-width: 100%;\n      min-width: 0;')
+  for _, selector in ipairs({
+    '.messages',
+    '.message',
+    '.message-content',
+    '.reasoning-content',
+    '.tool-calls',
+    '.tool-arguments',
+    '.tool-result',
+    '.tool-result-content',
+    '.tool-error',
+    '.on-complete',
+    '.error-message',
+  }) do
+    lu.assertTrue(
+      #css_blocks(style, selector) > 0,
+      selector .. ' is width-constrained'
+    )
+  end
+end
+
+function TestPreviewLayout:test_container_and_grid_do_not_force_overflow()
+  local html = preview.generate_html({ id = 's', messages = {} })
+  local style = css_style(html)
+  assert_css(style, '.container', 'width: 100%')
+  assert_css(style, '.container', 'max-width: 1200px')
+  -- minmax(200px, 1fr) alone overflows when the viewport is narrower than
+  -- 200px + padding; min() clamps the track to the available width.
+  assert_css(style, '.session-meta', 'minmax(min(200px, 100%), 1fr)')
+end
+
+function TestPreviewLayout:test_mobile_media_query_uses_available_width()
+  local html = preview.generate_html({ id = 's', messages = {} })
+  local style = css_style(html)
+  local media = style:find('@media (max-width: 640px)', 1, true)
+  lu.assertNotNil(media, 'mobile breakpoint present')
+  local mobile = style:sub(media)
+  assert_css(mobile, 'body', 'padding: 10px')
+  assert_css(mobile, '.session-meta', 'grid-template-columns: 1fr')
+  assert_css(mobile, '.message', 'padding: 12px')
+end
+
+function TestPreviewLayout:test_code_blocks_scroll_instead_of_expanding()
+  -- code keeps `white-space: pre` and scrolls inside its own card; it must
+  -- not wrap nor widen the page
+  local html = preview.generate_html({ id = 's', messages = {} })
+  local style = css_style(html)
+  assert_css(style, '.message-content pre', 'overflow-x: auto')
+  assert_css(style, '.message-content pre code', 'white-space: pre')
+  assert_css(style, '.message-content pre code', 'overflow-wrap: normal')
+end
+
 TestContextTruncate = {}
 
 local function make_messages(n, pattern)

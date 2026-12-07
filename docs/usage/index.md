@@ -213,6 +213,20 @@ Uploads the current session to paste.rs and copies the URL to clipboard. This al
 
 Opens an HTML preview of the current session in your default browser. The preview includes session metadata, messages, tool calls, and token usage statistics. You can also use `<C-o>` in the picker's chat source to open previews.
 
+The generated page is responsive, so it can be read on a phone as well as on a
+desktop browser:
+
+- every message component (content, thinking, tool arguments, tool results,
+  errors, usage stats) is constrained to the width of its parent card, so a
+  single message can never push the page wider than the viewport
+- long unbroken strings - API request IDs, URLs, file paths, base64 blobs -
+  wrap inside the card instead of running past its right edge
+- code blocks keep their formatting and scroll horizontally *inside* the card
+  rather than stretching it
+- below `640px` the padding shrinks and the session metadata grid collapses to
+  a single column, so the full screen width is used instead of leaving a wide
+  empty margin on the right
+
 {: .info }
 
 > All sessions are automatically saved and can be resumed later. For more advanced session management, see the [Picker Integration](#picker-integration) section below.

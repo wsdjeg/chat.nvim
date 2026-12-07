@@ -369,20 +369,63 @@ function M.generate_html(session_data)
       padding: 0;
       box-sizing: border-box;
     }
-    
+
+    html {
+      max-width: 100%;
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;
+    }
+
     body {
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       background: #1a1a2e;
       color: #e0e0e0;
-      padding: 20px;
+      /* fluid padding: keeps the chat area wide on phones, capped on desktop */
+      padding: 16px;
+      padding: clamp(10px, 3vw, 20px);
       line-height: 1.6;
+      max-width: 100%;
+      /* "break-word" is the fallback for browsers without "anywhere"; the
+         latter wins where supported and does not inflate min-content width,
+         so long unbroken tokens (URLs, request ids) cannot widen the page. */
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
     }
-    
+
     .container {
+      width: 100%;
       max-width: 1200px;
       margin: 0 auto;
+      min-width: 0;
     }
-    
+
+    /*
+     * Every block inside a message must respect the width of the card it
+     * lives in. Without "max-width: 100%" / "min-width: 0" a single long
+     * line (API errors, tool output, thinking) can stretch the whole page
+     * and leave the actual content squeezed into a corner on mobile.
+     */
+    .session-header,
+    .session-meta,
+    .meta-item,
+    .meta-value,
+    .meta-value-scrollable,
+    .messages,
+    .message,
+    .message-content,
+    .reasoning-content,
+    .tool-calls,
+    .tool-call,
+    .tool-arguments,
+    .tool-result,
+    .tool-result-content,
+    .tool-error,
+    .on-complete,
+    .error-message {
+      max-width: 100%;
+      min-width: 0;
+    }
+
     .session-header {
       background: #16213e;
       padding: 20px;
@@ -390,41 +433,46 @@ function M.generate_html(session_data)
       margin-bottom: 20px;
       border: 1px solid #0f3460;
     }
-    
+
     .session-header h1 {
       font-size: 24px;
       margin-bottom: 15px;
       color: #e94560;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
     }
-    
+
     .session-meta {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      /* min(200px, 100%) keeps the track from forcing horizontal overflow
+         when the viewport itself is narrower than the 200px minimum. */
+      grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
       gap: 15px;
     }
-    
+
     .meta-item {
       display: flex;
       flex-direction: column;
     }
-    
+
     .meta-item-full {
       grid-column: 1 / -1;
     }
-    
+
     .meta-label {
       font-size: 12px;
       color: #888;
       text-transform: uppercase;
       margin-bottom: 4px;
     }
-    
+
     .meta-value {
       font-size: 16px;
       color: #e0e0e0;
-      word-break: break-all;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
     }
-    
+
     .meta-value-scrollable {
       max-height: 150px;
       overflow-y: auto;
@@ -433,55 +481,67 @@ function M.generate_html(session_data)
       border-radius: 4px;
       border: 1px solid #0f3460;
       white-space: pre-wrap;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
       font-family: 'Consolas', 'Monaco', monospace;
       font-size: 14px;
     }
-    
+
     .messages {
+      width: 100%;
       background: #16213e;
       border-radius: 8px;
       border: 1px solid #0f3460;
+      overflow: hidden;
     }
-    
+
     .message {
       padding: 15px 20px;
       border-bottom: 1px solid #0f3460;
     }
-    
+
     .message:last-child {
       border-bottom: none;
     }
-    
+
     .message-header {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 10px;
       margin-bottom: 10px;
+      min-width: 0;
     }
-    
+
     .timestamp {
       color: #888;
       font-size: 13px;
       font-family: 'Consolas', monospace;
+      white-space: nowrap;
     }
-    
+
     .role-badge {
       padding: 2px 8px;
       border-radius: 4px;
       font-size: 12px;
       font-weight: 600;
+      max-width: 100%;
+      min-width: 0;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
     }
-    
+
     .role-user { background: #1f6feb; color: white; }
     .role-assistant { background: #28a745; color: white; }
     .role-tool { background: #f66a0a; color: white; }
-    
+
     .message-content {
       margin-top: 10px;
       white-space: pre-wrap;
-      word-wrap: break-word;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
     }
-    
+
     /* Code block styles */
     .message-content pre {
       background: #0f3460;
@@ -489,17 +549,23 @@ function M.generate_html(session_data)
       border-radius: 6px;
       padding: 16px;
       margin: 12px 0;
+      max-width: 100%;
       overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
       position: relative;
     }
-    
+
     .message-content pre code {
       font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
       font-size: 14px;
       line-height: 1.5;
       display: block;
+      /* code keeps its own horizontal scroll: it scrolls inside the card
+         instead of stretching it */
+      white-space: pre;
+      overflow-wrap: normal;
     }
-    
+
     /* Inline code style */
     .message-content .inline-code {
       background: #0f3460;
@@ -508,19 +574,21 @@ function M.generate_html(session_data)
       border-radius: 3px;
       font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
       font-size: 0.9em;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
     }
-    
+
     /* Bold and italic */
     .message-content strong {
       color: #e94560;
       font-weight: 600;
     }
-    
+
     .message-content em {
       color: #f66a0a;
       font-style: italic;
     }
-    
+
     .reasoning-content {
       background: #1a1a2e;
       padding: 12px;
@@ -530,10 +598,12 @@ function M.generate_html(session_data)
       color: #b0b0b0;
       font-style: italic;
       white-space: pre-wrap;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
       max-height: 300px;
       overflow-y: auto;
     }
-    
+
     .reasoning-content::before {
       content: '💭 Thinking:\A';
       color: #e94560;
@@ -542,33 +612,37 @@ function M.generate_html(session_data)
       display: block;
       margin-bottom: 8px;
     }
-    
+
     .tool-calls {
       background: #0f3460;
       padding: 12px;
       border-radius: 4px;
       margin: 10px 0;
     }
-    
+
     .tool-call {
       margin: 8px 0;
     }
-    
+
     .tool-call-header {
       color: #f66a0a;
       font-weight: 600;
       margin-bottom: 5px;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
     }
-    
+
     .tool-call-header::before {
       content: '🔧 ';
     }
-    
+
     .tool-function-name {
       color: #e94560;
       font-family: 'Consolas', monospace;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
     }
-    
+
     .tool-arguments {
       background: #1a1a2e;
       padding: 8px;
@@ -578,24 +652,28 @@ function M.generate_html(session_data)
       font-size: 13px;
       color: #4ecdc4;
       white-space: pre-wrap;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
       overflow-x: auto;
       max-height: 200px;
       overflow-y: auto;
     }
-    
+
     .tool-result {
       margin-top: 8px;
     }
-    
+
     .tool-result-header {
       color: #28a745;
       font-weight: 600;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
     }
-    
+
     .tool-result-header::before {
       content: '✅ ';
     }
-    
+
     .tool-result-content {
       background: #1a1a2e;
       padding: 8px;
@@ -605,51 +683,59 @@ function M.generate_html(session_data)
       font-size: 13px;
       color: #888;
       white-space: pre-wrap;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
       max-height: 300px;
       overflow-y: auto;
       border: 1px solid #0f3460;
     }
-    
+
     .tool-error {
       background: #2d1b1b;
       border-left: 3px solid #e94560;
       padding: 12px;
       margin: 10px 0;
       border-radius: 4px;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
     }
-    
+
     .tool-error-header {
       color: #e94560;
       font-weight: 600;
     }
-    
+
     .tool-error-header::before {
       content: '❌ ';
     }
-    
+
     .on-complete {
       background: #162447;
       padding: 12px;
       border-radius: 4px;
       margin-top: 10px;
       border: 1px solid #28a745;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
     }
-    
+
     .on-complete-header {
       color: #28a745;
       font-weight: 600;
     }
-    
+
     .on-complete-header::before {
       content: '✅ ';
     }
-    
+
     .usage-stats {
       margin-top: 8px;
       color: #888;
       font-size: 13px;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
     }
-    
+
     .usage-stats::before {
       content: '📊 ';
     }
@@ -658,19 +744,28 @@ function M.generate_html(session_data)
       color: #4CAF50;
       margin-top: 4px;
     }
-    
+
     .usage-stats.cached::before {
       content: '💾 ';
     }
-    
+
     .error-message {
       background: #2d1b1b;
       color: #e94560;
       padding: 12px;
       border-radius: 4px;
       margin: 10px 0;
+      /* API errors embed long unbroken ids (request ids, URLs); break them
+         instead of pushing the card past the window edge. */
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
     }
-    
+
+    img {
+      max-width: 100%;
+      height: auto;
+    }
+
     /* Scrollbar styles */
     .meta-value-scrollable::-webkit-scrollbar,
     .tool-result-content::-webkit-scrollbar,
@@ -680,7 +775,7 @@ function M.generate_html(session_data)
       width: 8px;
       height: 8px;
     }
-    
+
     .meta-value-scrollable::-webkit-scrollbar-track,
     .tool-result-content::-webkit-scrollbar-track,
     .tool-arguments::-webkit-scrollbar-track,
@@ -689,7 +784,7 @@ function M.generate_html(session_data)
       background: #0f3460;
       border-radius: 4px;
     }
-    
+
     .meta-value-scrollable::-webkit-scrollbar-thumb,
     .tool-result-content::-webkit-scrollbar-thumb,
     .tool-arguments::-webkit-scrollbar-thumb,
@@ -698,13 +793,65 @@ function M.generate_html(session_data)
       background: #e94560;
       border-radius: 4px;
     }
-    
+
     .meta-value-scrollable::-webkit-scrollbar-thumb:hover,
     .tool-result-content::-webkit-scrollbar-thumb:hover,
     .tool-arguments::-webkit-scrollbar-thumb:hover,
     .reasoning-content::-webkit-scrollbar-thumb:hover,
     .message-content pre::-webkit-scrollbar-thumb:hover {
       background: #ff6b8a;
+    }
+
+    /* Mobile: use the width that is actually available, drop fixed insets,
+       and collapse the metadata grid so nothing is pushed off-screen. */
+    @media (max-width: 640px) {
+      body {
+        padding: 10px;
+      }
+
+      .container {
+        max-width: 100%;
+      }
+
+      .session-header {
+        padding: 14px;
+        border-radius: 6px;
+        margin-bottom: 12px;
+      }
+
+      .session-header h1 {
+        font-size: 20px;
+        margin-bottom: 12px;
+      }
+
+      .session-meta {
+        grid-template-columns: 1fr;
+        gap: 10px;
+      }
+
+      .messages {
+        border-radius: 6px;
+      }
+
+      .message {
+        padding: 12px;
+      }
+
+      .message-content pre {
+        padding: 12px;
+      }
+
+      .role-badge,
+      .timestamp {
+        font-size: 12px;
+      }
+
+      .meta-value-scrollable,
+      .reasoning-content,
+      .tool-arguments,
+      .tool-result-content {
+        max-height: 220px;
+      }
     }
   ]]
 
@@ -714,7 +861,7 @@ function M.generate_html(session_data)
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Chat Session - %s</title>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
   <style>%s</style>
@@ -744,3 +891,4 @@ function M.generate_html(session_data)
 end
 
 return M
+
