@@ -46,7 +46,10 @@ All IM integrations share these common features:
 - `:Chat bridge <platform> <chat_id>` - Bind current session to **one**
   conversation of that platform, leaving the platform-level binding alone.
   Supported where the platform can address a single chat (Lark, Discord,
-  Telegram); other platforms report that they cannot and change nothing
+  Telegram); other platforms report that they cannot and change nothing.
+  The `chat_id` must be a real conversation id - a platform name is rejected,
+  because `:Chat unbridge` takes several platforms and `bridge lark weixin`
+  reads like "bind both". Bind one platform per command instead
 - `:Chat unbridge [platform...]` - Unbind integrations: no argument unbinds
   every platform, several names unbind each in turn (unknown names and
   platforms that were never bound are reported separately)

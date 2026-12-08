@@ -181,6 +181,20 @@ function TestIntegrationsInit:testBindChatUnknownPlatformIsFalse()
   lu.assertFalse(integrations.bind_chat('nonexistent', 'oc_a', 's1'))
 end
 
+-- A platform name is not a chat id. `:Chat unbridge` takes several platforms,
+-- so `bridge lark weixin` reads like "bind both"; taken as a chat id it would
+-- register a container that does not exist, which the poller then reads on
+-- every tick and keeps in the state file forever.
+function TestIntegrationsInit:testBindChatRejectsPlatformNameAsChatId()
+  local state = { session = 's1', chats = {} }
+  integration_modules.lark.bridge = fake_chat_caps(state)
+
+  lu.assertNil(integrations.bind_chat('lark', 'weixin', 's1'))
+  lu.assertNil(state.chats.weixin, 'no container for a platform name')
+  lu.assertNil(state.chats.lark, 'nor for the platform being bound')
+  lu.assertEquals('s1', state.session, 'platform level left alone')
+end
+
 function TestIntegrationsInit:testBindChatWithoutChatOrSessionIsNil()
   local state = { session = nil, chats = {} }
   integration_modules.lark.bridge = fake_chat_caps(state)

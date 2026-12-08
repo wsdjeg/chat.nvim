@@ -647,6 +647,17 @@ function M.bind_chat(platform, chat_id, session)
     return nil
   end
 
+  -- A platform name is not a chat id. `:Chat unbridge` takes several platforms,
+  -- so `bridge lark weixin` is a plausible typo for "bind both" -- and taken
+  -- as a chat id it would register a container that does not exist, which the
+  -- poller then reads on every tick and keeps in the state file forever.
+  -- Every real chat id is distinguishable from a platform name (Lark `oc_...`,
+  -- Telegram numeric, Discord snowflake), so rejecting the shape costs no
+  -- legitimate binding.
+  if integrations[chat_id] then
+    return nil
+  end
+
   local caps = bridge.caps(platform)
   local was_platform = bridge.session(platform) == session
 

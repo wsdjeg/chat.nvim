@@ -46,6 +46,23 @@ vim.api.nvim_create_user_command('Chat', function(opt)
         return
       end
 
+      -- `:Chat unbridge` takes several platforms, so `bridge lark weixin` is a
+      -- plausible reading of "bind both". Taken as a chat id it would bind a
+      -- container that does not exist. Bind one platform per command instead,
+      -- and say so rather than calling a platform name an invalid chat id.
+      if ims.platform(chat_id) then
+        log.notify(
+          chat_id
+            .. ' is a platform, not a chat id\n'
+            .. 'Bind one platform per command: :Chat bridge '
+            .. platform
+            .. '\n                     :Chat bridge '
+            .. chat_id,
+          'WarningMsg'
+        )
+        return
+      end
+
       local bound = ims.bind_chat(platform, chat_id, session)
       if bound == false then
         log.notify(
