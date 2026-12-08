@@ -100,6 +100,102 @@ function TestIntegrationsInit:testSetSessionWithoutSessionIsNil()
   lu.assertNil(integrations.set_session('discord', nil))
 end
 
+--- Complete capability set for a platform that can address one chat.
+---
+--- Mirrors what `bridge.caps()` requires: a partial table raises, so the fake
+--- has to declare all five members. `state.fail_bind` forces the bind to fail.
+local function fake_chat_caps(state)
+  return {
+    session = function()
+      return state.session
+    end,
+    set_session = function(session)
+      state.session = session
+    end,
+    session_for_chat = function(chat_id)
+      return state.chats[chat_id] or state.session
+    end,
+    bind_chat = function(chat_id, session)
+      if state.fail_bind then
+        return false
+      end
+      state.chats[chat_id] = session
+      return true
+    end,
+    chats = function(session)
+      local out = {}
+      for chat_id, value in pairs(state.chats) do
+        if value == session then
+          table.insert(out, chat_id)
+        end
+      end
+      return out
+    end,
+  }
+end
+
+function TestIntegrationsInit:testSupportsChatFollowsTheCapability()
+  local state = { session = nil, chats = {} }
+  integration_modules.lark.bridge = fake_chat_caps(state)
+  lu.assertTrue(integrations.supports_chat('lark'))
+
+  integration_modules.discord.bridge = nil
+  lu.assertFalse(integrations.supports_chat('discord'))
+  lu.assertFalse(integrations.supports_chat('nonexistent'))
+end
+
+-- `:Chat bridge <platform> <chat_id>` binds one conversation. The session is
+-- taken off the platform level first: when both levels point at the same
+-- session the main container wins routing, so a reply would land in the
+-- configured chat instead of the one just bound -- the opposite of what the
+-- command says.
+function TestIntegrationsInit:testBindChatTakesSessionOffPlatformLevel()
+  local state = { session = 's1', chats = {} }
+  integration_modules.lark.bridge = fake_chat_caps(state)
+
+  lu.assertTrue(integrations.bind_chat('lark', 'oc_other', 's1'))
+  lu.assertNil(state.session, 'platform level cleared')
+  lu.assertEquals('s1', state.chats.oc_other)
+end
+
+-- Only the level of the platform being bound is touched: another platform
+-- bridged to the same session must keep answering where it did.
+function TestIntegrationsInit:testBindChatLeavesOtherPlatformSessionsAlone()
+  local state = { session = 's-elsewhere', chats = {} }
+  integration_modules.lark.bridge = fake_chat_caps(state)
+
+  lu.assertTrue(integrations.bind_chat('lark', 'oc_other', 's1'))
+  lu.assertEquals('s-elsewhere', state.session, 'unrelated binding untouched')
+  lu.assertEquals('s1', state.chats.oc_other)
+end
+
+function TestIntegrationsInit:testBindChatRestoresPlatformLevelOnFailure()
+  local state = { session = 's1', chats = {}, fail_bind = true }
+  integration_modules.lark.bridge = fake_chat_caps(state)
+
+  lu.assertNil(integrations.bind_chat('lark', 'oc_other', 's1'))
+  lu.assertEquals('s1', state.session, 'failed bind leaves the session reachable')
+end
+
+function TestIntegrationsInit:testBindChatUnknownPlatformIsFalse()
+  lu.assertFalse(integrations.bind_chat('nonexistent', 'oc_a', 's1'))
+end
+
+function TestIntegrationsInit:testBindChatWithoutChatOrSessionIsNil()
+  local state = { session = nil, chats = {} }
+  integration_modules.lark.bridge = fake_chat_caps(state)
+
+  lu.assertNil(integrations.bind_chat('lark', nil, 's1'))
+  lu.assertNil(integrations.bind_chat('lark', 'oc_a', nil))
+end
+
+function TestIntegrationsInit:testBindChatWithoutCapabilityIsNil()
+  -- A platform that cannot address one chat binds nothing; the command turns
+  -- this into "cannot bind a single chat" instead of a silent no-op.
+  integration_modules.discord.bridge = nil
+  lu.assertNil(integrations.bind_chat('discord', '#general', 's1'))
+end
+
 function TestIntegrationsInit:testOnResponseEmpty()
   integrations.on_response('s1', nil)
   integrations.on_response('s1', '')

@@ -604,6 +604,71 @@ function M.set_session(platform, session)
   return bridge.bind(platform, session) == true
 end
 
+--- Whether a platform can bind a single chat (`:Chat bridge <platform> <chat>`).
+---
+--- Optional capability: only platforms whose API can address one conversation
+--- declare it, so the command can report "cannot bind a single chat" instead
+--- of silently doing nothing.
+--- @param platform string platform name
+--- @return boolean
+function M.supports_chat(platform)
+  return bridge.supports_chat(platform)
+end
+
+--- Bind one chat of a platform to a session (`:Chat bridge lark oc_xxx`).
+---
+--- `set_session()` above points the whole integration at its configured chat;
+--- this one points a single conversation at a session, so a group other than
+--- the configured `chat_id` can be used without editing the config and
+--- without waiting for a restart.
+---
+--- The session is also taken off the platform level when it was there. A
+--- session is answered in one conversation at a time: whenever both levels
+--- point at the same session the main container wins routing (see
+--- `session_to_chat()` in the platform container), so keeping the platform
+--- binding would deliver every reply to the configured chat instead of the
+--- chat just bound -- exactly the opposite of what the command says.
+---
+--- One return contract, the same shape as `set_session()`:
+---   `true`  bound
+---   `false` unknown platform
+---   `nil`   nothing to bind (no session or no chat id), or the platform cannot
+---           address a single chat
+--- @param platform string platform name
+--- @param chat_id string|nil platform conversation id
+--- @param session string|nil
+--- @return boolean|nil
+function M.bind_chat(platform, chat_id, session)
+  local integration = integrations[platform]
+  if not integration then
+    return false
+  end
+  if not chat_id or not session or not bridge.supports_chat(platform) then
+    return nil
+  end
+
+  local caps = bridge.caps(platform)
+  local was_platform = bridge.session(platform) == session
+
+  -- Cleared *before* binding: `set_session(nil)` mirrors onto the main
+  -- container, which is the chat being bound when `chat_id` is the configured
+  -- one -- doing it afterwards would wipe the binding just made.
+  if was_platform then
+    caps.set_session(nil)
+  end
+
+  if not bridge.bind_chat(platform, chat_id, session) then
+    -- A failed bind must not leave the session unbound everywhere: restore
+    -- what was cleared and report "nothing bound".
+    if was_platform then
+      caps.set_session(session)
+    end
+    return nil
+  end
+
+  return true
+end
+
 function M.unbridge(name)
   local windows = require('chat.windows')
   local current_session = windows.current_session()

@@ -224,13 +224,22 @@ require('chat').setup({
 
 | Command             | Description                                        |
 | ------------------- | -------------------------------------------------- |
-| `:Chat bridge lark` | Bind the current session to the Lark chat           |
+| `:Chat bridge lark` | Bind the current session to the configured `chat_id` |
+| `:Chat bridge lark <oc_...>` | Bind the current session to **that** group only, without editing the config. Completion suggests the chat ids already known in `lark.json` |
 | `:Chat lark auth`   | Authorize the app as **yourself** (user_access_token); accepts a code/redirect URL as an argument |
 | `:Chat lark status` | Show whether a user authorization is stored and how long it lasts |
 | `:Chat lark logout` | Forget the stored user authorization               |
 | `/allow @user`      | In-chat: grant the mentioned user access (admins)  |
 | `/deny @user`       | In-chat: revoke access from the user (admins)      |
 | `/acl`              | In-chat: reply with the current mode and id lists  |
+
+`:Chat bridge lark <chat_id>` is the fastest way to point a session at a group
+whose `oc_...` id you already have: the chat is registered as a container, so the
+poller starts reading it on the next tick and replies are routed back to it.
+Taking the session off the platform level is part of the command — otherwise the
+main container would still win routing and every reply would go to the configured
+`chat_id` instead. A group bound this way keeps the Neovim cwd; only private chats
+get an isolated workspace (see [Isolated workspaces](#isolated-workspaces)).
 
 The in-chat commands are recognised only when sent by a configured admin, and
 only when the message `@mentions` the bot. Requests from non-admins are dropped

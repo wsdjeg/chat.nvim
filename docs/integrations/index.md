@@ -43,6 +43,10 @@ All IM integrations share these common features:
 ### Commands
 
 - `:Chat bridge <platform>` - Bind current session to platform
+- `:Chat bridge <platform> <chat_id>` - Bind current session to **one**
+  conversation of that platform, leaving the platform-level binding alone.
+  Supported where the platform can address a single chat (Lark, Discord,
+  Telegram); other platforms report that they cannot and change nothing
 - `:Chat unbridge [platform...]` - Unbind integrations: no argument unbinds
   every platform, several names unbind each in turn (unknown names and
   platforms that were never bound are reported separately)
@@ -116,7 +120,10 @@ One rule covers every entry point (`:Chat bridge`, `:Chat unbridge`,
 
 - **Binding replaces.** Bridging a session drops whatever that platform pointed
   at before, so a per-chat binding can never outlive the session it was created
-  under.
+  under. Likewise `:Chat bridge <platform> <chat_id>` takes the session off the
+  platform level when it was there: a session is answered in one conversation at
+  a time, and a reply would otherwise land in the configured chat instead of the
+  chat just bound.
 - **Unbinding clears both levels.** Platform-level and per-chat bindings for the
   session are dropped together. After unbridging, the integration really stops
   replying — it is not merely hidden from the title bar.

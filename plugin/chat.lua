@@ -22,20 +22,66 @@ vim.api.nvim_create_user_command('Chat', function(opt)
     local ims = require('chat.integrations')
     local log = require('chat.log')
     local platform = opt.fargs[2]
+    -- Optional third argument: bind one conversation instead of the whole
+    -- integration (`:Chat bridge lark oc_xxx`), which is how a group other than
+    -- the configured `chat_id` is addressed without editing the config.
+    local chat_id = opt.fargs[3]
 
     if not platform then
       log.notify(
-        'Usage: :Chat bridge <platform>\nAvailable: '
+        'Usage: :Chat bridge <platform> [chat_id]\nAvailable: '
           .. table.concat(ims.list_platforms(), ', '),
         'WarningMsg'
       )
       return
     end
 
+    local session = windows.current_session()
+
+    -- Per-chat binding first: it has its own contract (`false` unknown
+    -- platform, `nil` nothing to bind) and leaves the platform level alone.
+    if chat_id then
+      if session == nil then
+        log.notify('No active window session to bridge', 'WarningMsg')
+        return
+      end
+
+      local bound = ims.bind_chat(platform, chat_id, session)
+      if bound == false then
+        log.notify(
+          'Unknown integration: '
+            .. platform
+            .. '\nAvailable: '
+            .. table.concat(ims.list_platforms(), ', '),
+          'WarningMsg'
+        )
+        return
+      elseif bound == nil then
+        -- Either the platform cannot address a single conversation, or the
+        -- chat id was unusable. Both are reported instead of silently
+        -- binding nothing.
+        if ims.supports_chat(platform) then
+          log.notify('Invalid chat id: ' .. tostring(chat_id), 'WarningMsg')
+        else
+          log.notify(
+            platform
+              .. ' cannot bind a single chat; use :Chat bridge '
+              .. platform,
+            'WarningMsg'
+          )
+        end
+        return
+      end
+
+      log.notify('Bridged ' .. session .. ' to ' .. platform .. ' ' .. chat_id)
+      require('chat.windows').redraw_title()
+      return
+    end
+
     -- Same contract as `PUT /session/:id/bridge`: false = unknown platform,
     -- nil = no session to bind. Reporting it here closes the gap where the
     -- command said nothing while the HTTP route returned 400.
-    local result = ims.set_session(platform, windows.current_session())
+    local result = ims.set_session(platform, session)
     if result == false then
       log.notify(
         'Unknown integration: '
@@ -333,6 +379,33 @@ end, {
     end
 
     if pre_cursor:match('^Chat bridge ') then
+      local rest = pre_cursor:match('^Chat bridge%s+(.*)$') or ''
+      -- Split on spaces: `lark` / `lark oc_` / `lark oc_abc`.
+      local parts = vim.split(rest, '%s', { trimempty = false })
+      if #parts >= 2 then
+        -- A platform is already given: complete the chat ids it knows about.
+        -- Lazy and guarded: completion must never fail because a platform
+        -- module or its state is not ready.
+        local ok, ids = pcall(function()
+          local integration = require('chat.integrations').platform(parts[1])
+          if not integration or not integration.get_containers then
+            return {}
+          end
+          local out = {}
+          for _, ctr in ipairs(integration.get_containers() or {}) do
+            if ctr.chat_id then
+              table.insert(out, ctr.chat_id)
+            end
+          end
+          return out
+        end)
+        if ok then
+          return vim.tbl_filter(function(t)
+            return vim.startswith(t, arglead)
+          end, ids)
+        end
+        return {}
+      end
       return vim.tbl_filter(
         function(t)
           return t ~= 'init' and vim.startswith(t, arglead)
