@@ -843,7 +843,7 @@ window to invoke commands without sending a message to the LLM.
 | `/pin`             | Toggle pin status of current session                 |
 | `/title [text]`    | Set session title (shows input UI if no text given)  |
 | `/retry`           | Retry last request                                   |
-| `/restart`         | Restart Neovim via `:restart` (Neovim 0.12+ only)    |
+| `/restart`         | Restart Neovim via `:restart` (Neovim 0.12+); refused only while a request is in flight |
 | `/help`            | Show all available skills                            |
 
 **Usage:**

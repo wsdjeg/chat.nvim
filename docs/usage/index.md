@@ -367,7 +367,7 @@ chat.nvim includes a built-in skill system that lets you type `/name [args]` in 
 | `/pin`            | Toggle pin status of current session                 |
 | `/title [text]`   | Set session title (shows input UI if no text given)  |
 | `/retry`          | Retry last request                                   |
-| `/restart`        | Restart Neovim via `:restart` (Neovim 0.12+ only)    |
+| `/restart`        | Restart Neovim via `:restart` (Neovim 0.12+); refused only while a request is in flight |
 | `/toggle-force-push` | Toggle force push protection for current session |
 | `/nvim-messages`  | Capture `:messages` output and ask the LLM to fix errors |
 | `/setup-nvim-plugin-test` | Scaffold a Neovim plugin test system for the current project |
@@ -558,6 +558,12 @@ The handler can return:
 Both remote branches that need a Neovim UI (`vim.ui.select`, `vim.ui.input`)
 are silent rather than replying with a usage string: the caller cannot answer
 a desktop prompt, and a usage string would end up in the message list.
+
+`/restart` is the one exception to the origin checks. Whether it was typed in
+the prompt window or sent from Feishu, Nova or a scheduled task, it always
+schedules `:restart`; the only guard is an in-flight request, since a restart
+mid-stream would silently discard the answer. The receipt is still popup-only,
+so a remote caller never gets text appended to the session.
 
 **ChatSkillResult fields:**
 

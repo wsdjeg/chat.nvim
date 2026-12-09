@@ -1,10 +1,13 @@
 -- Coverage for the builtin /restart skill in lua/chat/skills.lua.
 --
--- The skill is a state-type, local-only command: it returns nil through
--- skills.notify() for every origin, and it only schedules :restart for the
--- local prompt. A remote caller (HTTP / IM / scheduler) must never re-exec
--- the desktop's process, so its branch is silent instead of appending a
--- usage string to the message list.
+-- The skill is origin-agnostic: chat.nvim is frequently driven from Feishu or
+-- Nova over HTTP, and a restart requested from there is legitimate, so there is
+-- no remote refusal. The only guard is an in-flight request, which a restart
+-- would silently discard.
+--
+-- The receipt still goes through skills.notify(), which always returns nil and
+-- only renders a popup for the local prompt. A remote caller therefore triggers
+-- the restart without getting a message appended to the session.
 --
 -- `vim.defer_fn` is stubbed to capture the callback rather than to wait for
 -- it: the real callback runs :restart, which would replace the headless test
@@ -121,18 +124,38 @@ function TestSkillsRestart:testDeferredCallbackReportsFailure()
   lu.assertStrContains(self:notify_text(), 'Restart failed')
 end
 
-function TestSkillsRestart:testRemoteOriginIsSilentAndDoesNotSchedule()
+function TestSkillsRestart:testRemoteOriginStillSchedulesRestart()
+  -- A remote caller is allowed to restart: no origin check, only the
+  -- in-progress guard. The receipt stays off the session content channel.
   for _, origin in ipairs({ 'http', 'integration', 'scheduler' }) do
     self.notified = {}
     self.deferred = {}
+    self.commands = {}
+
     local out = skills._builtin_restart.handler('', {
       session = 's1',
       origin = origin,
     })
     lu.assertNil(out)
+    -- skills.notify() is popup-only, so nothing is appended to the session.
     lu.assertEquals(0, #self.notified)
-    lu.assertEquals(0, #self.deferred)
+    lu.assertEquals(1, #self.deferred)
+
+    self.deferred[1].fn()
+    lu.assertEquals({ 'restart' }, self.commands)
   end
+end
+
+function TestSkillsRestart:testRemoteOriginIsRefusedOnlyWhileInProgress()
+  sessions.is_in_progress = function()
+    return true
+  end
+  lu.assertNil(
+    skills._builtin_restart.handler('', { session = 's1', origin = 'http' })
+  )
+  -- The guard is the in-flight request, not the caller's identity.
+  lu.assertEquals(0, #self.deferred)
+  lu.assertEquals(0, #self.notified)
 end
 
 function TestSkillsRestart:testMissingCommandReportsRequirement()

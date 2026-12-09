@@ -42,6 +42,11 @@
 -- no-argument remote branch is silent (returns nil) rather than a usage string,
 -- for the same reason as the receipts above.
 --
+-- `/restart` deliberately does *not* check ctx.origin. The editor is often
+-- driven remotely (Feishu / Nova over HTTP, a scheduler tick), and "restart
+-- Neovim" is a legitimate request from there. Its only guard is an in-flight
+-- request, which a restart would silently discard.
+--
 -- Doing both channels makes the same text show up twice (transient popup +
 -- session message), which is the bug this contract exists to prevent.
 
@@ -722,6 +727,11 @@ M._builtin_retry = {
 }
 
 --- /restart - Restart Neovim via :restart (Neovim 0.12+)
+---
+--- Origin-agnostic on purpose: chat.nvim is frequently driven from Feishu or
+--- Nova over HTTP, and a restart is a perfectly reasonable request from there.
+--- Blocking it would only force a trip to the desktop for something the remote
+--- client can legitimately ask for. The single guard is an in-flight request.
 M._builtin_restart = {
   name = 'restart',
   description = 'Restart Neovim (requires Neovim 0.12+)',
@@ -729,11 +739,11 @@ M._builtin_restart = {
   handler = function(_, ctx)
     local sessions = require('chat.sessions')
 
-    -- Restarting the editor is a local action: a remote caller must not exec
-    -- the desktop's process, and a scheduler tick must not either. Silent,
-    -- like every other receipt-less remote branch.
-    if not is_local(ctx) then
-      return nil
+    -- A restart mid-stream discards the in-flight reply, exactly like /clear
+    -- would. This is the only refusal: it protects the answer the user is
+    -- waiting for, not the caller's identity.
+    if sessions.is_in_progress(ctx.session) then
+      return M.notify(ctx, 'Request in progress.', 'WarningMsg')
     end
 
     -- :restart only exists since Neovim 0.12. Reporting this on the content
@@ -746,12 +756,6 @@ M._builtin_restart = {
         '/restart requires Neovim 0.12+ (no :restart command)',
         'WarningMsg'
       )
-    end
-
-    -- A restart mid-stream discards the in-flight reply, exactly like /clear
-    -- would. Report instead of restarting silently losing the answer.
-    if sessions.is_in_progress(ctx.session) then
-      return M.notify(ctx, 'Request in progress.', 'WarningMsg')
     end
 
     -- Deferred on purpose: :restart re-execs Neovim. Running it inline would
@@ -767,6 +771,8 @@ M._builtin_restart = {
       end
     end, 200)
 
+    -- Local: a popup receipt. Remote: silent (see M.notify), the restart
+    -- itself still happens.
     return M.notify(ctx, 'Restarting Neovim...')
   end,
 }
