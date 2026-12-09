@@ -2,7 +2,8 @@
 -- Skill system: slash commands in the prompt window
 --
 -- Users type /name [args] in the prompt window to invoke skills.
--- Built-in skills: /clear /new /delete /model /provider /cwd /pin /title /retry /help
+-- Built-in skills: /clear /new /delete /trash /restore /model /provider /cwd
+-- /pin /title /retry /restart /help
 -- User skills can be registered via config or require('chat').register_skill()
 --
 -- Output contract (single channel per skill, never both):
@@ -720,6 +721,56 @@ M._builtin_retry = {
   end,
 }
 
+--- /restart - Restart Neovim via :restart (Neovim 0.12+)
+M._builtin_restart = {
+  name = 'restart',
+  description = 'Restart Neovim (requires Neovim 0.12+)',
+  builtin = true,
+  handler = function(_, ctx)
+    local sessions = require('chat.sessions')
+
+    -- Restarting the editor is a local action: a remote caller must not exec
+    -- the desktop's process, and a scheduler tick must not either. Silent,
+    -- like every other receipt-less remote branch.
+    if not is_local(ctx) then
+      return nil
+    end
+
+    -- :restart only exists since Neovim 0.12. Reporting this on the content
+    -- channel would write the text into the LLM history; a receipt is right.
+    -- exists() returns 2 for a full match and 1 for an abbreviation, so any
+    -- non-zero value means the command can be run.
+    if vim.fn.exists(':restart') == 0 then
+      return M.notify(
+        ctx,
+        '/restart requires Neovim 0.12+ (no :restart command)',
+        'WarningMsg'
+      )
+    end
+
+    -- A restart mid-stream discards the in-flight reply, exactly like /clear
+    -- would. Report instead of restarting silently losing the answer.
+    if sessions.is_in_progress(ctx.session) then
+      return M.notify(ctx, 'Request in progress.', 'WarningMsg')
+    end
+
+    -- Deferred on purpose: :restart re-execs Neovim. Running it inline would
+    -- tear the process down before dispatch_skill clears the prompt and
+    -- before this receipt reaches the popup.
+    vim.defer_fn(function()
+      local ok, err = pcall(vim.cmd, 'restart')
+      if not ok then
+        require('chat.log').notify(
+          'Restart failed: ' .. tostring(err),
+          'ErrorMsg'
+        )
+      end
+    end, 200)
+
+    return M.notify(ctx, 'Restarting Neovim...')
+  end,
+}
+
 --- /help - List all available skills
 M._builtin_help = {
   name = 'help',
@@ -778,6 +829,7 @@ function M.init()
     'pin',
     'title',
     'retry',
+    'restart',
     'help',
   }) do
     local skill = M['_builtin_' .. key]

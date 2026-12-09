@@ -367,6 +367,7 @@ chat.nvim includes a built-in skill system that lets you type `/name [args]` in 
 | `/pin`            | Toggle pin status of current session                 |
 | `/title [text]`   | Set session title (shows input UI if no text given)  |
 | `/retry`          | Retry last request                                   |
+| `/restart`        | Restart Neovim via `:restart` (Neovim 0.12+ only)    |
 | `/toggle-force-push` | Toggle force push protection for current session |
 | `/nvim-messages`  | Capture `:messages` output and ask the LLM to fix errors |
 | `/setup-nvim-plugin-test` | Scaffold a Neovim plugin test system for the current project |
@@ -535,8 +536,9 @@ The handler can return:
 
 {: .warning }
 > **Receipts never enter the message list.** A state-type skill (`/model`,
-> `/cwd`, `/pin`, `/title`, `/retry`, `/toggle-force-push`) reports through
-> `require('chat.skills').notify(ctx, text)`, which **always returns nil**:
+> `/cwd`, `/pin`, `/title`, `/retry`, `/restart`, `/toggle-force-push`) reports
+> through `require('chat.skills').notify(ctx, text)`, which **always returns
+> nil**:
 >
 > - **local prompt** → a transient popup (`log.notify`), and only when the
 >   session is the one the chat window is showing. A popup about a background

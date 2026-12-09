@@ -99,7 +99,7 @@ all within one unified environment, using a clean, floating window interface.
 - **Skills (Slash Commands)**: Type `/name [args]` in the prompt window to
   invoke built-in and custom commands without LLM round-trips. Built-in skills
   include `/clear`, `/new`, `/model`, `/provider`, `/cwd`, `/pin`, `/title`,
-  `/retry`, and `/help`. Custom skills can be registered via configuration,
+  `/retry`, `/restart`, and `/help`. Custom skills can be registered via configuration,
   Lua API, or file-based auto-load
 - **User Profiles (人物画像)**: Store user preferences, skills, and background
   as markdown files for personalized AI assistance
@@ -843,6 +843,7 @@ window to invoke commands without sending a message to the LLM.
 | `/pin`             | Toggle pin status of current session                 |
 | `/title [text]`    | Set session title (shows input UI if no text given)  |
 | `/retry`           | Retry last request                                   |
+| `/restart`         | Restart Neovim via `:restart` (Neovim 0.12+ only)    |
 | `/help`            | Show all available skills                            |
 
 **Usage:**

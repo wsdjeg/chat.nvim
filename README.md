@@ -214,7 +214,7 @@ Subcommands:
 
 Built-in slash commands, typed in the prompt window:
 
-`/model` `/provider` `/cwd` `/pin` `/title` `/retry` `/new` `/delete` `/clear` `/toggle-force-push` `/help`
+`/model` `/provider` `/cwd` `/pin` `/title` `/retry` `/restart` `/new` `/delete` `/clear` `/toggle-force-push` `/help`
 
 Register your own with `require('chat').register_skill({ name, description, handler })`.
 
