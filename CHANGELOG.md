@@ -1,5 +1,75 @@
 # Changelog
 
+## [1.13.0](https://github.com/wsdjeg/chat.nvim/compare/v1.12.0...v1.13.0) (2026-12-12)
+
+
+### Features
+
+* **bridge:** bind the current session to a single platform chat ([56ec11b](https://github.com/wsdjeg/chat.nvim/commit/56ec11be60a4a74c3aad8068ab39a1a9b6072df7))
+* **config:** add icons table for the terminal UI ([a1d76e1](https://github.com/wsdjeg/chat.nvim/commit/a1d76e14118b8becc5bc1a297bbdb9010c1c8a9a))
+* **http:** add SSE endpoint streaming unfinished session messages ([bfb122e](https://github.com/wsdjeg/chat.nvim/commit/bfb122e26204e4f96fb7e2b4b8a0b125b3118942))
+* **http:** expose the session trash over HTTP ([13f8517](https://github.com/wsdjeg/chat.nvim/commit/13f8517690976fe7e118a6362499d58ddddd3466))
+* **integrations:** show session cwd in /session binding confirmation ([c7242b1](https://github.com/wsdjeg/chat.nvim/commit/c7242b10092328f5bebbe1bc631b3984c3187851))
+* **lark:** support user_access_token for the bitable tool ([09f24ec](https://github.com/wsdjeg/chat.nvim/commit/09f24ec40710787b63f7f2e33473cfdd90d085a2))
+* **picker:** keep chat_trash open while purging deleted sessions ([e7ae375](https://github.com/wsdjeg/chat.nvim/commit/e7ae375ef51f0d1d7496406afb2a1116379349f9))
+* **queue:** carry message origin through the queue ([f726fe7](https://github.com/wsdjeg/chat.nvim/commit/f726fe7ad72a5a0bbe9c1243f6fed12de663de92))
+* **sessions:** soft-delete sessions into a restorable trash ([da5afd4](https://github.com/wsdjeg/chat.nvim/commit/da5afd4ebac2d140c9684e585ba257c612c14135))
+* **skills:** add /restart to restart Neovim via :restart ([8236749](https://github.com/wsdjeg/chat.nvim/commit/8236749a90b6fbbd7fa0a1d4b7d15c38bff2df22))
+* **skills:** allow /restart from remote callers ([2d53022](https://github.com/wsdjeg/chat.nvim/commit/2d53022b082b51013e229e562b8556053c5ab5db))
+* **sse:** include streaming tool calls in the snapshot ([4f80142](https://github.com/wsdjeg/chat.nvim/commit/4f801429d9ee8bab9ed48cd6e1d99ddaba05612f))
+* **tools:** cap get_history result by byte budget ([2f50660](https://github.com/wsdjeg/chat.nvim/commit/2f50660c793d165f8159e4699601fecca0dc3cb9))
+* **tools:** classify get_history records and unify response shape ([f1ba472](https://github.com/wsdjeg/chat.nvim/commit/f1ba4729660816753fc79a04429b28d9d359ef98))
+* **tools:** complete get_history result semantics ([bd02acc](https://github.com/wsdjeg/chat.nvim/commit/bd02acc2866f12c50c9af11e249b30bed27ef580))
+* **tools:** make get_history byte budget configurable ([82a2c25](https://github.com/wsdjeg/chat.nvim/commit/82a2c25a99f9842f8a4ab9d1c3cd599ebb12ac4f))
+* **ui:** render multi-line tool message as a blockquote under the header ([bfa4cde](https://github.com/wsdjeg/chat.nvim/commit/bfa4cde540aaa5ae19fab08a5c8c994c90d95ad9))
+* **weixin:** add :Chat weixin login|status|logout commands ([5239c0f](https://github.com/wsdjeg/chat.nvim/commit/5239c0fa64b97e484fee97121775b7e3da6987d2))
+* **windows:** complete skill names and skill args in the prompt window ([28bfc97](https://github.com/wsdjeg/chat.nvim/commit/28bfc9789c815221b313e413d890348ff2a93d32))
+
+
+### Bug Fixes
+
+* **complete:** reuse cached context in the second completefunc phase ([04d4466](https://github.com/wsdjeg/chat.nvim/commit/04d4466c4a83001f0437fb675bc0544f7086a6e4))
+* **context:** make truncation notice consistent and page backwards ([5623ff1](https://github.com/wsdjeg/chat.nvim/commit/5623ff1ce687c2ff8b56c324c44ace77cd1d0285))
+* **docs:** declare bigdecimal so Jekyll builds on Ruby 3.4 ([687e9e5](https://github.com/wsdjeg/chat.nvim/commit/687e9e5032ae6fce79190827c7395fbee602e9b9))
+* **integrations:** reject a platform name as a chat id ([112ebd5](https://github.com/wsdjeg/chat.nvim/commit/112ebd5e60bc9283112dc11a15553d7a3004b5df))
+* **lark:** close in-flight request watchdogs on disconnect ([9022ea4](https://github.com/wsdjeg/chat.nvim/commit/9022ea4fb5fcccd4447fc8a7ea15952962584420))
+* **lark:** escape & in browser URL only where cmd.exe parses it ([563dafb](https://github.com/wsdjeg/chat.nvim/commit/563dafb8142bde6b293e9188aef46043814ca11c))
+* **lark:** keep the whole authorize URL when opening the browser ([711105e](https://github.com/wsdjeg/chat.nvim/commit/711105eeef123af5650fb81418b5fc5abd516647))
+* **lark:** open the consent page on Termux via an existing opener ([f110545](https://github.com/wsdjeg/chat.nvim/commit/f11054512d17fc15d0efbb5edc3c4677ed3def7a))
+* **memory:** close implementation gaps in the three-tier memory system ([d7a1329](https://github.com/wsdjeg/chat.nvim/commit/d7a1329453d90c9d38d101c2f5c0037a1e05572f))
+* **memory:** close remaining similarity, merge, timer and load-order gaps ([27ba5f4](https://github.com/wsdjeg/chat.nvim/commit/27ba5f4507e8df269dd7a09f85c8fec7c22fd481))
+* **preview:** keep messages inside the viewport on mobile ([d444b3f](https://github.com/wsdjeg/chat.nvim/commit/d444b3f1e07e4df6b6d7a77d4722a0305bde2585))
+* **protocol:** support openrouter reasoning field and ignore sse comments ([7e5b472](https://github.com/wsdjeg/chat.nvim/commit/7e5b4729f4fa7e021214c237044cc9879c06f9cc))
+* **providers:** fetch ollama models asynchronously to avoid blocking ([8e77132](https://github.com/wsdjeg/chat.nvim/commit/8e77132577edca7a35d0891ffad4c1d1022be0c7))
+* **provider:** validate provider names and report the model after a switch ([6f780b6](https://github.com/wsdjeg/chat.nvim/commit/6f780b69b3b3d75466a97a011d4b546de2785c14))
+* **skills:** never append state receipts to the message list ([53ba596](https://github.com/wsdjeg/chat.nvim/commit/53ba59653f247d72639f2c5cdaa8dfc8211e14cd))
+* **skills:** redraw result title on /title and resolve /cwd against session cwd ([847bf4b](https://github.com/wsdjeg/chat.nvim/commit/847bf4bae065d8a7897d0ed0e57a7b7b14eb97c7))
+* **skills:** route receipts by origin so remote callers get feedback ([6c57eae](https://github.com/wsdjeg/chat.nvim/commit/6c57eae81c21440e6b8ef8a6511d8eca8f942b62))
+* **skills:** use a single output channel per skill ([1bf8a91](https://github.com/wsdjeg/chat.nvim/commit/1bf8a9111f7bd35087f92f2c2e9e8cff6a503a2a))
+* **weixin:** deliver voice messages when WeChat returns no transcript ([f4c117f](https://github.com/wsdjeg/chat.nvim/commit/f4c117fd7a67ce213c972bd015c4cb3aed32de8d))
+
+
+### Code Refactoring
+
+* **windows:** drop :Chat complete tracing scaffolding ([2006976](https://github.com/wsdjeg/chat.nvim/commit/2006976ffc574a4078cf237278750918abb960f0))
+
+
+### Documentation
+
+* **agents:** forbid keystroke simulation in headless tests ([9b3b1c5](https://github.com/wsdjeg/chat.nvim/commit/9b3b1c542869109bcfa3ef595050841b799de944))
+* **api:** complete the endpoint tables and the built-in skills list ([da586bd](https://github.com/wsdjeg/chat.nvim/commit/da586bdd481f20dc05eb0a376a370dfff4aca675))
+* document truncation paging and unbridge argument forms ([bb609df](https://github.com/wsdjeg/chat.nvim/commit/bb609dfa61753d57689ba11791793252a5416e8e))
+* **ideas:** add memory system capability gaps proposal ([bb0206b](https://github.com/wsdjeg/chat.nvim/commit/bb0206b2d216aca880b4705c8ad21bac2c28444c))
+* **ideas:** drop 001 project-scoped tools as unsafe ([dfff00b](https://github.com/wsdjeg/chat.nvim/commit/dfff00b9a74f59efada00117b8e45119bc8426b4))
+* **ideas:** drop fully shipped ideas, mark partial ones ([e750de7](https://github.com/wsdjeg/chat.nvim/commit/e750de72a8261d386e40ab34ef53736ef1f2dbed))
+* reposition as an AI agent runtime in README and site homepage ([457c32a](https://github.com/wsdjeg/chat.nvim/commit/457c32a5254b86be523db21ad89b584f97c1e1fc))
+
+
+### Tests
+
+* add wall-clock profile mode and cache test deps ([e232aa5](https://github.com/wsdjeg/chat.nvim/commit/e232aa521bf6c8f9cc22bd13dcbf7efebeacc560))
+* **lark:** scope the poll timer assertion to poll-created handles ([bac9932](https://github.com/wsdjeg/chat.nvim/commit/bac99320c13b443bc5156ceae1aab631bad2d21d))
+
 ## [1.12.0](https://github.com/wsdjeg/chat.nvim/compare/v1.11.1...v1.12.0) (2026-11-15)
 
 
