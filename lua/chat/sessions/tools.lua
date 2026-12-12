@@ -128,6 +128,30 @@ local function has_tool_result(session_id, tool_call_id)
   return false
 end
 
+--- Publish one tool-call delta to the SSE subscribers, if any.
+---
+--- This is streaming-only information: `function.arguments` arrives in
+--- fragments and is complete only once on_progress_tool_call_done runs, so a
+--- remote client that wants to show a running tool call needs the deltas.
+--- Failures here must never interrupt tool call handling.
+--- @param jobid integer The job identifier
+--- @param detail table { index, name?, arguments_delta? }
+local function publish_tool_call_delta(jobid, detail)
+  local ok, sse = pcall(require, 'chat.http.sse')
+  if not ok or not sse then
+    return
+  end
+  local ok2, progress = pcall(require, 'chat.sessions.progress')
+  if not ok2 or not progress then
+    return
+  end
+  local session_id = progress.get_progress_session(jobid)
+  if not session_id then
+    return
+  end
+  pcall(sse.publish_tool_call, session_id, detail)
+end
+
 function M.on_progress_tool_call(jobid, tool_call)
   job_tool_calls[jobid] = job_tool_calls[jobid] or {}
 
@@ -153,6 +177,7 @@ function M.on_progress_tool_call(jobid, tool_call)
 
   local state = job_tool_calls[jobid][idx]
 
+  local name_delta
   -- function.name is not a delta, just overwrite when it appears
   if
     tool_call['function']
@@ -161,16 +186,27 @@ function M.on_progress_tool_call(jobid, tool_call)
     and tool_call['function'].name ~= ''
   then
     state['function'].name = tool_call['function'].name
+    name_delta = state['function'].name
   end
 
+  local arguments_delta
   -- function.arguments is streamed as chunks, must be concatenated
   if
     tool_call['function']
     and tool_call['function'].arguments ~= nil
     and tool_call['function'].arguments ~= vim.NIL
   then
+    arguments_delta = tool_call['function'].arguments
     state['function'].arguments = state['function'].arguments
-      .. tool_call['function'].arguments
+      .. arguments_delta
+  end
+
+  if name_delta or (arguments_delta and arguments_delta ~= '') then
+    publish_tool_call_delta(jobid, {
+      index = idx,
+      name = name_delta,
+      arguments_delta = arguments_delta,
+    })
   end
 end
 

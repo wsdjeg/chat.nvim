@@ -48,6 +48,8 @@ chat.nvim offers HTTP API for external applications to interact with your chat s
 | `/session/{id}/upload`| POST   | Upload a file to session            |
 | `/session/{id}/bridge`| GET    | List bridged integrations           |
 | `/session/{id}/bridge/{platform}` | PUT | Bridge an integration    |
+| `/stream`             | GET    | SSE stream of unfinished replies    |
+| `/sessions/{id}/stream` | GET  | SSE stream for one session          |
 | `/session`            | GET    | Get HTML preview (no auth required) |
 
 ### Example

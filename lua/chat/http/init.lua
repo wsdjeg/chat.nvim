@@ -181,6 +181,13 @@ function M.start()
 end
 
 function M.stop()
+  -- Terminate live SSE streams first: they are long-lived connections that
+  -- the accept loop knows nothing about, so closing the listener alone would
+  -- leave them dangling until the client reconnects.
+  local ok, sse = pcall(require, 'chat.http.sse')
+  if ok and sse then
+    pcall(sse.shutdown)
+  end
   if M._server then
     M._server:close()
     M._server = nil

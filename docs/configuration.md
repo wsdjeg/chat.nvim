@@ -306,6 +306,40 @@ http = {
 
 ---
 
+## SSE Streaming Configuration
+
+`GET /stream` and `GET /sessions/{id}/stream` publish chat.nvim's own state: the
+assistant output of `in_progress` sessions that has not been appended to the
+session history yet. A remote client subscribes once instead of polling while a
+reply streams. See [HTTP API](./api/http/#get-stream) for the wire format.
+
+| Option                    | Type    | Default | Description                                                              |
+| ------------------------- | ------- | ------- | ------------------------------------------------------------------------ |
+| `http.sse.enable`         | boolean | `true`  | Set `false` to answer `503` and never stream                             |
+| `http.sse.keepalive`      | number  | `15000` | Interval of `: keep-alive` comments in milliseconds; `0` disables them   |
+| `http.sse.max_subscribers`| number  | `32`    | Hard cap on concurrent subscribers; each holds an open socket            |
+
+```lua
+http = {
+  api_key = 'your-secret-key',
+  sse = {
+    enable = true,
+    keepalive = 15000,     -- ms between keep-alive comments
+    max_subscribers = 32,  -- concurrent open streams
+  },
+}
+```
+
+### Notes
+
+{: .warning }
+
+> - Keep-alive is the only way to notice a subscriber that vanished while idle: the HTTP layer stops reading once a request is handled, so a periodic write is what surfaces a dead socket
+> - Each subscriber holds one open TCP connection; raising `max_subscribers` raises the file descriptor usage of the Neovim process
+> - `chat.nvim` drops a subscriber when a write fails, so a crashed client cannot occupy a slot forever
+
+---
+
 ## API Key Configuration
 
 Configure API keys for the AI providers you plan to use:

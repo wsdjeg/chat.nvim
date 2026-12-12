@@ -1320,6 +1320,75 @@ local function handle_get_bridges(client, path)
 end
 
 --------------------------------------------------
+-- Server-Sent Events (live stream of unfinished messages)
+--------------------------------------------------
+
+--- Start an SSE stream and greet the subscriber with the current snapshot.
+---
+--- Headers go out first, so the client can render its UI immediately; a
+--- rejection must therefore be decided *before* `start_stream` (a 503 with a
+--- JSON body), because once the headers are sent the status is fixed.
+--- @param client table uv tcp handle
+--- @param session string|nil single-session filter
+local function open_stream(client, session)
+  local sse = require('chat.http.sse')
+
+  local ok, err = sse.can_subscribe()
+  if not ok then
+    response.send_json(client, 503, { error = err })
+    return
+  end
+
+  if not response.start_stream(client) then
+    return
+  end
+
+  local sub, sub_err = sse.subscribe(client, { session = session })
+  if not sub then
+    -- The connection is already a stream at this point: terminate the
+    -- chunked body so the client sees a clean EOF instead of a hang.
+    log.warn('[http] SSE subscribe failed: ' .. tostring(sub_err))
+    response.end_stream(client)
+    return
+  end
+
+  sse.hello(sub)
+end
+
+--- GET /stream: stream the unfinished output of every in-progress session.
+---
+--- Optional `?session=id` narrows the stream to one session, matching the
+--- session-scoped route without a second URL shape.
+local function handle_stream(client, path)
+  local session
+  local query = path:match('^/stream%?(.*)$')
+  if query then
+    local wanted = query:match('session=([^&]+)')
+    if wanted then
+      session = url_decode(wanted)
+    end
+  end
+  open_stream(client, session)
+end
+
+--- GET /sessions/:id/stream: stream the unfinished output of one session.
+local function handle_session_stream(client, path)
+  local session_id = path:match('^/sessions/([^/]+)/stream$')
+  if not session_id then
+    response.send_response(client, 400)
+    return
+  end
+
+  session_id = url_decode(session_id)
+
+  if not ensure_session_exists(client, session_id) then
+    return
+  end
+
+  open_stream(client, session_id)
+end
+
+--------------------------------------------------
 -- Main dispatcher
 --------------------------------------------------
 
@@ -1342,7 +1411,11 @@ function M.handle_request(client, method, path, headers, body, content_length)
   end
 
   -- Route handling
-  if method == 'GET' and path == '/sessions' then
+  if method == 'GET' and (path == '/stream' or path:match('^/stream%?')) then
+    handle_stream(client, path)
+  elseif method == 'GET' and path:match('^/sessions/[^/]+/stream$') then
+    handle_session_stream(client, path)
+  elseif method == 'GET' and path == '/sessions' then
     handle_list_sessions(client)
   elseif method == 'GET' and path:match('^/sessions/[^/]+/raw$') then
     handle_get_session_raw(client, path)

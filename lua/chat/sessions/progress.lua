@@ -10,6 +10,29 @@ local progress_usage = {} ---@type table<string, table>
 local jobid_session = {} ---@type table<integer, string>
 local progress_messages = {} ---@type table<string, string>
 
+--- Publish chat.nvim's own streaming state to the SSE subscribers.
+---
+--- Runs on every stream chunk, i.e. very often, so it must never be able to
+--- break the message flow: a missing or broken SSE module, an encode failure
+--- on invalid UTF-8, or a dead socket is always swallowed here. The hooks are
+--- also what keeps `chat.http.sse` out of the provider path.
+--- @param fn function Receives the sse module
+local function publish(fn)
+  local ok, sse = pcall(require, 'chat.http.sse')
+  if not ok or not sse then
+    return
+  end
+  -- Fast path: nobody subscribed, skip the payload entirely.
+  local listening = false
+  pcall(function()
+    listening = sse.has_subscribers()
+  end)
+  if not listening then
+    return
+  end
+  pcall(fn, sse)
+end
+
 --- Associates a session ID with a job ID for tracking streaming progress
 --- @param session_id string The session identifier
 --- @param jobid integer The job identifier for the streaming request
@@ -95,6 +118,10 @@ function M.on_progress(jobid, text)
     end
 
     progress_messages[session_id] = (progress_messages[session_id] or '') .. text
+
+    publish(function(sse)
+      sse.publish_delta(session_id, 'content', text)
+    end)
   end
 end
 
@@ -126,6 +153,10 @@ function M.on_progress_reasoning_content(jobid, text)
     progress_reasoning_contents[session_id] = (
       progress_reasoning_contents[session_id] or ''
     ) .. text
+
+    publish(function(sse)
+      sse.publish_delta(session_id, 'reasoning_content', text)
+    end)
   end
 end
 
@@ -223,6 +254,22 @@ function M.on_progress_done(jobid, opts)
     require('chat.integrations').on_response(session_id, message.content)
   end
 
+  -- The unfinished message is now persisted: tell SSE subscribers to drop
+  -- their local copy and render the final text from the history instead.
+  if session_id then
+    local finish_reason = progress_finish_reasons[jobid]
+    publish(function(sse)
+      sse.publish_done({
+        session = session_id,
+        complete = true,
+        finish_reason = finish_reason,
+        content = message and message.content or '',
+        reasoning_content = message and message.reasoning_content or '',
+        tool_calls = has_tool_calls and #opts.tool_calls or 0,
+      })
+    end)
+  end
+
   -- A complete (non-truncated) response closes any continuation chain.
   continue.reset(session_id)
 
@@ -253,6 +300,19 @@ function M.on_progress_partial(jobid)
     continue.set_pending(session_id, message)
   end
 
+  -- The reply is *not* finished: the client must keep its buffer, because the
+  -- continuation request appends more deltas to it. `content_length` lets a
+  -- client that replaces state on every event stay in sync.
+  publish(function(sse)
+    sse.publish_partial({
+      session = session_id,
+      finish_reason = 'length',
+      content_length = #(message and message.content or ''),
+      reasoning_length = #(message and message.reasoning_content or ''),
+      continuation = continue.get_count(session_id),
+    })
+  end)
+
   require('chat.sessions.storage').write_cache(session_id)
 end
 
@@ -264,6 +324,26 @@ end
 function M.on_progress_exit(jobid, code, signal)
   local session_id = M.get_progress_session(jobid)
   if session_id then
+    -- Buffered output still present here means the request never reached
+    -- on_progress_done: it was aborted (stopped by the user, a failing
+    -- connection, a killed job) or died mid-stream. The content is discarded
+    -- from memory, so the client has to drop its copy too -- otherwise it
+    -- keeps showing a reply that is not in the history and will never be.
+    if
+      progress_messages[session_id] ~= nil
+      or progress_reasoning_contents[session_id] ~= nil
+    then
+      publish(function(sse)
+        sse.publish_done({
+          session = session_id,
+          complete = false,
+          aborted = true,
+          content = '',
+          reasoning_content = '',
+        })
+      end)
+    end
+
     progress_reasoning_contents[session_id] = nil
     progress_messages[session_id] = nil
   end

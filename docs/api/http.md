@@ -1502,6 +1502,110 @@ curl -X DELETE http://127.0.0.1:7777/session/2024-01-15-10-30-00/bridge \
 
 ---
 
+### GET `/stream`
+
+Subscribe to a **Server-Sent Events** stream of the replies that chat.nvim is
+currently generating.
+
+This is not the provider stream. It publishes chat.nvim's own state: the
+assistant output of every `in_progress` session that has **not been appended to
+the session history yet**. A client (e.g. [Nova](../index/#example-nova)) keeps
+one connection open instead of polling `GET /sessions` and `GET /sessions/{id}/raw`
+while a reply is being produced.
+
+**Query Parameters:**
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `session` | string | No | Narrow the stream to a single session |
+
+**Response (200 OK):**
+
+```
+Content-Type: text/event-stream; charset=utf-8
+Transfer-Encoding: chunked
+Cache-Control: no-cache
+Connection: keep-alive
+```
+
+The body is HTTP/1.1 chunked and stays open. Frames:
+
+| Event | Payload | Meaning |
+|---|---|---|
+| `retry` | bare SSE comment `retry: 3000` | Reconnect delay in milliseconds, sent first |
+| `snapshot` | `{"sessions":[{...}]}` | Full partial state on subscribe, so a client that connects mid-generation renders the text already produced |
+| `delta` | `{"session":..,"content":".."}` or `{"session":..,"reasoning_content":".."}` | Append the fragment to the client-side buffer. One frame per stream chunk |
+| `tool_call` | `{"session":..,"index":N,"name":"..","arguments_delta":".."}` | A tool call is being streamed; `arguments_delta` accumulates like `delta` |
+| `partial` | `{"session":..,"finish_reason":"length","content_length":N,...}` | The reply was truncated by `max_tokens` and a continuation request resumes it: **keep the buffer**, more deltas follow |
+| `done` | `{"session":..,"complete":true,"content":"..",...}` | The reply finished and was **persisted**: drop the local buffer and render from the history |
+| `done` (aborted) | `{"session":..,"complete":false,"aborted":true}` | The request was stopped, the connection failed, or the job died: the partial text is discarded, **drop the local buffer** |
+
+`snapshot` entries carry `session`, `provider`, `model`, `cwd`, `content`,
+`reasoning_content` and `in_progress`. `content` is the whole partial text,
+including a not-yet-finished auto-continuation fragment, so a client can replace
+its local copy with the snapshot verbatim.
+
+A `: keep-alive` comment is sent periodically (see `http.sse.keepalive`). It
+exists because the server stops reading a handled request, making a write the
+only way to notice a subscriber that vanished while idle.
+
+**Response Status Codes:**
+
+| Status Code | Description |
+|---|---|
+| 200 | Success - stream opened |
+| 401 | Invalid or missing API key |
+| 503 | Streaming disabled (`http.sse.enable = false`) or the subscriber limit is reached |
+
+**Example:**
+
+```bash
+curl -N -H "X-API-Key: your-secret-key" http://127.0.0.1:7777/stream
+```
+
+```
+retry: 3000
+
+event: snapshot
+data: {"sessions":[{"session":"2024-01-15-10-30-00","provider":"openai","model":"gpt-4o","cwd":"/home/user/project","content":"I'd be happy","reasoning_content":"","in_progress":true}]}
+
+event: delta
+data: {"session":"2024-01-15-10-30-00","content":" to help you"}
+
+event: done
+data: {"session":"2024-01-15-10-30-00","complete":true,"finish_reason":"stop","content":"I'd be happy to help you ...","reasoning_content":"","tool_calls":0}
+```
+
+---
+
+### GET `/sessions/{id}/stream`
+
+Same stream as `GET /stream`, scoped to one session. Equivalent to
+`GET /stream?session={id}`, but answers `404` for an unknown session.
+
+**Path Parameters:**
+
+| Parameter | Description |
+|---|---|
+| `id` | Session ID |
+
+**Response Status Codes:**
+
+| Status Code | Description |
+|---|---|
+| 200 | Success - stream opened |
+| 404 | Session not found |
+| 503 | Streaming disabled or the subscriber limit is reached |
+
+**Example:**
+
+```bash
+curl -N -H "X-API-Key: your-secret-key" \
+  http://127.0.0.1:7777/sessions/2024-01-15-10-30-00/stream
+```
+
+---
+
 ### GET `/session`
 
 Get an HTML preview of a session (**no authentication required**, accessible directly from a browser).

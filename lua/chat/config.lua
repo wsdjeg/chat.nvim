@@ -101,6 +101,24 @@ local default = {
     host = '127.0.0.1',
     port = 7777,
     api_key = '',
+    -- Server-Sent Events endpoint: GET /stream (all sessions) and
+    -- GET /sessions/{id}/stream (one session). It publishes chat.nvim's own
+    -- state, i.e. the assistant output of in-progress sessions that has not
+    -- been appended to the session history yet. Clients (Nova) subscribe once
+    -- instead of polling GET /sessions.
+    sse = {
+      -- Set false to answer 503 and never stream. The regular endpoints keep
+      -- working either way.
+      enable = true,
+      -- Interval of `: keep-alive` comments in milliseconds (default 15000).
+      -- Keep-alive is the only way to notice a subscriber that vanished while
+      -- idle, because the HTTP layer stops reading handled requests. 0 disables
+      -- the timer, leaving zombie subscribers until the next event.
+      keepalive = 15000,
+      -- Hard cap on concurrent subscribers (default 32). Each one holds an
+      -- open socket, so an unbounded count would exhaust file descriptors.
+      max_subscribers = 32,
+    },
   },
   -- default allowed_path is empty string, which means no files is allowed.
   allowed_path = '',
