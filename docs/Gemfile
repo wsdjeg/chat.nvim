@@ -3,9 +3,17 @@ source "https://rubygems.org"
 # Modern Jekyll, self-hosted on Cloudflare Pages. The github-pages gem is
 # gone: it pinned a Ruby-3-era stack (Jekyll 3.9 / Liquid 4.0.0) that needed
 # compat shims for Ruby >= 3.2. Jekyll 4.4 declares csv/webrick itself and
-# pulls Liquid 4.0.4+ (bigdecimal + no taint crash), so Ruby 3.4 on
-# Cloudflare Pages works out of the box.
+# pulls Liquid 4.0.4+, so Ruby 3.4 on Cloudflare Pages works.
 gem "jekyll", "~> 4.4"
+
+# Not out of the box: Ruby 3.4 dropped bigdecimal from the default gems, and
+# Liquid 4.0.4 still `require "bigdecimal"`s while it loads, so a Gemfile that
+# omits this dies before Jekyll starts with
+#   cannot load such file -- bigdecimal (LoadError)
+# Cloudflare Pages runs `BUNDLE_WITHOUT="development test"`, so it has to stay
+# in the default group: neither :jekyll_plugins nor a dev/test group is
+# guaranteed to be installed there.
+gem "bigdecimal", "~> 3.1"
 
 # Theme, pinned exactly: the rendered site only changes when WE bump this.
 # (Pulled from rubygems, so builds do not depend on the GitHub API.)
