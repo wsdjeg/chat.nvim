@@ -223,6 +223,58 @@ Values that cannot be converted are passed through untouched — your own valida
 
 Handlers can therefore assume: a declared `boolean` param arrives as a real boolean, a declared `number`/`integer` as a number, and a declared `array` as a table.
 
+### Tool Call Display (`M.info`)
+
+A tool module can export `info(arguments, ctx)` to control the line the chat
+buffer shows after `🔧 Executing tool: `. It returns a string; the first line
+lands right after the prefix and every following line is indented to align
+under it.
+
+Prose arguments — a commit message with a body — read badly inline: the whole
+message becomes one enormous header line. `chat.tool_display.format_message()`
+handles that case for you:
+
+```lua
+local tool_display = require('chat.tool_display')
+
+function M.info(action, ctx)
+  local ok, args = pcall(vim.json.decode, action)
+  if ok then
+    local parts = { 'git_commit' }
+    if args.amend then
+      table.insert(parts, 'amend=true')
+    end
+    -- `message` last: a multi-line value renders as a `>` block, and
+    -- anything appended after it would land on the block's last line.
+    if args.message then
+      table.insert(parts, tool_display.format_message(args.message))
+    end
+    return table.concat(parts, ' ')
+  end
+  return 'git_commit'
+end
+```
+
+A single-line value stays inline (`message="fix: crash on start"`); a
+multi-line value keeps only the key on the header and returns the body as a
+`>` blockquote below it:
+
+```
+[20:34:22] 🤖 Bot: 🔧 Executing tool: git_commit amend=true message=
+> refactor(客户): 统一口径
+>
+> - 第一条
+> - 第二条
+```
+
+Lines starting with `>` are drawn flush left by the formatter, so the body
+reads like text instead of being pushed to the right margin. Trailing blank
+lines are trimmed, and an empty message line becomes a bare `>` so paragraph
+breaks survive.
+
+Keep a block-producing parameter **last** in the parts list — anything appended
+after it joins the block's final line.
+
 ### Synchronous Tool Example
 
 Here is an example for a synchronous `get_weather` tool:

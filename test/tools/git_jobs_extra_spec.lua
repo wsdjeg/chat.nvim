@@ -166,11 +166,23 @@ end
 
 function TestGitJobsExtra:testCommitInfoFormats()
   local m = require('chat.tools.git_commit')
+  -- flags first, `message` last so a multi-line value stays at the end
   lu.assertEquals(
-    'git_commit message="hi" allow_empty=true amend=true',
+    'git_commit allow_empty=true amend=true message="hi"',
     m.info('{"message":"hi","allow_empty":true,"amend":true}', {})
   )
   lu.assertEquals('git_commit', m.info('not-a-json', {}))
+end
+
+function TestGitJobsExtra:testCommitInfoMultilineMessage()
+  local m = require('chat.tools.git_commit')
+  lu.assertEquals(
+    'git_commit amend=true message=\n> refactor: unify naming\n>\n> - first point\n> - second point',
+    m.info(
+      '{"message":"refactor: unify naming\\n\\n- first point\\n- second point","amend":true}',
+      {}
+    )
+  )
 end
 
 -- git_fetch ---------------------------------------------------------------
@@ -255,7 +267,7 @@ end
 function TestGitJobsExtra:testMergeInfoFormats()
   local m = require('chat.tools.git_merge')
   lu.assertEquals(
-    'git_merge branch="b" message="m" no_ff=true ff_only=true abort=true continue=true',
+    'git_merge branch="b" no_ff=true ff_only=true abort=true continue=true message="m"',
     m.info(
       '{"branch":"b","message":"m","no_ff":true,"ff_only":true,"abort":true,"continue":true}',
       {}
@@ -484,7 +496,7 @@ end
 function TestGitJobsExtra:testStashInfoFormats()
   local m = require('chat.tools.git_stash')
   lu.assertEquals(
-    'git_stash action="pop" message="m" index=2',
+    'git_stash action="pop" index=2 message="m"',
     m.info('{"action":"pop","message":"m","index":2}', {})
   )
   lu.assertEquals('git_stash', m.info('not-a-json', {}))

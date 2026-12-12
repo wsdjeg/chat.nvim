@@ -6,6 +6,7 @@ local sessions = require('chat.sessions')
 local util = require('chat.util')
 local usage_util = require('chat.usage')
 local icons = require('chat.icons')
+local tool_display = require('chat.tool_display')
 
 --- Build role labels from the `names` / `icons` config.
 ---
@@ -65,7 +66,15 @@ function M.generate_message(message, session)
       table.insert(msg, base .. tool_info[1])
       if #tool_info > 1 then
         for j = 2, #tool_info do
-          table.insert(msg, string.rep(' ', vim.api.nvim_strwidth(base)) .. tool_info[j])
+          -- A `>` block (a multi-line `message=`, see chat.tool_display) is
+          -- prose: indenting it under the header pushes it to the right
+          -- margin and it stops reading like text. Scalar overflow stays
+          -- aligned under the summary it continues.
+          if tool_display.is_block_line(tool_info[j]) then
+            table.insert(msg, tool_info[j])
+          else
+            table.insert(msg, string.rep(' ', vim.api.nvim_strwidth(base)) .. tool_info[j])
+          end
         end
       end
       table.insert(msg, '')

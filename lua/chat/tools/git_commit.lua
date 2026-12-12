@@ -1,6 +1,7 @@
 local M = {}
 
 local config = require('chat.config')
+local tool_display = require('chat.tool_display')
 local util = require('chat.util')
 local job = require('job')
 
@@ -203,14 +204,16 @@ function M.info(action, ctx)
   local ok, args = pcall(vim.json.decode, action)
   if ok then
     local parts = { 'git_commit' }
-    if args.message then
-      table.insert(parts, string.format('message="%s"', args.message))
-    end
     if args.allow_empty then
       table.insert(parts, 'allow_empty=true')
     end
     if args.amend then
       table.insert(parts, 'amend=true')
+    end
+    -- `message` goes last: a multi-line value renders as a `>` block, and
+    -- anything appended after it would land on the block's last line.
+    if args.message then
+      table.insert(parts, tool_display.format_message(args.message))
     end
     return table.concat(parts, ' ')
   end

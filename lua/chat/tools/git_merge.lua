@@ -1,6 +1,7 @@
 local M = {}
 
 local config = require('chat.config')
+local tool_display = require('chat.tool_display')
 local util = require('chat.util')
 local job = require('job')
 
@@ -198,9 +199,6 @@ function M.info(action, ctx)
     if args.branch then
       table.insert(parts, string.format('branch="%s"', args.branch))
     end
-    if args.message then
-      table.insert(parts, string.format('message="%s"', args.message))
-    end
     if args.no_ff then
       table.insert(parts, 'no_ff=true')
     end
@@ -212,6 +210,11 @@ function M.info(action, ctx)
     end
     if args.continue then
       table.insert(parts, 'continue=true')
+    end
+    -- `message` goes last: a multi-line value renders as a `>` block, and
+    -- anything appended after it would land on the block's last line.
+    if args.message then
+      table.insert(parts, tool_display.format_message(args.message))
     end
     return table.concat(parts, ' ')
   end

@@ -113,6 +113,32 @@ function TestFormatter:test_assistant_tool_call_nil_entry()
   lu.assertStrContains(table.concat(lines, '\n'), 'get_time')
 end
 
+function TestFormatter:test_tool_call_multiline_message_is_flush_left()
+  local sid = real_sessions.new()
+  local lines = formatter.generate_message({
+    role = 'assistant',
+    tool_calls = {
+      {
+        id = 't1',
+        ['function'] = {
+          name = 'git_commit',
+          arguments = vim.json.encode({
+            amend = true,
+            message = 'refactor: unify naming\n\n- first point',
+          }),
+        },
+      },
+    },
+    created = os.time(),
+  }, sid)
+  local joined = table.concat(lines, '\n')
+  lu.assertStrContains(joined, 'git_commit amend=true message=')
+  -- the block is drawn from column 0, not indented under the header prefix
+  lu.assertStrContains(joined, '\n> refactor: unify naming')
+  lu.assertStrContains(joined, '\n>\n')
+  lu.assertStrContains(joined, '\n> - first point')
+end
+
 function TestFormatter:test_tool_error_message()
   local lines = formatter.generate_message({
     role = 'tool',
