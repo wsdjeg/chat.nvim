@@ -49,6 +49,21 @@ function M.get_progress_session(jobid)
   return jobid_session[jobid]
 end
 
+--- Retrieves the job ID of the request currently streaming for a session.
+--- The reverse of get_progress_session(): callers that hold a session id
+--- (e.g. the SSE snapshot) need the job id to read per-job streaming state.
+--- A session runs one request at a time, so the first match is the one.
+--- @param session_id string The session identifier
+--- @return integer|nil The job id if a request is streaming, nil otherwise
+function M.get_session_jobid(session_id)
+  for jobid, sid in pairs(jobid_session) do
+    if sid == session_id then
+      return jobid
+    end
+  end
+  return nil
+end
+
 --- Stores usage statistics for a job
 --- @param jobid integer The job identifier
 --- @param usage table Usage statistics table (prompt_tokens, completion_tokens, etc.)
@@ -350,6 +365,15 @@ function M.on_progress_exit(jobid, code, signal)
   progress_usage[jobid] = nil
   progress_finish_reasons[jobid] = nil
   jobid_session[jobid] = nil
+
+  -- Only on_progress_tool_call_done clears the accumulated tool-call
+  -- arguments, and an aborted or failed round never reaches it. Dropping them
+  -- here keeps a dead round from leaking into the snapshot of a later request
+  -- that reuses this job id.
+  local ok, sess_tools = pcall(require, 'chat.sessions.tools')
+  if ok and sess_tools then
+    pcall(sess_tools.clear_job_tool_calls, jobid)
+  end
 end
 --- Gets the current streaming message content for a session
 --- @param session_id string The session identifier

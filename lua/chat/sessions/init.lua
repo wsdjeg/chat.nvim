@@ -58,6 +58,7 @@ M.on_progress_reasoning_content = progress.on_progress_reasoning_content
 M.get_progress_message = progress.get_progress_message
 M.get_progress_reasoning_content = progress.get_progress_reasoning_content
 M.get_progress_session = progress.get_progress_session
+M.get_session_jobid = progress.get_session_jobid
 M.set_progress_usage = progress.set_progress_usage
 M.set_progress_finish_reason = progress.set_progress_finish_reason
 M.get_progress_finish_reason = progress.get_progress_finish_reason
@@ -69,6 +70,7 @@ M.cancel_progress = progress.cancel_progress
 -- ─── Tool Calls ────────────────────────────────────────────────
 M.on_progress_tool_call = tools.on_progress_tool_call
 M.on_progress_tool_call_done = tools.on_progress_tool_call_done
+M.get_job_tool_calls = tools.get_job_tool_calls
 
 -- ─── Async Tools ───────────────────────────────────────────────
 M.start_async_tool = async.start_async_tool

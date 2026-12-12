@@ -1541,9 +1541,27 @@ The body is HTTP/1.1 chunked and stays open. Frames:
 | `done` (aborted) | `{"session":..,"complete":false,"aborted":true}` | The request was stopped, the connection failed, or the job died: the partial text is discarded, **drop the local buffer** |
 
 `snapshot` entries carry `session`, `provider`, `model`, `cwd`, `content`,
-`reasoning_content` and `in_progress`. `content` is the whole partial text,
-including a not-yet-finished auto-continuation fragment, so a client can replace
-its local copy with the snapshot verbatim.
+`reasoning_content`, `tool_calls` and `in_progress`. `content` is the whole
+partial text, including a not-yet-finished auto-continuation fragment, so a
+client can replace its local copy with the snapshot verbatim.
+
+`tool_calls` is the accumulated state of a **tool round in progress**:
+
+| Field | Type | Description |
+|---|---|---|
+| `index` | number | Provider's own index (OpenAI starts at 0, Anthropic at 1) |
+| `id` | string | Tool call ID, matching the ids used later in the history |
+| `type` | string | Call type, normally `function` |
+| `name` | string | Tool name |
+| `arguments` | string | Raw JSON arguments accumulated so far |
+
+`tool_call` events are incremental, so a client that subscribes in the middle of
+a tool round cannot rebuild the fragments already streamed — this is where it
+gets them, and they line up with the `index` of the deltas that follow.
+`arguments` may still be **incomplete**: it is the concatenation of the
+fragments received so far, exactly like the deltas it was assembled from. It
+becomes valid JSON only once the round ends and the assistant message is
+persisted. The array is empty when no tool round is running.
 
 A `: keep-alive` comment is sent periodically (see `http.sse.keepalive`). It
 exists because the server stops reading a handled request, making a write the
@@ -1567,13 +1585,24 @@ curl -N -H "X-API-Key: your-secret-key" http://127.0.0.1:7777/stream
 retry: 3000
 
 event: snapshot
-data: {"sessions":[{"session":"2024-01-15-10-30-00","provider":"openai","model":"gpt-4o","cwd":"/home/user/project","content":"I'd be happy","reasoning_content":"","in_progress":true}]}
+data: {"sessions":[{"session":"2024-01-15-10-30-00","provider":"openai","model":"gpt-4o","cwd":"/home/user/project","content":"I'd be happy","reasoning_content":"","tool_calls":[],"in_progress":true}]}
 
 event: delta
 data: {"session":"2024-01-15-10-30-00","content":" to help you"}
 
 event: done
 data: {"session":"2024-01-15-10-30-00","complete":true,"finish_reason":"stop","content":"I'd be happy to help you ...","reasoning_content":"","tool_calls":0}
+```
+
+A subscriber that connects while a tool round is streaming gets the
+accumulated fragments in the snapshot, then the following deltas:
+
+```
+event: snapshot
+data: {"sessions":[{"session":"2024-01-15-10-30-00","provider":"openai","model":"gpt-4o","cwd":"/home/user/project","content":"","reasoning_content":"","tool_calls":[{"index":0,"id":"call_abc","type":"function","name":"read_file","arguments":"{\"path\":\"README"}],"in_progress":true}]}
+
+event: tool_call
+data: {"session":"2024-01-15-10-30-00","index":0,"arguments_delta":".md\"}"}
 ```
 
 ---

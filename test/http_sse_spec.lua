@@ -307,6 +307,132 @@ function TestSSEModule:test_snapshot_keeps_continuation_between_requests()
   continue.reset(sid)
 end
 
+------------------------------------------------------------------------
+-- tool calls in the snapshot
+--
+-- `tool_call` events are incremental, so a client subscribing in the middle
+-- of a tool round cannot rebuild the arguments already streamed. The snapshot
+-- therefore carries the accumulated fragments; these tests pin that down.
+------------------------------------------------------------------------
+
+function TestSSEModule:test_describe_includes_streaming_tool_calls()
+  local sid = new_session()
+  local jobid = job.start('curl mock', {})
+  progress.set_session_jobid(sid, jobid)
+  local sess_tools = require('chat.sessions.tools')
+
+  sess_tools.on_progress_tool_call(jobid, {
+    index = 0,
+    id = 'call_1',
+    type = 'function',
+    ['function'] = { name = 'read_file', arguments = '{"path":' },
+  })
+  sess_tools.on_progress_tool_call(jobid, {
+    index = 0,
+    ['function'] = { arguments = '"README.md"}' },
+  })
+
+  local entry = sse.describe(sid)
+  lu.assertEquals(1, #entry.tool_calls)
+  lu.assertEquals(0, entry.tool_calls[1].index)
+  lu.assertEquals('call_1', entry.tool_calls[1].id)
+  lu.assertEquals('read_file', entry.tool_calls[1].name)
+  -- Both fragments, concatenated: the whole point of the snapshot path
+  lu.assertEquals('{"path":"README.md"}', entry.tool_calls[1].arguments)
+
+  sess_tools.clear_job_tool_calls(jobid)
+  progress.on_progress_exit(jobid, 0, 0)
+end
+
+function TestSSEModule:test_describe_tool_calls_empty_without_live_job()
+  local sid = new_session()
+  local entry = sse.describe(sid)
+  -- Always an array, never nil: a client can iterate unconditionally
+  lu.assertEquals('table', type(entry.tool_calls))
+  lu.assertEquals(0, #entry.tool_calls)
+end
+
+function TestSSEModule:test_get_job_tool_calls_orders_by_index()
+  local sid = new_session()
+  local jobid = job.start('curl mock', {})
+  progress.set_session_jobid(sid, jobid)
+  local sess_tools = require('chat.sessions.tools')
+
+  -- Anthropic starts its tool call index at 1, and a parallel round may emit
+  -- later indices first: the accessor must not depend on arrival order.
+  sess_tools.on_progress_tool_call(jobid, {
+    index = 2,
+    id = 'b',
+    ['function'] = { name = 'second', arguments = '{}' },
+  })
+  sess_tools.on_progress_tool_call(jobid, {
+    index = 1,
+    id = 'a',
+    ['function'] = { name = 'first', arguments = '{}' },
+  })
+
+  local entries = sess_tools.get_job_tool_calls(jobid)
+  lu.assertEquals(2, #entries)
+  lu.assertEquals(1, entries[1].index)
+  lu.assertEquals('first', entries[1].name)
+  lu.assertEquals(2, entries[2].index)
+  lu.assertEquals('second', entries[2].name)
+
+  -- Copies: a client-side mutation must not corrupt the streaming state
+  entries[1].name = 'mutated'
+  lu.assertEquals('first', sess_tools.get_job_tool_calls(jobid)[1].name)
+
+  sess_tools.clear_job_tool_calls(jobid)
+  progress.on_progress_exit(jobid, 0, 0)
+end
+
+function TestSSEModule:test_get_job_tool_calls_empty_for_unknown_job()
+  local entries = require('chat.sessions.tools').get_job_tool_calls(-1)
+  lu.assertEquals('table', type(entries))
+  lu.assertEquals(0, #entries)
+end
+
+function TestSSEModule:test_on_progress_exit_clears_leaked_tool_calls()
+  local sid = new_session()
+  local jobid = job.start('curl mock', {})
+  progress.set_session_jobid(sid, jobid)
+  local sess_tools = require('chat.sessions.tools')
+
+  -- An aborted round never reaches on_progress_tool_call_done, so the
+  -- fragments would leak into the snapshot of a later request reusing this
+  -- job id.
+  sess_tools.on_progress_tool_call(jobid, {
+    index = 0,
+    id = 'call_1',
+    ['function'] = { name = 'read_file', arguments = '{"path":' },
+  })
+  progress.on_progress_exit(jobid, 2, 0)
+
+  lu.assertEquals(0, #sess_tools.get_job_tool_calls(jobid))
+end
+
+function TestSSEModule:test_snapshot_carries_streaming_tool_calls()
+  local sid = new_session()
+  local jobid = job.start('curl mock', {})
+  progress.set_session_jobid(sid, jobid)
+  local sess_tools = require('chat.sessions.tools')
+
+  sess_tools.on_progress_tool_call(jobid, {
+    index = 0,
+    id = 'call_1',
+    ['function'] = { name = 'read_file', arguments = '{"path":"a.lua"}' },
+  })
+
+  local entries = sse.snapshot()
+  lu.assertEquals(1, #entries)
+  lu.assertEquals(sid, entries[1].session)
+  lu.assertEquals('read_file', entries[1].tool_calls[1].name)
+  lu.assertEquals('{"path":"a.lua"}', entries[1].tool_calls[1].arguments)
+
+  sess_tools.clear_job_tool_calls(jobid)
+  progress.on_progress_exit(jobid, 0, 0)
+end
+
 function TestSSEModule:test_publish_delta_reaches_subscriber()
   local sid = new_session()
   local c = make_client()

@@ -152,6 +152,60 @@ local function publish_tool_call_delta(jobid, detail)
   pcall(sse.publish_tool_call, session_id, detail)
 end
 
+--- Accumulated tool calls of a job, in provider order.
+---
+--- `job_tool_calls` is private to this module and is the only place where the
+--- streamed `function.arguments` fragments are accumulated: the `tool_call`
+--- events pushed to SSE subscribers are *incremental*, so a client that
+--- subscribes in the middle of a tool round cannot rebuild what already
+--- streamed. The snapshot path (`chat.http.sse.describe`) therefore reads the
+--- accumulated state through this function instead of replaying deltas.
+---
+--- Entries keep the provider's own `index` (OpenAI starts at 0, Anthropic at
+--- 1), so a client can match them against the `tool_call` events it already
+--- received. `arguments` is a raw JSON fragment: mid-round it may still be
+--- incomplete, exactly like the deltas it was assembled from -- only
+--- on_progress_tool_call_done makes it final.
+---
+--- The returned tables are copies: callers must not be able to corrupt the
+--- streaming state.
+--- @param jobid integer|string The job identifier
+--- @return table[] Ordered tool call states, empty when nothing is streaming
+function M.get_job_tool_calls(jobid)
+  local raw = job_tool_calls[jobid]
+  if not raw or type(raw) ~= 'table' then
+    return {}
+  end
+
+  local entries = {}
+  for idx, state in pairs(raw) do
+    if type(state) == 'table' and type(state['function']) == 'table' then
+      table.insert(entries, {
+        index = state.index or idx,
+        id = state.id,
+        type = state.type,
+        name = state['function'].name,
+        arguments = state['function'].arguments or '',
+      })
+    end
+  end
+  table.sort(entries, function(a, b)
+    return (a.index or 0) < (b.index or 0)
+  end)
+  return entries
+end
+
+--- Drop the accumulated tool-call state of a job.
+---
+--- on_progress_tool_call_done clears the state on the success path only. An
+--- aborted or failed round (cancel, connection error, malformed stream) leaves
+--- the fragments behind, so the exit path clears them here instead of letting
+--- them leak into the snapshot of a later request that reuses this job id.
+--- @param jobid integer|string The job identifier
+function M.clear_job_tool_calls(jobid)
+  job_tool_calls[jobid] = nil
+end
+
 function M.on_progress_tool_call(jobid, tool_call)
   job_tool_calls[jobid] = job_tool_calls[jobid] or {}
 

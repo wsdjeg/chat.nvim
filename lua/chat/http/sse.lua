@@ -12,6 +12,9 @@
 --
 --   retry: 3000\n\n                      advertised reconnect delay
 --   event: snapshot {"sessions":[{...}]} full partial state on subscribe
+--                   carries the accumulated tool calls of a running tool
+--                   round, so a client that connects mid round gets the
+--                   arguments already streamed (see M.describe)
 --   event: delta    {"session":..,"content":"..."}
 --                   {"session":..,"reasoning_content":"..."}
 --                   append the fragment to the client-side buffer
@@ -185,15 +188,26 @@ function M.can_subscribe()
 end
 
 --- Describe the in-flight assistant output of one session.
+---
 --- Content is the *whole* partial text: the pending fragment of an
 --- auto-continuation chain plus the buffer of the request currently running,
 --- so a client can replace its local copy with the snapshot verbatim.
+---
+--- `tool_calls` is the accumulated state of a tool round in progress. The
+--- `tool_call` events are incremental by nature, so a client that subscribes
+--- in the middle of a round cannot rebuild the `arguments` already streamed;
+--- this is where it gets them. Entries keep the provider's own `index`
+--- (OpenAI starts at 0, Anthropic at 1), so they line up with the deltas that
+--- follow. `arguments` is a raw JSON fragment and may still be incomplete --
+--- exactly like the deltas it was assembled from. Empty when no tool round is
+--- running.
 --- @param session_id string
 --- @return table|nil
 function M.describe(session_id)
   local progress = require('chat.sessions.progress')
   local storage = require('chat.sessions.storage')
   local continue = require('chat.sessions.continue')
+  local sess_tools = require('chat.sessions.tools')
 
   local data = storage.sessions[session_id]
   if not data then
@@ -206,6 +220,16 @@ function M.describe(session_id)
   local reasoning_content = (pending and pending.reasoning_content or '')
     .. (progress.get_progress_reasoning_content(session_id) or '')
 
+  -- Only a live job has accumulated tool-call fragments.
+  local jobid = progress.get_session_jobid(session_id)
+  local tool_calls = {}
+  if jobid then
+    local ok, entries = pcall(sess_tools.get_job_tool_calls, jobid)
+    if ok and type(entries) == 'table' then
+      tool_calls = entries
+    end
+  end
+
   return {
     session = session_id,
     provider = data.provider,
@@ -213,6 +237,7 @@ function M.describe(session_id)
     cwd = data.cwd,
     content = content,
     reasoning_content = reasoning_content,
+    tool_calls = tool_calls,
     in_progress = progress.is_in_progress(session_id),
   }
 end
@@ -236,6 +261,7 @@ function M.snapshot(session)
           entry.in_progress
           or entry.content ~= ''
           or entry.reasoning_content ~= ''
+          or (entry.tool_calls and #entry.tool_calls > 0)
         )
       then
         table.insert(entries, entry)
