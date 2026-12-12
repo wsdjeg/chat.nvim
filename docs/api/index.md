@@ -32,25 +32,46 @@ chat.nvim offers HTTP API for external applications to interact with your chat s
 ---
 ### Endpoints
 
-| Endpoint              | Method | Description                         |
-| --------------------- | ------ | ----------------------------------- |
-| `/`                   | POST   | Send message to a session           |
-| `/sessions`           | GET    | Get session list with details       |
-| `/sessions/{id}`      | GET    | Get a single session's details      |
-| `/session/new`        | POST   | Create a new session                |
-| `/session/{id}`       | DELETE | Delete a session (soft, into trash) |
-| `/trash`              | GET    | List soft-deleted sessions          |
-| `/trash/{target}/restore` | POST | Restore a deleted session        |
-| `/trash/{target}`     | DELETE | Permanently purge a deleted session |
-| `/session/{id}/stop`  | POST   | Stop generation                     |
-| `/session/{id}/clear` | POST   | Clear session messages              |
-| `/session/{id}/retry` | POST   | Retry last message                  |
-| `/session/{id}/upload`| POST   | Upload a file to session            |
-| `/session/{id}/bridge`| GET    | List bridged integrations           |
-| `/session/{id}/bridge/{platform}` | PUT | Bridge an integration    |
-| `/stream`             | GET    | SSE stream of unfinished replies    |
-| `/sessions/{id}/stream` | GET  | SSE stream for one session          |
-| `/session`            | GET    | Get HTML preview (no auth required) |
+| Endpoint | Method | Description |
+|---|---|---|
+| `/` | POST | Send message to a session |
+| `/sessions` | GET | List sessions with details |
+| `/sessions/{id}` | GET | Get a single session's details |
+| `/sessions/{id}/raw` | GET | Get a session's raw cache JSON |
+| `/providers` | GET | List providers and their models |
+| `/skills` | GET | List registered slash commands |
+| `/messages` | GET | Get messages for a session |
+| `/session/{id}/search` | GET | Search a session's messages |
+| `/logs` | GET | Get runtime log lines |
+| `/logs` | DELETE | Clear the runtime log |
+| `/usage-stats` | GET | Get request & token statistics |
+| `/usage-stats` | DELETE | Clear usage statistics |
+| `/trash` | GET | List soft-deleted sessions |
+| `/trash/{target}/restore` | POST | Restore a deleted session |
+| `/trash/{target}` | DELETE | Permanently purge a deleted session |
+| `/session/new` | POST | Create a new session |
+| `/session/{id}` | DELETE | Delete a session (soft, into trash) |
+| `/session/{id}/stop` | POST | Stop generation |
+| `/session/{id}/clear` | POST | Clear session messages |
+| `/session/{id}/retry` | POST | Retry last message |
+| `/session/{id}/messages/{index}` | DELETE | Delete a specific message |
+| `/session/{id}/provider` | PUT | Set the session's provider |
+| `/session/{id}/model` | PUT | Set the session's model |
+| `/session/{id}/cwd` | PUT | Set the session's working directory |
+| `/session/{id}/upload-dir` | GET | Get the session's upload directory |
+| `/session/{id}/upload-dir` | PUT | Set the session's upload directory |
+| `/session/{id}/pin` | PUT | Set the session's pin status |
+| `/session/{id}/title` | PUT | Set the session's title |
+| `/session/{id}/upload` | POST | Upload a file to the session |
+| `/session/{id}/bridge` | GET | List bridged integrations |
+| `/session/{id}/bridge/{platform}` | PUT | Bridge an integration |
+| `/session/{id}/bridge/{platform}` | DELETE | Unbridge an integration |
+| `/session/{id}/bridge` | DELETE | Unbridge all integrations |
+| `/stream` | GET | SSE stream of unfinished replies |
+| `/sessions/{id}/stream` | GET | SSE stream for one session |
+| `/session` | GET | Get HTML preview (no auth required) |
+| `/weixin/login/status` | GET | Poll WeChat login status |
+| `/weixin/credentials` | DELETE | Logout WeChat (clear credentials) |
 
 ### Example
 

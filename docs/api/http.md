@@ -112,6 +112,8 @@ nvim --headless -c "luafile server.lua"
 | `/session/{id}/bridge/{platform}` | PUT | Bridge an integration to a session |
 | `/session/{id}/bridge/{platform}` | DELETE | Unbridge a specific integration from a session |
 | `/session/{id}/bridge` | DELETE | Unbridge all integrations from a session |
+| `/stream` | GET | SSE stream of chat.nvim's in-progress replies |
+| `/sessions/{id}/stream` | GET | SSE stream scoped to one session |
 | `/session` | GET | Get HTML preview of a session (no auth required) |
 | `/weixin/login/status` | GET | Poll WeChat login status (auto-starts login flow) |
 | `/weixin/credentials` | DELETE | Logout WeChat (stop polling, clear all credentials) |
