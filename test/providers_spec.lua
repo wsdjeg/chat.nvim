@@ -560,10 +560,10 @@ function TestProviders:test_volcengine_coding_plan_omits_unset_reasoning_effort(
 end
 
 function TestProviders:test_volcengine_coding_plan_default_effort_from_config()
-  -- The shipped config default (medium) is copied into a new session and
+  -- The shipped config default (high) is copied into a new session and
   -- reaches the request body.
   local _, _, body = do_request('volcengine_coding_plan')
-  lu.assertEquals(body.reasoning_effort, 'medium')
+  lu.assertEquals(body.reasoning_effort, 'high')
 end
 
 function TestProviders:test_yuanjing_chat_template_kwargs()

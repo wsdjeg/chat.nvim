@@ -90,10 +90,10 @@ local default = {
   -- accepted levels (OpenAI: low|medium|high, Ark: none..max), so this is not
   -- validated here -- see sessions.set_session_reasoning_effort().
   --
-  -- Defaults to `medium`: the balanced trade-off between latency and depth, and
-  -- a level every provider that honours the field understands (Ark maps it to
-  -- the nearest level a model actually implements).
-  reasoning_effort = 'medium',
+  -- Defaults to `high`: favour depth over latency. Providers that honour the
+  -- field understand the level directly (Ark maps it to the nearest level a
+  -- model actually implements).
+  reasoning_effort = 'high',
   border = 'rounded',
   -- Highlight groups for floating windows
   highlights = {
