@@ -6,8 +6,6 @@ An extensible AI agent runtime built around Neovim. Connect AI models, persisten
 memory, local tools, MCP servers, and messaging platforms — all within one
 unified environment.
 
-23 AI providers · 49 built-in tools · three-tier memory · MCP · 7 IM integrations · built-in HTTP API
-
 [Documentation](https://nvim.chat) · [Installation](https://nvim.chat/getting-started/installation/) · [GitHub Issues](https://github.com/wsdjeg/chat.nvim/issues)
 
 [![Run Tests](https://github.com/wsdjeg/chat.nvim/actions/workflows/test.yml/badge.svg)](https://github.com/wsdjeg/chat.nvim/actions/workflows/test.yml)
