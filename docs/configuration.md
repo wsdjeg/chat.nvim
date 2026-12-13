@@ -27,6 +27,7 @@ chat.nvim provides flexible configuration options through the `require('chat').s
 | `width`           | number             | `0.8`                                                           | Chat window width (percentage of screen width, 0.0-1.0)                    |
 | `height`          | number             | `0.8`                                                           | Chat window height (percentage of screen height, 0.0-1.0)                  |
 | `auto_scroll`     | boolean            | `true`                                                          | Controls automatic scrolling behavior of the result window                 |
+| `result.page_size`| number             | `50`                                                            | Messages rendered per page in the result window; `0` renders the whole session and disables paging. Older messages load one page at a time via `<Enter>` on the hint line (see [Result Window Paging](#result-window-paging)) |
 | `border`          | string             | `'rounded'`                                                     | Window border style, supports all Neovim border options                    |
 | `provider`        | string             | `'deepseek'`                                                    | Default AI provider                                                        |
 | `model`           | string             | `'deepseek-v4-flash'`                                          | Default AI model                                                           |
@@ -37,7 +38,7 @@ chat.nvim provides flexible configuration options through the `require('chat').s
 | `render_markdown` | boolean            | `true`                                                          | Enable RenderMarkdown plugin for result buffer (requires render-markdown.nvim) |
 | `system_prompt`   | string or function | `''`                                                            | Default system prompt, can be a string or a function that returns a string |
 | `storage_dir`     | string             | `stdpath('data') .. '/chat.nvim/'`                             | Base storage directory for all persistent data (sessions, plans, scheduler, etc.) |
-| `highlights`      | table              | `{title = 'ChatNvimTitle', title_badge = 'ChatNvimTitleBadge', placeholder = 'ChatNvimPlaceholder'}` | Highlight groups for title text, decorative badges and the prompt placeholder (see [Prompt Placeholder](#prompt-placeholder)) |
+| `highlights`      | table              | `{title = 'ChatNvimTitle', title_badge = 'ChatNvimTitleBadge', placeholder = 'ChatNvimPlaceholder', result_hint = 'ChatNvimResultHint'}` | Highlight groups for title text, decorative badges, the prompt placeholder (see [Prompt Placeholder](#prompt-placeholder)) and the paging hint line (see [Result Window Paging](#result-window-paging)) |
 | `winhighlight`    | string             | `'NormalFloat:Normal,FloatBorder:WinSeparator'`                | Window highlight configuration for floating windows                         |
 | `token_cooldown` | number             | `30`                                                           | Seconds an api key is skipped after a rate-limit (429) or server (5xx) error |
 | `quota_cooldown` | number             | `3600`                                                         | Seconds an api key is skipped after a quota-exhaustion error (e.g. coding-plan limits) |
@@ -149,6 +150,57 @@ vim.api.nvim_set_hl(0, 'MyPlaceholder', { fg = '#7a7a7a', bg = '#2b2b2b' })
 The group is (re)applied on `ColorScheme`, and the placeholder is re-rendered on
 `TextChanged`, `TextChangedI`, `TextChangedP`, `ModeChanged`, `InsertEnter`,
 `InsertLeave`, `BufEnter`, `WinEnter` and `OptionSet`.
+
+---
+
+## Result Window Paging
+
+A long session used to be rendered in full on every redraw, so opening a
+conversation with hundreds of messages formatted all of them at once. The result
+window now renders **one page at a time**, newest first. Only the last
+`result.page_size` messages are drawn; when older messages remain, the first
+line of the buffer becomes a faint hint:
+
+```
+↑ Earlier messages hidden · press <Enter> here to load up to 50 more
+```
+
+Move the cursor onto that line and press `<Enter>` to load the previous page.
+The hint stays at the top of the buffer and the cursor is parked on it, so
+holding `<Enter>` keeps walking further back one page at a time. `<Enter>`
+anywhere else in the buffer is a no-op — paging never scrolls content out from
+under the reader. Once every message is rendered the hint disappears and line 1
+is a real message again.
+
+```lua
+require('chat').setup({
+  result = {
+    -- Messages rendered per page (default: 50)
+    page_size = 50,
+    -- page_size = 0 renders the whole session and disables paging
+  },
+})
+```
+
+| Option             | Type   | Default | Description                                                          |
+| ------------------ | ------ | ------- | -------------------------------------------------------------------- |
+| `result.page_size` | number | `50`    | Messages rendered per page. `0` disables paging (whole session drawn) |
+
+**Notes:**
+
+- **Streaming appends are unaffected.** New messages are appended to the buffer
+  as before; the loaded page count only decides how much *history* is drawn, so a
+  long response never collapses the window back to a single page.
+- **`dd` still deletes the right message.** The line-to-message mapping is keyed
+  by absolute session index, not by position inside the rendered page, so
+  deleting a message from a partially loaded window removes the message under
+  the cursor rather than the *N*-th message of the session.
+- **The hint line is chrome.** It is highlighted as
+  `highlights.result_hint` (default `ChatNvimResultHint`, derived from `Comment`
+  with italics), is not part of the conversation, and `dd` on it does nothing.
+- **Switching or reopening resets paging.** `:Chat next` / `:Chat prev` and a
+  closed-then-reopened window start at the newest page again; "load more" belongs
+  to the conversation it was used in, not to the window.
 
 ---
 

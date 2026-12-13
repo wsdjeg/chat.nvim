@@ -43,6 +43,7 @@ local M = {}
 ---@field winhighlight? string
 ---@field retry? table
 ---@field continuation? table
+---@field result? { page_size?: number } Result window paging (0 disables paging)
 ---@field token_cooldown? number Seconds an api key is skipped after a rate-limit / server error (default: 30)
 ---@field quota_cooldown? number Seconds an api key is skipped after a quota-exhaustion error, e.g. coding-plan limits (default: 3600)
 ---@field cache? table Prefix cache probe configuration
@@ -104,6 +105,9 @@ local default = {
     -- Placeholder highlight used in Normal mode when 'cursorline' is enabled.
     -- Foreground comes from Comment, background from CursorLine.
     placeholder = 'ChatNvimPlaceholder',
+    -- Paging hint line at the top of the result window (the "earlier messages
+    -- hidden" line). Meant to read as chrome, not as conversation content.
+    result_hint = 'ChatNvimResultHint',
   },
   -- Glyphs shown in the terminal UI. Validated in setup(), see chat.icons.
   icons = vim.deepcopy(M.icon_defaults),
@@ -240,6 +244,14 @@ local default = {
     enable = true,
     -- Maximum number of continuation requests per response (default: 3).
     max_continuations = 3,
+  },
+  -- Result window paging. A long session is rendered one page at a time
+  -- instead of formatting the whole history on every redraw, and the first
+  -- line becomes a faint hint: press <Enter> on it to load the previous page.
+  result = {
+    -- Messages rendered per page (default: 50). Set 0 to disable paging and
+    -- render the entire session, which is the behaviour before paging existed.
+    page_size = 50,
   },
   -- Multi-api_key rotation: seconds an api key is skipped after a rate
   -- limit (429) or server error (5xx) before it is tried again

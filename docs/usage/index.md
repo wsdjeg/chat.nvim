@@ -263,12 +263,30 @@ The following key bindings are available in the **Input** window:
 
 The following key bindings are available in the **Result** window:
 
-| Mode     | Key Binding  | Description                             |
-| -------- | ------------ | --------------------------------------- |
-| `Normal` | `q`          | Close chat window                       |
-| `Normal` | `dd`         | Delete message at cursor position       |
-| `Normal` | `<Tab>`      | Switch between input and result windows |
-| `Normal` | `<Leader>fr` | Run `:Picker chat`                      |
+| Mode     | Key Binding  | Description                                                        |
+| -------- | ------------ | ------------------------------------------------------------------ |
+| `Normal` | `q`          | Close chat window                                                  |
+| `Normal` | `dd`         | Delete message at cursor position                                  |
+| `Normal` | `<Enter>`    | Load the previous page — only on the `↑` hint line at the top       |
+| `Normal` | `<Tab>`      | Switch between input and result windows                            |
+| `Normal` | `<Leader>fr` | Run `:Picker chat`                                                 |
+
+### Result Window Paging
+
+The result window renders the newest 50 messages of a session. When older
+messages exist, the first line shows a faint hint:
+
+```
+↑ Earlier messages hidden · press <Enter> here to load up to 50 more
+```
+
+Move onto that line and press `<Enter>` to load the previous page; the hint
+stays on line 1 and the cursor is parked on it, so you can keep pressing
+`<Enter>` to walk further back. `<Enter>` on any other line does nothing.
+
+The page size is configurable through `result.page_size`; `0` renders the whole
+session and disables paging. See
+[Result Window Paging](../configuration/#result-window-paging) for details.
 
 ### Markdown Rendering
 

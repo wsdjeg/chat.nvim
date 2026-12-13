@@ -248,6 +248,12 @@ function M.open(opt)
         end
         result.delete_message_at_cursor(current_session)
       end,
+      load_more_fn = function()
+        if not current_session or not sessions.exists(current_session) then
+          return
+        end
+        result.load_more(current_session)
+      end,
     })
   end
 

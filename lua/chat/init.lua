@@ -62,6 +62,19 @@ local function setup_highlights(config)
       bg = cursorline.bg or normal.bg,
     })
   end
+
+  -- Paging hint at the top of the result window ("earlier messages hidden").
+  -- Deliberately italic Comment without a background: it is chrome that
+  -- happens to live inside the conversation buffer, so it must not compete
+  -- with the message text it sits above.
+  local result_hint = config.config.highlights.result_hint
+  if result_hint and vim.fn.hlexists(result_hint) == 0 then
+    local comment = vim.api.nvim_get_hl(0, { name = 'Comment' })
+    vim.api.nvim_set_hl(0, result_hint, {
+      fg = comment.fg,
+      italic = true,
+    })
+  end
 end
 
 function M.setup(opt)

@@ -18,6 +18,8 @@ function TestWindowsResult:setUp()
     render_markdown = false,
     highlights = { title_badge = 'Normal', title = 'Normal' },
     winhighlight = '',
+    -- Explicit so a previous test that disabled paging cannot leak in.
+    result = { page_size = 50 },
   })
   result.close()
   self.deleted = {}
@@ -209,6 +211,167 @@ function TestWindowsResult:testBuildTitleWithoutSpinnerFrame()
   local chunks = result.build_title(SESSION, 'chat.nvim')
   lu.assertEquals(' My Chat ', chunks[2][1])
   package.loaded['chat.spinners'] = nil
+end
+
+--- Build `count` distinct one-line messages so line math stays predictable:
+--- every message renders as header + content + blank = 3 lines.
+local function build_messages(count)
+  local messages = {}
+  for i = 1, count do
+    messages[i] = {
+      role = 'user',
+      content = 'msg ' .. i,
+      created = os.time(),
+    }
+  end
+  return messages
+end
+
+local function first_line()
+  return vim.api.nvim_buf_get_lines(result.get_buf(), 0, 1, false)[1]
+end
+
+function TestWindowsResult:testRenderKeepsOnlyLastPage()
+  sessions.get_messages = function() return build_messages(60) end
+  local buf = result.create_buffer(SESSION)
+  result.open_window(buf, 0, 0, 20, 80)
+
+  lu.assertEquals(50, result.get_visible_count(), 'one page of 50')
+  lu.assertTrue(
+    vim.startswith(vim.trim(first_line()), '↑'),
+    'older messages hidden -> line 1 is the paging hint, got: '
+      .. tostring(first_line())
+  )
+end
+
+function TestWindowsResult:testRenderShortSessionHasNoHint()
+  sessions.get_messages = function() return build_messages(5) end
+  local buf = result.create_buffer(SESSION)
+  result.open_window(buf, 0, 0, 20, 80)
+
+  lu.assertEquals(5, result.get_visible_count())
+  lu.assertFalse(
+    vim.startswith(vim.trim(first_line()), '↑'),
+    'nothing hidden -> line 1 is a message, got: ' .. tostring(first_line())
+  )
+end
+
+function TestWindowsResult:testLoadMoreGrowsOnePage()
+  sessions.get_messages = function() return build_messages(120) end
+  local buf = result.create_buffer(SESSION)
+  result.open_window(buf, 0, 0, 20, 80)
+
+  lu.assertEquals(50, result.get_visible_count())
+  vim.api.nvim_win_set_cursor(result.get_win(), { 1, 0 })
+  lu.assertTrue(result.load_more(SESSION), 'cursor on the hint line loads a page')
+  lu.assertEquals(100, result.get_visible_count())
+
+  -- Still hidden, so the hint stays on line 1 and stays repeatable.
+  lu.assertTrue(vim.startswith(vim.trim(first_line()), '↑'))
+  vim.api.nvim_win_set_cursor(result.get_win(), { 1, 0 })
+  lu.assertTrue(result.load_more(SESSION))
+  lu.assertEquals(120, result.get_visible_count(), 'clamped to the session size')
+  lu.assertFalse(
+    vim.startswith(vim.trim(first_line()), '↑'),
+    'everything loaded -> the hint disappears'
+  )
+end
+
+function TestWindowsResult:testLoadMoreIgnoresCursorElsewhere()
+  sessions.get_messages = function() return build_messages(120) end
+  local buf = result.create_buffer(SESSION)
+  result.open_window(buf, 0, 0, 20, 80)
+
+  vim.api.nvim_win_set_cursor(result.get_win(), { 10, 0 })
+  lu.assertFalse(
+    result.load_more(SESSION),
+    '<Enter> off the hint line must not scroll content away'
+  )
+  lu.assertEquals(50, result.get_visible_count())
+end
+
+function TestWindowsResult:testLoadMoreNoOpWhenNothingHidden()
+  sessions.get_messages = function() return build_messages(5) end
+  local buf = result.create_buffer(SESSION)
+  result.open_window(buf, 0, 0, 20, 80)
+
+  vim.api.nvim_win_set_cursor(result.get_win(), { 1, 0 })
+  lu.assertFalse(result.load_more(SESSION))
+end
+
+function TestWindowsResult:testPagingDisabledRendersEverything()
+  config.config.result = { page_size = 0 }
+  sessions.get_messages = function() return build_messages(80) end
+  local buf = result.create_buffer(SESSION)
+  result.open_window(buf, 0, 0, 20, 80)
+
+  lu.assertNil(result.page_size(), '0 disables paging')
+  lu.assertEquals(80, result.get_visible_count())
+  lu.assertFalse(vim.startswith(vim.trim(first_line()), '↑'))
+  vim.api.nvim_win_set_cursor(result.get_win(), { 1, 0 })
+  lu.assertFalse(result.load_more(SESSION))
+end
+
+function TestWindowsResult:testDeleteAfterPagingUsesAbsoluteIndex()
+  -- Regression guard: `dd` used to index the rendered slice. With one page
+  -- hidden, that deleted message 1 instead of the message under the cursor.
+  -- Messages 1..10 are hidden, so the first rendered one is #11.
+  sessions.get_messages = function() return build_messages(60) end
+  local buf = result.create_buffer(SESSION)
+  result.open_window(buf, 0, 0, 20, 80)
+
+  -- Line 1 is the hint, so the oldest rendered message starts at line 2.
+  vim.api.nvim_win_set_cursor(result.get_win(), { 2, 0 })
+  lu.assertTrue(result.delete_message_at_cursor(SESSION))
+  lu.assertEquals(11, self.deleted[1], 'absolute index, not the slice index')
+end
+
+function TestWindowsResult:testDeleteOnHintLineDoesNothing()
+  sessions.get_messages = function() return build_messages(60) end
+  local buf = result.create_buffer(SESSION)
+  result.open_window(buf, 0, 0, 20, 80)
+
+  vim.api.nvim_win_set_cursor(result.get_win(), { 1, 0 })
+  lu.assertFalse(
+    result.delete_message_at_cursor(SESSION),
+    'the hint line is chrome, not a message'
+  )
+  lu.assertEquals(0, #self.deleted)
+end
+
+function TestWindowsResult:testRenderAppendsToLoadedPage()
+  -- Streaming appends must not collapse the window back to one page: the user
+  -- loaded history on purpose, so the count has to survive the increment.
+  sessions.get_messages = function() return build_messages(60) end
+  local buf = result.create_buffer(SESSION)
+  result.open_window(buf, 0, 0, 20, 80)
+
+  vim.api.nvim_win_set_cursor(result.get_win(), { 1, 0 })
+  lu.assertTrue(result.load_more(SESSION))
+  lu.assertEquals(60, result.get_visible_count())
+
+  result.on_message(SESSION, SESSION, {
+    role = 'assistant',
+    content = 'streamed',
+    created = os.time(),
+  })
+  lu.assertEquals(
+    60,
+    result.get_visible_count(),
+    'pure append leaves the page count untouched'
+  )
+end
+
+function TestWindowsResult:testCloseResetsPagingState()
+  sessions.get_messages = function() return build_messages(120) end
+  local buf = result.create_buffer(SESSION)
+  result.open_window(buf, 0, 0, 20, 80)
+  vim.api.nvim_win_set_cursor(result.get_win(), { 1, 0 })
+  lu.assertTrue(result.load_more(SESSION))
+  lu.assertEquals(100, result.get_visible_count())
+
+  result.close()
+  lu.assertEquals(0, result.get_visible_count(), 'reopened window starts over')
 end
 
 return TestWindowsResult

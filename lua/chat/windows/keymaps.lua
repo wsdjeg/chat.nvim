@@ -5,6 +5,7 @@ function M.setup_result_keymaps(buf, opts)
   local close_fn = opts.close_fn
   local focus_prompt_fn = opts.focus_prompt_fn
   local delete_message_fn = opts.delete_message_fn
+  local load_more_fn = opts.load_more_fn
 
   vim.api.nvim_buf_set_keymap(buf, 'n', 'q', '', {
     callback = close_fn,
@@ -17,6 +18,16 @@ function M.setup_result_keymaps(buf, opts)
   if delete_message_fn then
     vim.api.nvim_buf_set_keymap(buf, 'n', 'dd', '', {
       callback = delete_message_fn,
+      silent = true,
+    })
+  end
+
+  -- Load one more page of older messages. The callback itself checks that the
+  -- cursor is on the hint line, so <Enter> anywhere else stays a no-op instead
+  -- of scrolling content out from under the reader.
+  if load_more_fn then
+    vim.api.nvim_buf_set_keymap(buf, 'n', '<Enter>', '', {
+      callback = load_more_fn,
       silent = true,
     })
   end

@@ -26,12 +26,26 @@ function TestWindowsKeymaps:testSetupResultKeymaps()
     close_fn = function() end,
     focus_prompt_fn = function() end,
     delete_message_fn = function() end,
+    load_more_fn = function() end,
   })
   local keys = keys_for(self.buf)
   lu.assertNotNil(keys['q'])
   lu.assertNotNil(keys['<Tab>'])
   lu.assertNotNil(keys['dd'])
   lu.assertNotNil(keys['<C-O>'])
+  lu.assertNotNil(keys['<CR>'])
+end
+
+function TestWindowsKeymaps:testSetupResultKeymapsNoLoadMore()
+  -- Without a load_more callback <Enter> stays unbound, so it keeps its
+  -- default meaning instead of silently doing nothing.
+  keymaps.setup_result_keymaps(self.buf, {
+    close_fn = function() end,
+    focus_prompt_fn = function() end,
+    delete_message_fn = function() end,
+  })
+  local keys = keys_for(self.buf)
+  lu.assertNil(keys['<CR>'])
 end
 
 function TestWindowsKeymaps:testSetupResultKeymapsNoDelete()

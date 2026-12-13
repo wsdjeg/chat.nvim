@@ -289,6 +289,32 @@ function TestFormatter:test_generate_buffer_with_map()
   lu.assertEquals(map[2].end_line, #lines)
 end
 
+function TestFormatter:test_generate_buffer_with_map_offset_keeps_absolute_keys()
+  -- Regression guard for result-window paging: a rendered page must still be
+  -- addressable by the absolute message index, because that is what
+  -- delete_message() and the session array use.
+  local messages = {
+    { role = 'user', content = 'm1', created = os.time() },
+    { role = 'user', content = 'm2', created = os.time() },
+    { role = 'user', content = 'm3', created = os.time() },
+  }
+  local lines, map = formatter.generate_buffer_with_map(messages, 'x', 2)
+  lu.assertEquals(#formatter.generate_message(messages[3], 'x'), #lines,
+    'only the last message is rendered')
+  lu.assertNil(map[1], 'skipped messages have no entry')
+  lu.assertNil(map[2])
+  lu.assertNotNil(map[3])
+  lu.assertEquals(1, map[3].start_line, 'numbering restarts inside the slice')
+  lu.assertEquals(#lines, map[3].end_line)
+
+  -- The sliced render must equal the tail of the full render, line for line:
+  -- paging hides rows, it never reformats them.
+  local full_lines = formatter.generate_buffer_with_map(messages, 'x')
+  for i = 1, #lines do
+    lu.assertEquals(full_lines[#full_lines - #lines + i], lines[i])
+  end
+end
+
 TestPreview = {}
 
 function TestPreview:test_generate_html_minimal()

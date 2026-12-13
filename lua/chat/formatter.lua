@@ -233,13 +233,23 @@ function M.generate_buffer(messages, session)
 end
 
 --- Like generate_buffer, but also returns a line-to-message mapping.
+---
+--- `offset` keeps the mapping anchored to the session, not to the slice: when
+--- the result window renders only its last page, the caller still needs the
+--- absolute index, because that is what delete_message() and the session
+--- array use. Skipping to `offset` and numbering from `offset + 1` therefore
+--- renders the same lines as slicing up front would, but `line_map` stays
+--- valid against the full history.
 --- @param messages table Array of message objects
 --- @param session string Session ID
+--- @param offset? number Number of leading messages to skip (default: 0)
 --- @return table lines, table line_map { [msg_index] = { start_line, end_line } }
-function M.generate_buffer_with_map(messages, session)
+function M.generate_buffer_with_map(messages, session, offset)
   local lines = {}
   local line_map = {}
-  for i, m in ipairs(messages) do
+  local skip = offset or 0
+  for i = skip + 1, #messages do
+    local m = messages[i]
     local start_line = #lines + 1
     local msg_lines = M.generate_message(m, session)
     for _, l in ipairs(msg_lines) do
