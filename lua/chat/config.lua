@@ -22,6 +22,7 @@ local M = {}
 ---@field render_markdown? boolean
 ---@field provider? string
 ---@field model? string
+---@field reasoning_effort? string Default reasoning effort stored in new sessions
 ---@field border? string
 ---@field highlights? table
 ---@field icons? ChatIcons
@@ -83,6 +84,12 @@ local default = {
   render_markdown = true,
   provider = 'deepseek',
   model = 'deepseek-v4-flash',
+  -- Reasoning effort copied into new sessions. `''` means "leave it to the
+  -- provider"; a value is stored verbatim and only sent by providers that
+  -- declare `supports_reasoning_effort`. Providers disagree on the accepted
+  -- levels (OpenAI: low|medium|high, others: provider-specific aliases), so
+  -- this is not validated here -- see sessions.set_session_reasoning_effort().
+  reasoning_effort = '',
   border = 'rounded',
   -- Highlight groups for floating windows
   highlights = {

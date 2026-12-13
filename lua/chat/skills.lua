@@ -594,6 +594,74 @@ M._builtin_provider = {
   end,
 }
 
+--- /reasoning [level] - Set the reasoning effort of the session
+---
+--- The level is stored verbatim and rendered as its own pill in the prompt
+--- window title. `off`/`none` (or no level at all) clears it, which removes the
+--- pill: a provider with no reasoning knob and a provider at its default would
+--- otherwise both look "configured".
+M._builtin_reasoning = {
+  name = 'reasoning',
+  description = 'Set reasoning effort (e.g. /reasoning high, /reasoning off)',
+  builtin = true,
+  handler = function(args, ctx)
+    local sessions = require('chat.sessions')
+    local windows = require('chat.windows')
+
+    if sessions.is_in_progress(ctx.session) then
+      return M.notify(ctx, 'Request in progress.', 'WarningMsg')
+    end
+
+    local levels = { 'low', 'medium', 'high' }
+
+    --- @param value string new level, '' to clear
+    local function apply_effort(value)
+      sessions.set_session_reasoning_effort(ctx.session, value)
+      -- The effort pill lives in the prompt window title only, next to the
+      -- provider and model pills.
+      windows.redraw_title(ctx.session)
+      if value == '' then
+        return M.notify(ctx, 'Reasoning effort: default')
+      end
+      return M.notify(ctx, 'Reasoning effort: ' .. value)
+    end
+
+    local arg = vim.trim(args or ''):lower()
+    if arg ~= '' then
+      if arg == 'off' or arg == 'none' or arg == 'default' then
+        return apply_effort('')
+      end
+      -- Only the portable levels are accepted. Provider-specific dialects
+      -- exist, but a value that no provider understands would sit in the
+      -- title forever while every request silently ignored it.
+      if not vim.tbl_contains(levels, arg) then
+        return M.notify(
+          ctx,
+          'Unknown reasoning effort: ' .. arg .. ' (use '
+            .. table.concat(levels, ', ') .. ', or off)',
+          'WarningMsg'
+        )
+      end
+      return apply_effort(arg)
+    end
+
+    if not is_local(ctx) then
+      -- Silent for remote callers, same as /model and /provider: a usage
+      -- string would land in the message list.
+      return nil
+    end
+
+    vim.ui.select(levels, {
+      prompt = 'Select reasoning effort: ',
+    }, function(choice)
+      if choice then
+        apply_effort(choice)
+      end
+    end)
+    -- nil: the selection callback runs later and reports through its receipt
+  end,
+}
+
 --- /cwd <path> - Change working directory
 M._builtin_cwd = {
   name = 'cwd',
@@ -831,6 +899,7 @@ function M.init()
     'restore',
     'model',
     'provider',
+    'reasoning',
     'cwd',
     'pin',
     'title',

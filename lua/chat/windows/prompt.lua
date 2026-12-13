@@ -49,49 +49,88 @@ function M.get_placeholder_ns()
   return placeholder_ns
 end
 
+--- Wrap a value into a pill label, or nil when there is nothing to show.
+--- The surrounding spaces are the padding that fills the pill; `title.build`
+--- skips nil and blank labels, so "unset" collapses to no pill at all.
+--- @param value string|nil raw value
+--- @return string|nil padded label
+local function pill(value)
+  local text = vim.trim(value or '')
+  if text == '' then
+    return nil
+  end
+  return ' ' .. text .. ' '
+end
+
 --- Build the labels shown as pills in the prompt window title.
 -- The session title is intentionally left out: it is already shown in the
 -- result window title, and both windows are stacked vertically, so repeating
 -- it only eats horizontal space.
 --
--- Three pills, same visual language as the result window:
---   1. `<provider> | <model>` (falls back to `chat.nvim`)
---   2. `<cwd>`
---   3. `<integration> | <integration>...`
+-- One pill per piece of session context, same visual language as the result
+-- window:
+--   1. `<provider>`
+--   2. `<model>`
+--   3. `<reasoning effort>`
+--   4. `<cwd>`
+--   5. `<integration> | <integration>...`
 --
--- Labels are padded with the spaces that fill the pill; blank ones are
--- skipped by `title.build`, so a session without integrations or cwd shows
--- fewer pills instead of empty badges.
+-- provider, model and reasoning effort used to share a single pill joined by
+-- `|`, which made a model switch repaint the provider text as well and left
+-- no room for the effort at all. Each one is its own badge now, so the title
+-- reads as a row of independent switches and a reader can tell them apart at
+-- a glance.
+--
+-- Blank labels are skipped by `title.build`, so a session without a cwd,
+-- without integrations or without a reasoning effort shows fewer pills
+-- instead of empty badges.
 -- @param session string session id
--- @return string|nil provider/model pill label
+-- @return string|nil provider pill label
+-- @return string|nil model pill label
+-- @return string|nil reasoning effort pill label
 -- @return string|nil cwd pill label
 -- @return string|nil integrations pill label
 local function pill_labels(session)
-  local head = {}
-  local provider = sessions.get_session_provider(session) or ''
-  if provider ~= '' then
-    table.insert(head, provider)
-  end
-  local model = sessions.get_session_model(session) or ''
-  if model ~= '' then
-    table.insert(head, model)
-  end
-  if #head == 0 then
-    table.insert(head, 'chat.nvim')
-  end
+  local provider = pill(sessions.get_session_provider(session))
+  local model = pill(sessions.get_session_model(session))
+  -- '' means "no reasoning" (or a provider without such a knob), so the pill
+  -- disappears instead of advertising a level nothing is using.
+  local effort = pill(sessions.get_session_reasoning_effort(session))
 
-  local cwd = vim.trim(sessions.getcwd(session) or '')
+  -- A brand-new session can still be missing both provider and model (a
+  -- remote caller may create one before picking either). Keep one pill then,
+  -- otherwise the title would be nothing but border glyphs.
+  if not provider and not model then
+    provider = ' chat.nvim '
+  end
 
   local integration_labels = {}
   for _, i in ipairs(integrations.get_integrations(session) or {}) do
     table.insert(integration_labels, i)
   end
+  local integration
+  if #integration_labels > 0 then
+    integration = ' ' .. table.concat(integration_labels, ' | ') .. ' '
+  end
 
-  return ' ' .. table.concat(head, ' | ') .. ' ',
-    cwd ~= '' and (' ' .. cwd .. ' ') or nil,
-    #integration_labels > 0
-        and (' ' .. table.concat(integration_labels, ' | ') .. ' ')
-      or nil
+  return provider, model, effort, pill(sessions.getcwd(session)), integration
+end
+
+--- Join the non-blank labels with ` | `.
+--- Declared varargs on purpose: `pill_labels()` returns nil for optional
+--- fields, and `ipairs`/`#` would silently drop everything after the first
+--- gap (provider set, model unset, effort set is a real state).
+--- @param ... string|nil labels, already padded
+--- @return string
+local function join_labels(...)
+  local parts = {}
+  for i = 1, select('#', ...) do
+    local label = select(i, ...)
+    if type(label) == 'string' and vim.trim(label) ~= '' then
+      table.insert(parts, vim.trim(label))
+    end
+  end
+  return table.concat(parts, ' | ')
 end
 
 --- Build the plain title text, pills joined by ` | `.
@@ -99,18 +138,11 @@ end
 --- @param session string session id
 --- @return string title text
 function M.build_title(session)
-  local provider, cwd, integration_label = pill_labels(session)
-  local parts = { vim.trim(provider or '') }
-  if cwd then
-    table.insert(parts, vim.trim(cwd))
-  end
-  if integration_label then
-    table.insert(parts, vim.trim(integration_label))
-  end
-  return table.concat(parts, ' | ')
+  return join_labels(pill_labels(session))
 end
 
---- Build the full title chunk list (three pills joined by border connectors).
+--- Build the full title chunk list (one pill per context field, joined by
+--- border connectors).
 --- @param session string session id
 --- @return table[]
 function M.build_title_chunks(session)

@@ -20,6 +20,7 @@
 ---@field messages ChatMessage[]
 ---@field provider? string
 ---@field model? string
+---@field reasoning_effort? string reasoning effort level ('' = provider default)
 ---@field cwd string session working directory
 ---@field prompt? string
 ---@field usage? ChatMessageUsage

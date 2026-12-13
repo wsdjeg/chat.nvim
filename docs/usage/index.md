@@ -278,7 +278,11 @@ The result window uses `markdown` filetype, enabling syntax highlighting and [Re
 
 Each session has a title displayed in the title bar of the **result** window. Press `<M-t>` in the input window to rename the current session title.
 
-The input window title instead shows the session context as three pills, joined by the floating window's own top border: `<provider> | <model>`, `<cwd>` and `<integration> | <integration>...`. Blank pills are skipped, so a session without a cwd or without integrations shows fewer pills. The session title is intentionally omitted there because both windows are stacked vertically, so repeating it would only waste horizontal space.
+The input window title instead shows the session context, one pill per field, joined by the floating window's own top border: `<provider>`, `<model>`, `<reasoning effort>`, `<cwd>` and `<integration> | <integration>...`.
+
+Provider, model and reasoning effort are deliberately **separate badges** rather than one `provider | model` pill: they are three independent switches, so a model change repaints only its own pill and the reasoning level gets a badge of its own instead of being squeezed out.
+
+Blank pills are skipped, so a session without a reasoning effort, without a cwd or without integrations shows fewer pills. The session title is intentionally omitted there because both windows are stacked vertically, so repeating it would only waste horizontal space.
 
 ---
 
@@ -363,6 +367,7 @@ chat.nvim includes a built-in skill system that lets you type `/name [args]` in 
 | `/restore [id]`   | Restore a deleted session (shows selection UI if no id given) |
 | `/model [name]`   | Switch model (shows selection UI if no name given)   |
 | `/provider [name]`| Switch provider (shows selection UI if no name given); an unknown name is rejected |
+| `/reasoning [level]` | Set reasoning effort (`low`, `medium`, `high`, or `off`); shown as its own pill in the input window title |
 | `/cwd <path>`     | Change working directory                             |
 | `/pin`            | Toggle pin status of current session                 |
 | `/title [text]`   | Set session title (shows input UI if no text given)  |
@@ -391,6 +396,8 @@ Type the skill name directly in the prompt window:
 When no arguments are provided for `/model` and `/provider`, a selection UI (`vim.ui.select`) is shown. Similarly, `/title` without arguments uses `vim.ui.input` for interactive input.
 
 `/provider <name>` switches the session and then tries to adopt the new provider's first available model. Some providers resolve their model list asynchronously (the first call only starts a background fetch), so the model may not be known yet: the receipt then names the model that is still in use, and `/model` lets you pick one explicitly. An unknown provider name is rejected instead of being written into the session.
+
+`/reasoning <level>` stores the reasoning effort in the session and shows it as its own pill in the input window title. Only the portable levels (`low`, `medium`, `high`) are accepted; `off`, `none` or `default` clear it and remove the pill. The value is stored verbatim and each provider translates — or ignores — it when building the request body, so the pill describes intent, not a guarantee that the provider honours it.
 
 ### Completion
 

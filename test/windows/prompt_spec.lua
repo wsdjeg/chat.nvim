@@ -22,6 +22,7 @@ function TestWindowsPrompt:setUp()
   sessions.get_session_title = function() return 't' end
   sessions.get_session_provider = function() return 'openai' end
   sessions.get_session_model = function() return 'gpt' end
+  sessions.get_session_reasoning_effort = function() return '' end
   sessions.getcwd = function() return vim.fn.getcwd() end
   integrations.get_integrations = function() return {} end
 
@@ -109,9 +110,59 @@ local function title_text(chunks)
   return text
 end
 
+--- Return the label text of every pill in a title chunk list.
+---
+--- Each pill is three chunks (badge, label, badge) and pills are separated by
+--- one connector, so the labels sit at indices 2, 6, 10, ...
+--- @param chunks table[] window title chunks
+--- @return string[]
+local function pill_labels_of(chunks)
+  local labels = {}
+  for i = 2, #chunks, 4 do
+    table.insert(labels, vim.trim(tostring(chunks[i][1])))
+  end
+  return labels
+end
+
 function TestWindowsPrompt:testBuildTitleSeparatesProviderAndModel()
   local title = prompt.build_title('sess')
   lu.assertStrContains(title, 'openai | gpt')
+end
+
+function TestWindowsPrompt:testBuildTitleIncludesReasoningEffort()
+  sessions.get_session_reasoning_effort = function() return 'high' end
+  local title = prompt.build_title('sess')
+  lu.assertStrContains(title, 'openai | gpt | high')
+end
+
+function TestWindowsPrompt:testBuildTitleOmitsEmptyReasoningEffort()
+  sessions.get_session_reasoning_effort = function() return '' end
+  local title = prompt.build_title('sess')
+  lu.assertNotStrContains(title, 'gpt |  ')
+  lu.assertStrContains(title, 'openai | gpt')
+end
+
+function TestWindowsPrompt:testWindowTitleSeparatesProviderModelEffort()
+  sessions.get_session_reasoning_effort = function() return 'medium' end
+  prompt.open_window(self.buf, 0, 0, 80, 'sess')
+  local conf = vim.api.nvim_win_get_config(prompt.get_win())
+  -- provider, model, effort and cwd: four pills, three connectors
+  lu.assertEquals(15, #conf.title)
+  local labels = pill_labels_of(conf.title)
+  lu.assertEquals('openai', labels[1])
+  lu.assertEquals('gpt', labels[2])
+  lu.assertEquals('medium', labels[3])
+  lu.assertEquals(vim.fn.getcwd(), labels[4])
+end
+
+function TestWindowsPrompt:testWindowTitleOmitsEffortPillWhenUnset()
+  sessions.get_session_reasoning_effort = function() return '' end
+  prompt.open_window(self.buf, 0, 0, 80, 'sess')
+  local conf = vim.api.nvim_win_get_config(prompt.get_win())
+  local labels = pill_labels_of(conf.title)
+  lu.assertEquals(3, #labels)
+  lu.assertEquals('openai', labels[1])
+  lu.assertEquals('gpt', labels[2])
 end
 
 function TestWindowsPrompt:testBuildTitleHasNoInputLabel()
@@ -143,32 +194,33 @@ end
 function TestWindowsPrompt:testWindowTitleUsesBuildTitle()
   prompt.open_window(self.buf, 0, 0, 40, 'sess')
   local conf = vim.api.nvim_win_get_config(prompt.get_win())
-  local text = ''
-  for _, part in ipairs(conf.title or {}) do
-    text = text .. tostring(part[1])
-  end
-  lu.assertStrContains(text, 'openai | gpt')
-  lu.assertNotStrContains(text, 'Input')
+  local labels = pill_labels_of(conf.title)
+  lu.assertEquals('openai', labels[1])
+  lu.assertEquals('gpt', labels[2])
+  lu.assertNotStrContains(title_text(conf.title), 'Input')
 end
 
 function TestWindowsPrompt:testWindowTitleHasBadges()
   prompt.open_window(self.buf, 0, 0, 40, 'sess')
   local conf = vim.api.nvim_win_get_config(prompt.get_win())
-  -- provider/model pill + cwd pill, joined by one border connector: 3+1+3
-  lu.assertEquals(7, #conf.title)
+  -- provider, model and cwd are three separate pills joined by two
+  -- connectors: 3+1+3+1+3
+  lu.assertEquals(11, #conf.title)
   -- powerline glyphs on both sides, same as the result window
   lu.assertEquals('\238\130\182', conf.title[1][1])
   lu.assertEquals('\238\130\180', conf.title[3][1])
   lu.assertEquals('\238\130\182', conf.title[5][1])
   lu.assertEquals('\238\130\180', conf.title[7][1])
+  lu.assertEquals('\238\130\182', conf.title[9][1])
+  lu.assertEquals('\238\130\180', conf.title[11][1])
 end
 
 function TestWindowsPrompt:testWindowTitleAddsIntegrationsPill()
   integrations.get_integrations = function() return { 'discord', 'lark' } end
   prompt.open_window(self.buf, 0, 0, 40, 'sess')
   local conf = vim.api.nvim_win_get_config(prompt.get_win())
-  -- three pills joined by two connectors: 3+1+3+1+3
-  lu.assertEquals(11, #conf.title)
+  -- four pills joined by three connectors: 3+1+3+1+3+1+3
+  lu.assertEquals(15, #conf.title)
   lu.assertStrContains(title_text(conf.title), 'discord | lark')
 end
 
@@ -185,8 +237,9 @@ function TestWindowsPrompt:testWindowTitleSkipsBlankPills()
   integrations.get_integrations = function() return {} end
   prompt.open_window(self.buf, 0, 0, 40, 'sess')
   local conf = vim.api.nvim_win_get_config(prompt.get_win())
-  -- no cwd and no integrations: only the provider/model pill is left
-  lu.assertEquals(3, #conf.title)
+  -- no cwd, no integrations and no reasoning effort: the provider and model
+  -- pills are left, joined by one connector (3+1+3)
+  lu.assertEquals(7, #conf.title)
   lu.assertEquals('\238\130\182', conf.title[1][1])
   lu.assertEquals('\238\130\180', conf.title[3][1])
 end
@@ -195,7 +248,8 @@ function TestWindowsPrompt:testRedrawTitleKeepsBadges()
   prompt.open_window(self.buf, 0, 0, 40, 'sess')
   prompt.redraw_title('sess')
   local conf = vim.api.nvim_win_get_config(prompt.get_win())
-  lu.assertEquals(7, #conf.title)
+  -- provider + model + cwd after the redraw: 3+1+3+1+3
+  lu.assertEquals(11, #conf.title)
   lu.assertEquals('\238\130\182', conf.title[1][1])
   lu.assertEquals('\238\130\180', conf.title[3][1])
 end

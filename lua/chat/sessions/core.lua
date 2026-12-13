@@ -69,6 +69,7 @@ function M.new()
     messages = {},
     provider = config.config.provider,
     model = config.config.model,
+    reasoning_effort = config.config.reasoning_effort or '',
     prompt = get_config_system_prompt(),
     cwd = vim.fs.normalize(vim.uv.cwd() or vim.fn.getcwd()),
     upload_dir = nil,
@@ -121,6 +122,7 @@ function M.new_with_id(id, cwd)
     messages = {},
     provider = config.config.provider,
     model = config.config.model,
+    reasoning_effort = config.config.reasoning_effort or '',
     prompt = get_config_system_prompt(),
     -- Only a returning caller's `cwd` isolates the workspace; without one the
     -- session behaves exactly like `M.new()`.
@@ -397,6 +399,45 @@ function M.set_session_model(session_id, model)
   if session_id == require('chat.windows').current_session() then
     require('chat.windows').redraw_title()
   end
+end
+
+--- Gets the reasoning effort for a session.
+---
+--- `''` (or nil) means "no reasoning / provider has no such knob", which the
+--- prompt window renders as an absent pill instead of an empty badge.
+--- @param session_id string The session identifier
+--- @return string|nil The reasoning effort level, nil when session is missing
+function M.get_session_reasoning_effort(session_id)
+  if not storage.sessions[session_id] then
+    return nil
+  end
+  return storage.sessions[session_id].reasoning_effort
+end
+
+--- Sets the reasoning effort for a session.
+---
+--- The value is stored verbatim: providers disagree on both naming and
+--- accepted levels (`low|medium|high` vs. provider-specific aliases), so
+--- validating here would freeze one dialect into the session cache. Providers
+--- translate (or ignore) it when building the request body.
+--- Cannot change the effort while the session has active streaming.
+--- @param session_id string The session identifier
+--- @param effort string The reasoning effort ('' clears it)
+--- @return boolean|nil True if set successfully, nil if session is in progress
+function M.set_session_reasoning_effort(session_id, effort)
+  if not storage.sessions[session_id] then
+    return false
+  end
+  local progress = require('chat.sessions.progress')
+  if progress.is_in_progress(session_id) then
+    log.notify(
+      'session is in progress, can not change reasoning effort.',
+      'WarningMsg'
+    )
+    return
+  end
+  storage.sessions[session_id].reasoning_effort = effort
+  return true
 end
 
 --- Gets the working directory for a session
