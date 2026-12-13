@@ -20,7 +20,7 @@
 ---@field messages ChatMessage[]
 ---@field provider? string
 ---@field model? string
----@field reasoning_effort? string reasoning effort level ('' = provider default)
+---@field reasoning_effort string reasoning effort level ('' = provider default)
 ---@field cwd string session working directory
 ---@field prompt? string
 ---@field usage? ChatMessageUsage
@@ -91,6 +91,14 @@ local function get_config_system_prompt()
   end
 
   return prompt or ''
+end
+
+--- The reasoning effort a session falls back to when its cache predates the
+--- field. Mirrors `sessions.new()`, which copies the config default at
+--- creation time.
+--- @return string
+local function get_default_reasoning_effort()
+  return require('chat.config').config.reasoning_effort or ''
 end
 
 --- @type table<string, ChatSession>
@@ -192,6 +200,7 @@ function M.iter_sessions()
                 provider = require('chat.config').config.provider,
                 model = require('chat.config').config.model,
                 cwd = vim.fs.normalize(vim.fn.getcwd()),
+                reasoning_effort = get_default_reasoning_effort(),
               }
               need_save = true
             end
@@ -204,6 +213,23 @@ function M.iter_sessions()
             -- Compatibility: old version without prompt field
             if not obj.prompt then
               obj.prompt = get_config_system_prompt()
+              need_save = true
+            end
+            -- Compatibility: old version without reasoning_effort field
+            --
+            -- Backfilling on load keeps
+            -- `sessions.get_session_reasoning_effort()` non-nil for every
+            -- loaded session, instead of pushing the nil check onto every
+            -- caller.
+            --
+            -- Tested by type rather than truthiness: `''` is a legitimate
+            -- value ("let the provider pick"), so `if not obj.reasoning_effort`
+            -- would silently overwrite a session that cleared the level. A
+            -- JSON `null` decodes to `vim.NIL` -- which is *truthy* and not a
+            -- string -- so `type(...) ~= 'string'` also covers that case, along
+            -- with any other non-string garbage in an old cache file.
+            if type(obj.reasoning_effort) ~= 'string' then
+              obj.reasoning_effort = get_default_reasoning_effort()
               need_save = true
             end
 

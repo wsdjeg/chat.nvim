@@ -399,6 +399,8 @@ When no arguments are provided for `/model` and `/provider`, a selection UI (`vi
 
 `/reasoning <level>` stores the reasoning effort in the session and shows it as its own pill in the input window title. Only the portable levels (`low`, `medium`, `high`) are accepted; `off`, `none` or `default` clear it and remove the pill. The value is stored verbatim and each provider translates — or ignores — it when building the request body, so the pill describes intent, not a guarantee that the provider honours it. New sessions start at the config default, which is `medium`.
 
+Sessions saved before this field existed have no reasoning effort stored. Loading such a session fills it in from the current config default (and rewrites the cache file once), so every loaded session reports a level. A session that explicitly cleared the level keeps `''` — only a genuinely absent field is backfilled.
+
 ### Completion
 
 The prompt buffer sets `'completefunc'`, so insert-mode `CTRL-X CTRL-U` completes skill names, with each skill's description shown in the popup menu:

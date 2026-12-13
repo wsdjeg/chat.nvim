@@ -84,6 +84,55 @@ function TestStorage:testIterSessionsLegacyFormat()
   lu.assertEquals('s_legacy', seen['s_legacy'].id)
   lu.assertNotNil(seen['s_legacy'].cwd)
   lu.assertNotNil(seen['s_legacy'].prompt)
+  lu.assertEquals(config.config.reasoning_effort, seen['s_legacy'].reasoning_effort)
+end
+
+function TestStorage:testIterSessionsBackfillsMissingReasoningEffort()
+  -- A session written before `reasoning_effort` existed has no such field.
+  -- Loading it must fill in the config default, so callers that read the field
+  -- never have to deal with nil.
+  vim.fn.writefile(
+    { vim.json.encode({ id = 's_effort_old', messages = {}, cwd = '/tmp', prompt = 'sys' }) },
+    self.dir .. 's_effort_old.json'
+  )
+  for _, data in storage.iter_sessions() do
+    lu.assertEquals(config.config.reasoning_effort, data.reasoning_effort)
+  end
+  lu.assertEquals(config.config.reasoning_effort, storage.sessions['s_effort_old'].reasoning_effort)
+end
+
+function TestStorage:testIterSessionsBackfillIsPersisted()
+  -- The backfilled value has to land on disk, otherwise every load rewrites it.
+  vim.fn.writefile(
+    { vim.json.encode({ id = 's_effort_save', messages = {}, cwd = '/tmp', prompt = 'sys' }) },
+    self.dir .. 's_effort_save.json'
+  )
+  for _ in storage.iter_sessions() do
+  end
+  local reread = vim.json.decode(table.concat(vim.fn.readfile(self.dir .. 's_effort_save.json'), '\n'))
+  lu.assertEquals(config.config.reasoning_effort, reread.reasoning_effort)
+end
+
+function TestStorage:testIterSessionsKeepsEmptyReasoningEffort()
+  -- `''` means "let the provider pick"; it is a real choice, not a missing
+  -- field, so the backfill must not overwrite it with the config default.
+  vim.fn.writefile(
+    { vim.json.encode({ id = 's_effort_empty', messages = {}, cwd = '/tmp', prompt = 'sys', reasoning_effort = '' }) },
+    self.dir .. 's_effort_empty.json'
+  )
+  for _, data in storage.iter_sessions() do
+    lu.assertEquals('', data.reasoning_effort)
+  end
+end
+
+function TestStorage:testIterSessionsKeepsExistingReasoningEffort()
+  vim.fn.writefile(
+    { vim.json.encode({ id = 's_effort_set', messages = {}, cwd = '/tmp', prompt = 'sys', reasoning_effort = 'high' }) },
+    self.dir .. 's_effort_set.json'
+  )
+  for _, data in storage.iter_sessions() do
+    lu.assertEquals('high', data.reasoning_effort)
+  end
 end
 
 function TestStorage:testIterSessionsInvalidJson()
