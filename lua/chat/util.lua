@@ -404,6 +404,33 @@ function M.encode_json_body(tbl, label)
   return body
 end
 
+--- Attach `reasoning_effort` to a request body when the session has a level.
+---
+--- The level is stored verbatim in the session because providers disagree on
+--- both the field name and the accepted values, so nothing is validated here:
+--- whoever documents the field forwards it as-is and lets the server map it.
+--- `''` (or nil) means "no level chosen", so the field is omitted instead of
+--- being sent as an empty string (strict gateways reject that), and the model
+--- keeps its own default thinking depth.
+---
+--- Only providers whose API documents `reasoning_effort` may opt in. Sending
+--- an unknown field makes strict gateways fail the whole request with a 400
+--- instead of ignoring it.
+---@param body table Request body, modified in place
+---@param effort string|nil Session reasoning effort ('' = no level set)
+---@param field string|nil Field name, defaults to "reasoning_effort"
+---@return table the same body, for chaining
+function M.set_reasoning_effort(body, effort, field)
+  if type(body) ~= 'table' then
+    return body
+  end
+  if type(effort) ~= 'string' or effort == '' then
+    return body
+  end
+  body[field or 'reasoning_effort'] = effort
+  return body
+end
+
 --- Truncate a string to at most max_bytes bytes, without breaking UTF-8 characters.
 --- If max_bytes falls in the middle of a multi-byte character, the cut is moved
 --- back to the nearest valid character boundary.

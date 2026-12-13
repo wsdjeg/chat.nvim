@@ -183,6 +183,11 @@ api_key = {
 }
 ```
 
+**Notes:**
+
+- Supports streaming and thinking mode (`enable_thinking`)
+- Honours `reasoning_effort`: the session's level (config `reasoning_effort`, default `high`, changed per session with `/reasoning`) is forwarded as-is, and the model keeps its own default depth when the level is cleared (`''` omits the field)
+
 ### 10. OpenAI
 
 [OpenAI](https://developers.openai.com/api/docs/)
@@ -197,6 +202,11 @@ model = 'gpt-4o'  -- or 'gpt-4-turbo', 'gpt-3.5-turbo'
 - `gpt-4o` - Latest GPT-4 Omni
 - `gpt-4-turbo` - GPT-4 Turbo
 - `gpt-3.5-turbo` - GPT-3.5 Turbo
+
+**Notes:**
+
+- Supports streaming and thinking mode (`enable_thinking`)
+- Honours `reasoning_effort` only for reasoning models (`o`-series and `gpt-5`), where the field exists. Other models (e.g. `gpt-4o`) reject unknown arguments with a 400, so the level is not forwarded to them and the request stays valid. `''` omits the field entirely
 
 ### 11. Anthropic Claude
 

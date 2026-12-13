@@ -566,6 +566,44 @@ function TestProviders:test_volcengine_coding_plan_default_effort_from_config()
   lu.assertEquals(body.reasoning_effort, 'high')
 end
 
+function TestProviders:test_volcengine_forwards_reasoning_effort()
+  -- Same Ark Chat API as the coding plan, so the level is forwarded verbatim.
+  local _, _, body = do_request_with_effort('volcengine', 'xhigh')
+  lu.assertEquals(body.reasoning_effort, 'xhigh')
+  lu.assertEquals(body.enable_thinking, true, 'enable_thinking stays')
+end
+
+function TestProviders:test_volcengine_omits_unset_reasoning_effort()
+  -- '' means "no level chosen": the field must be omitted, not sent empty.
+  local _, _, body = do_request_with_effort('volcengine', '')
+  lu.assertNil(body.reasoning_effort, 'no level -> field omitted')
+  lu.assertEquals(body.enable_thinking, true)
+end
+
+function TestProviders:test_volcengine_default_effort_from_config()
+  local _, _, body = do_request('volcengine')
+  lu.assertEquals(body.reasoning_effort, 'high')
+end
+
+function TestProviders:test_openai_forwards_effort_to_reasoning_models()
+  -- `reasoning_effort` came with the reasoning line (o-series / gpt-5).
+  local _, _, body = do_request_with_effort('openai', 'high', 'o3-mini')
+  lu.assertEquals(body.reasoning_effort, 'high')
+  lu.assertEquals(body.enable_thinking, true)
+end
+
+function TestProviders:test_openai_omits_effort_for_non_reasoning_models()
+  -- gpt-4o / gpt-4-turbo / gpt-3.5-turbo answer an unknown argument with a 400,
+  -- so the shipped default level must not be forwarded to them.
+  local _, _, body = do_request_with_effort('openai', 'high', 'gpt-4o')
+  lu.assertNil(body.reasoning_effort, 'non-reasoning model -> field omitted')
+end
+
+function TestProviders:test_openai_omits_unset_effort_for_reasoning_models()
+  local _, _, body = do_request_with_effort('openai', '', 'o3-mini')
+  lu.assertNil(body.reasoning_effort, 'no level -> field omitted')
+end
+
 function TestProviders:test_yuanjing_chat_template_kwargs()
   local _, _, body = do_request('yuanjing')
   lu.assertEquals(body.chat_template_kwargs.enable_thinking, true)

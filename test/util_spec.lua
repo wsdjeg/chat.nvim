@@ -347,6 +347,60 @@ function TestUtil:testUtf8TruncateAllMultibyte()
   lu.assertEquals(util.utf8_truncate(s, 3), '你')
 end
 
+-- ========== set_reasoning_effort tests ==========
+
+function TestUtil:testSetReasoningEffortAddsLevel()
+  local body = { model = 'm' }
+  util.set_reasoning_effort(body, 'high')
+  lu.assertEquals(body.reasoning_effort, 'high')
+end
+
+function TestUtil:testSetReasoningEffortOmitsEmptyLevel()
+  -- '' means "no level chosen": the field must stay absent instead of being
+  -- sent as an empty string, which strict gateways reject.
+  local body = { model = 'm' }
+  util.set_reasoning_effort(body, '')
+  lu.assertNil(body.reasoning_effort)
+end
+
+function TestUtil:testSetReasoningEffortOmitsNilLevel()
+  local body = { model = 'm' }
+  util.set_reasoning_effort(body, nil)
+  lu.assertNil(body.reasoning_effort)
+end
+
+function TestUtil:testSetReasoningEffortOmitsNonStringLevel()
+  -- The level is stored verbatim, so a non-string value must not leak into the
+  -- body as a JSON number or boolean.
+  local body = { model = 'm' }
+  util.set_reasoning_effort(body, 3)
+  lu.assertNil(body.reasoning_effort)
+end
+
+function TestUtil:testSetReasoningEffortCustomField()
+  local body = { model = 'm' }
+  util.set_reasoning_effort(body, 'medium', 'thinking_effort')
+  lu.assertEquals(body.thinking_effort, 'medium')
+  lu.assertNil(body.reasoning_effort)
+end
+
+function TestUtil:testSetReasoningEffortKeepsExistingBody()
+  local body = { model = 'm', stream = true }
+  util.set_reasoning_effort(body, 'low')
+  lu.assertEquals(body.model, 'm')
+  lu.assertEquals(body.stream, true)
+end
+
+function TestUtil:testSetReasoningEffortReturnsBody()
+  local body = { model = 'm' }
+  lu.assertEquals(util.set_reasoning_effort(body, 'low'), body)
+end
+
+function TestUtil:testSetReasoningEffortIgnoresNonTable()
+  lu.assertNil(util.set_reasoning_effort(nil, 'high'))
+  lu.assertEquals(util.set_reasoning_effort('not a body', 'high'), 'not a body')
+end
+
 -- ========== is_git_path tests ==========
 
 function TestUtil:testIsGitPathExactGitDir()
