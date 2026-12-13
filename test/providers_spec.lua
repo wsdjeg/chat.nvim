@@ -187,6 +187,33 @@ local function do_request(mod, messages, model)
   return jobid, j, body
 end
 
+--- Same as do_request, but with a reasoning effort chosen for the session.
+---
+--- `effort` overrides whatever config copied into the new session; '' clears
+--- it, which is the "no level set" state a provider must render as an omitted
+--- field rather than as an empty string.
+local function do_request_with_effort(mod, effort, model)
+  require('chat.sessions.storage').sessions = {}
+  local sid = sessions.new()
+  sessions.set_session_model(sid, model or 'unit-test-model')
+  sessions.set_session_reasoning_effort(sid, effort)
+  local provider = require('chat.providers.' .. mod)
+  local jobid = provider.request({
+    session = sid,
+    messages = { { role = 'user', content = 'hello provider' } },
+    on_stdout = function() end,
+    on_stderr = function() end,
+    on_exit = function() end,
+  })
+  lu.assertTrue(jobid > 0, mod .. ' should return positive jobid')
+  local j = job.jobs[jobid]
+  lu.assertNotNil(j and j.stdin[1], mod .. ' should send body via stdin')
+  local ok, body = pcall(vim.json.decode, j.stdin[1])
+  lu.assertTrue(ok, mod .. ' stdin body should be valid JSON')
+  require('chat.sessions.progress').on_progress_exit(jobid, 0)
+  return jobid, j, body
+end
+
 function TestProviders:test_all_providers_build_request()
   for _, mod in ipairs(ALL_PROVIDERS) do
     local _, j, body = do_request(mod)
@@ -513,6 +540,30 @@ function TestProviders:test_volcengine_coding_plan_flags()
 
   _, _, body = do_request('volcengine_coding_plan', nil, 'mystery')
   lu.assertEquals(body.max_tokens, 4096)
+end
+
+function TestProviders:test_volcengine_coding_plan_forwards_reasoning_effort()
+  -- Ark's Chat API takes the thinking depth in `reasoning_effort`. The level
+  -- is stored verbatim (Ark maps the levels a model does not implement), so a
+  -- value outside the portable low|medium|high scale must arrive untouched.
+  local _, _, body = do_request_with_effort('volcengine_coding_plan', 'xhigh')
+  lu.assertEquals(body.reasoning_effort, 'xhigh')
+  lu.assertEquals(body.thinking.type, 'enabled', 'thinking switch stays on')
+end
+
+function TestProviders:test_volcengine_coding_plan_omits_unset_reasoning_effort()
+  -- '' means "no level chosen": the field must be omitted, not sent as an
+  -- empty string (Ark rejects it), and the model keeps its own default depth.
+  local _, _, body = do_request_with_effort('volcengine_coding_plan', '')
+  lu.assertNil(body.reasoning_effort, 'no level -> field omitted')
+  lu.assertEquals(body.thinking.type, 'enabled')
+end
+
+function TestProviders:test_volcengine_coding_plan_default_effort_from_config()
+  -- The shipped config default (medium) is copied into a new session and
+  -- reaches the request body.
+  local _, _, body = do_request('volcengine_coding_plan')
+  lu.assertEquals(body.reasoning_effort, 'medium')
 end
 
 function TestProviders:test_yuanjing_chat_template_kwargs()

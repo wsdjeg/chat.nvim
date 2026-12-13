@@ -4,6 +4,7 @@ local job = require('job')
 local curl = require('chat.curl')
 local sessions = require('chat.sessions')
 local tokens = require('chat.tokens')
+local util = require('chat.util')
 
 local model_max_tokens = {
   ['deepseek-v4-flash'] = 384 * 1024,
@@ -46,10 +47,14 @@ function M.request(opt)
   end
 
   local model = sessions.get_session_model(opt.session)
+  local effort = sessions.get_session_reasoning_effort(opt.session)
 
-  local body = vim.json.encode({
+  local body = {
     model = model,
     messages = opt.messages,
+    -- Some coding-plan models (glm-5.3-flash) no longer accept
+    -- `thinking.type = 'disabled'`, so the switch stays on and the depth is
+    -- controlled through `reasoning_effort` instead.
     thinking = {
       type = 'enabled',
     },
@@ -58,7 +63,16 @@ function M.request(opt)
     max_tokens = get_max_tokens(model),
     stream_options = { include_usage = true },
     tools = require('chat.tools').request_tools(opt.session),
-  })
+  }
+
+  -- `reasoning_effort` is the Chat API knob for thinking depth. `''` (no level
+  -- set) omits the field and leaves the model on its own default, which is
+  -- `high` for Doubao, `medium` for the older 2.0 models and `max` for GLM.
+  if type(effort) == 'string' and effort ~= '' then
+    body.reasoning_effort = effort
+  end
+
+  local encoded_body = util.encode_json_body(body, 'volcengine_coding_plan')
 
   local cmd = curl.build_request({
     url = 'https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions',
@@ -80,7 +94,7 @@ function M.request(opt)
     on_exit = opt.on_exit,
   })
   tokens.bind(jobid, 'volcengine_coding_plan', key_index)
-  job.send(jobid, body)
+  job.send(jobid, encoded_body)
   job.send(jobid, nil)
   sessions.set_session_jobid(opt.session, jobid)
 

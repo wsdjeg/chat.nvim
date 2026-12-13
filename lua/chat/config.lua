@@ -85,11 +85,15 @@ local default = {
   provider = 'deepseek',
   model = 'deepseek-v4-flash',
   -- Reasoning effort copied into new sessions. `''` means "leave it to the
-  -- provider"; a value is stored verbatim and only sent by providers that
-  -- declare `supports_reasoning_effort`. Providers disagree on the accepted
-  -- levels (OpenAI: low|medium|high, others: provider-specific aliases), so
-  -- this is not validated here -- see sessions.set_session_reasoning_effort().
-  reasoning_effort = '',
+  -- provider"; a value is stored verbatim and each provider decides what to do
+  -- with it (forward it, translate it, or ignore it). Providers disagree on the
+  -- accepted levels (OpenAI: low|medium|high, Ark: none..max), so this is not
+  -- validated here -- see sessions.set_session_reasoning_effort().
+  --
+  -- Defaults to `medium`: the balanced trade-off between latency and depth, and
+  -- a level every provider that honours the field understands (Ark maps it to
+  -- the nearest level a model actually implements).
+  reasoning_effort = 'medium',
   border = 'rounded',
   -- Highlight groups for floating windows
   highlights = {

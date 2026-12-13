@@ -397,7 +397,7 @@ When no arguments are provided for `/model` and `/provider`, a selection UI (`vi
 
 `/provider <name>` switches the session and then tries to adopt the new provider's first available model. Some providers resolve their model list asynchronously (the first call only starts a background fetch), so the model may not be known yet: the receipt then names the model that is still in use, and `/model` lets you pick one explicitly. An unknown provider name is rejected instead of being written into the session.
 
-`/reasoning <level>` stores the reasoning effort in the session and shows it as its own pill in the input window title. Only the portable levels (`low`, `medium`, `high`) are accepted; `off`, `none` or `default` clear it and remove the pill. The value is stored verbatim and each provider translates — or ignores — it when building the request body, so the pill describes intent, not a guarantee that the provider honours it.
+`/reasoning <level>` stores the reasoning effort in the session and shows it as its own pill in the input window title. Only the portable levels (`low`, `medium`, `high`) are accepted; `off`, `none` or `default` clear it and remove the pill. The value is stored verbatim and each provider translates — or ignores — it when building the request body, so the pill describes intent, not a guarantee that the provider honours it. New sessions start at the config default, which is `medium`.
 
 ### Completion
 
