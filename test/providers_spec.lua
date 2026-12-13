@@ -531,6 +531,29 @@ function TestProviders:test_deepseek_max_tokens_per_model()
   lu.assertEquals(body.max_tokens, 4096, 'default max_tokens for unknown model')
 end
 
+function TestProviders:test_deepseek_forwards_reasoning_effort()
+  -- DeepSeek takes the thinking depth in `reasoning_effort` (none|low|high|max,
+  -- with minimal/medium/xhigh mapped by the API), so the level is forwarded
+  -- verbatim and `thinking.type` keeps handling the on/off switch.
+  local _, _, body = do_request_with_effort('deepseek', 'max')
+  lu.assertEquals(body.reasoning_effort, 'max')
+  lu.assertEquals(body.thinking.type, 'enabled', 'thinking switch stays on')
+end
+
+function TestProviders:test_deepseek_omits_unset_reasoning_effort()
+  -- '' means "no level chosen": the field must be omitted, not sent as an
+  -- empty string, and the model keeps its own default depth (high).
+  local _, _, body = do_request_with_effort('deepseek', '')
+  lu.assertNil(body.reasoning_effort, 'no level -> field omitted')
+  lu.assertEquals(body.thinking.type, 'enabled')
+end
+
+function TestProviders:test_deepseek_default_effort_from_config()
+  -- The shipped config default (high) reaches the request body.
+  local _, _, body = do_request('deepseek')
+  lu.assertEquals(body.reasoning_effort, 'high')
+end
+
 function TestProviders:test_volcengine_coding_plan_flags()
   local _, j, body = do_request('volcengine_coding_plan', nil, 'glm-5.3')
   lu.assertEquals(body.max_tokens, 128000)

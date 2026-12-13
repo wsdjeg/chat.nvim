@@ -53,6 +53,12 @@ model = 'deepseek-v4-pro'  -- or 'deepseek-v4-flash'
 
 > DeepSeek API supports `thinking.type = 'enabled'` for reasoning mode.
 
+**Notes:**
+
+- Supports streaming, function calling and thinking mode (`thinking.type = 'enabled'`)
+- Honours `reasoning_effort`: the session's level (config `reasoning_effort`, default `high`, changed per session with `/reasoning`) is forwarded as-is. DeepSeek accepts `none` (thinking off), `low`, `high` and `max`, and maps `minimal` to `low` plus `medium` / `xhigh` to `high`. `thinking.type` still decides on/off, so the two fields never conflict
+- When the level is cleared (`''`) the field is omitted and the model keeps its own default depth (`high`)
+
 ### 2. GitHub AI
 
 [GitHub AI](https://github.com/features/ai)

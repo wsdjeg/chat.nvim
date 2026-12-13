@@ -4,6 +4,7 @@ local job = require('job')
 local curl = require('chat.curl')
 local sessions = require('chat.sessions')
 local tokens = require('chat.tokens')
+local util = require('chat.util')
 
 local model_max_tokens = {
   ['deepseek-v4-flash'] = 384 * 1024,
@@ -30,7 +31,7 @@ function M.request(opt)
   end
 
   local model = sessions.get_session_model(opt.session)
-  local body = vim.json.encode({
+  local body = {
     model = model,
     messages = opt.messages,
     thinking = {
@@ -40,7 +41,17 @@ function M.request(opt)
     max_tokens = get_max_tokens(model),
     stream_options = { include_usage = true },
     tools = require('chat.tools').request_tools(opt.session),
-  })
+  }
+
+  -- `reasoning_effort` controls the thinking depth: `none` turns thinking off,
+  -- `low`/`high`/`max` turn it on, and the API maps `minimal` to `low` and
+  -- `medium`/`xhigh` to `high`. `thinking.type` still wins for on/off, so the
+  -- two fields do not conflict. `''` (no level set) omits the field and leaves
+  -- the model on its own default depth (`high`), instead of sending an empty
+  -- string that would be rejected.
+  util.set_reasoning_effort(body, sessions.get_session_reasoning_effort(opt.session))
+
+  local encoded_body = vim.json.encode(body)
 
   local cmd = curl.build_request({
     url = 'https://api.deepseek.com/v1/chat/completions',
@@ -58,7 +69,7 @@ function M.request(opt)
     on_exit = opt.on_exit,
   })
   tokens.bind(jobid, 'deepseek', key_index)
-  job.send(jobid, body)
+  job.send(jobid, encoded_body)
   job.send(jobid, nil)
   sessions.set_session_jobid(opt.session, jobid)
 
