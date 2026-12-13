@@ -16,6 +16,57 @@ M.API_BASE = 'https://open.feishu.cn/open-apis'
 -- open_ids from the open platform console), so a handful is plenty.
 M.MAX_RECENT_SENDERS = 30
 
+-- While a container keeps failing, re-log a heartbeat every N failed attempts.
+-- Healthy polling is silent; one dead chat is a single warning instead of one
+-- line every 3 seconds.
+M.FAILURE_HEARTBEAT = 10
+
+--- API error codes that mean the *container* is gone, not a transient hiccup.
+---
+--- `230002` is "bot/user can NOT be out of the chat": the bot was removed from
+--- the group, the group was disbanded, or `chat_id` points at a chat this app
+--- was never added to. Polling it again fails identically until a human acts,
+--- so the failure is recorded as a property of that container (the picker
+--- shows it, and a manual removal is possible) instead of being retried
+--- silently forever.
+---
+--- Only codes confirmed to be permanent belong here: a transient failure
+--- (rate limit, 5xx) must never flag a healthy chat.
+M.PERMANENT_ERRORS = {
+  [230002] = 'bot is not in the chat',
+}
+
+-- A permanently failed container is parked for this long before the next
+-- attempt. Long on purpose: the failure needs a human (re-add the bot, recreate
+-- the group), and retrying every 3s only writes log lines. Ten minutes still
+-- self-heals without a restart once the chat is fixed.
+M.PERMANENT_RETRY_MS = 10 * 60 * 1000
+
+-- Ceiling for the transient backoff. One flaky chat must not fall behind by
+-- more than a minute once the API answers again.
+M.MAX_BACKOFF_MS = 60 * 1000
+
+--- Delay before the next fetch of a failing container, in milliseconds.
+---
+--- First failure retries on the next tick (a single hiccup should not look like
+--- an outage), then the window doubles up to MAX_BACKOFF_MS. A permanent error
+--- jumps straight to PERMANENT_RETRY_MS.
+--- @param fail_count integer consecutive failures so far
+--- @param permanent boolean|string|nil true when the last error was permanent
+--- @param interval integer|nil base poll interval
+--- @return integer
+function M.backoff_ms(fail_count, permanent, interval)
+  if permanent then
+    return M.PERMANENT_RETRY_MS
+  end
+  local base = interval or 3000
+  -- No cap on the exponent itself: `math.min` at the end is what saturates,
+  -- so the very first `fail_count` big enough to reach MAX_BACKOFF_MS does
+  -- exactly that instead of stalling one doubling below it.
+  local shift = math.max((fail_count or 1) - 1, 0)
+  return math.min(base * 2 ^ shift, M.MAX_BACKOFF_MS)
+end
+
 --- Sorted keys of a map, for stable output.
 --- @param map table
 --- @return string[]

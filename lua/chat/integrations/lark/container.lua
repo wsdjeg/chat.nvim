@@ -463,8 +463,17 @@ function M.new(ctx)
   -- Containers
   --------------------------------------------------
   --- All known containers, sorted by id for stable output (picker list).
-  --- @return table[] { chat_id, chat_type, peer, session, last_seen_time }
+  ---
+  --- Health fields are read straight off the container record: a picker shows
+  --- one row per chat, so it needs to know which chat is failing without
+  --- reaching into the integration's internals. `fail_count == nil` means
+  --- healthy -- a state file written before health tracking existed reads the
+  --- same way.
+  --- @return table[]
+  ---   { chat_id, chat_type, peer, session, last_seen_time, main,
+  ---     fail_count, last_error, permanent_error, next_retry_at }
   local function get_containers()
+    local main = main_chat_id()
     local list = {}
     for chat_id, ctr in pairs(state.containers) do
       table.insert(list, {
@@ -473,6 +482,14 @@ function M.new(ctx)
         peer = ctr.peer,
         session = ctr.session,
         last_seen_time = ctr.last_seen_time,
+        -- The main container mirrors `state.session` and is the one
+        -- `:Chat bridge lark` addresses; it can not be dropped, so a picker
+        -- needs to tell it apart from the rest.
+        main = chat_id == main,
+        fail_count = ctr.fail_count,
+        last_error = ctr.last_error,
+        permanent_error = ctr.permanent_error,
+        next_retry_at = ctr.next_retry_at,
       })
     end
     table.sort(list, function(a, b)
@@ -494,6 +511,46 @@ function M.new(ctx)
     return true
   end
 
+  --- Stop polling a chat and forget everything known about it.
+  ---
+  --- This is the escape hatch for a chat that can never be read again: the bot
+  --- was kicked out (230002), the group was disbanded, or the id belongs to
+  --- another tenant. Polling such a container fails identically forever, and no
+  --- automatic rule can decide to forget it -- `chat_id` may be the configured
+  --- main chat, and silently dropping a binding would look like the
+  --- conversation vanished. So removal is explicit (a picker key, a command).
+  ---
+  --- The bound session is *not* deleted: it is the user's history, and
+  --- `sessions.delete()` is the only thing allowed to remove it. What is
+  --- dropped is this integration's claim on it.
+  ---
+  --- The main container is refused: `state.session` mirrors
+  --- `containers[main].session`, and the poller needs one container to exist at
+  --- all. Re-pointing `integrations.lark.chat_id` is the way to replace it.
+  --- @param chat_id string
+  --- @return boolean removed, true when the container is gone
+  local function remove_container(chat_id)
+    if not chat_id then
+      return false
+    end
+    if chat_id == main_chat_id() then
+      log.warn(
+        '[Lark] Refusing to drop the main container '
+          .. chat_id
+          .. ': change `integrations.lark.chat_id` instead'
+      )
+      return false
+    end
+    if not state.containers[chat_id] then
+      return false
+    end
+
+    state.containers[chat_id] = nil
+    save_state()
+    log.info('[Lark] Dropped container ' .. chat_id)
+    return true
+  end
+
   return {
     ensure_container = ensure_container,
     container_cursor = container_cursor,
@@ -512,6 +569,7 @@ function M.new(ctx)
     bridge = bridge,
     get_containers = get_containers,
     add_container = add_container,
+    remove_container = remove_container,
   }
 end
 

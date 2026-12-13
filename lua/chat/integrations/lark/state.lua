@@ -58,12 +58,18 @@ function M.new()
     acl_resolving = false,
     -- open_id -> { last_seen = ms, name = string|nil }
     recent_senders = {},
-    -- chat_id (`oc_xxx`) -> { chat_type, peer, session, last_seen_time }
+    -- chat_id (`oc_xxx`) -> { chat_type, peer, session, last_seen_time,
+    --                          fail_count, last_error, permanent_error,
+    --                          next_retry_at }
     --
     -- A group and a p2p chat are both *containers*: the messages endpoint takes
     -- `container_id_type=chat&container_id=oc_...` for either. The `chat_id`
     -- config entry stays the main container, so `current_session()` /
     -- `set_session()` keep their platform-level meaning.
+    --
+    -- The failure fields describe the last fetch of that container: a dead
+    -- chat (bot kicked out, chat disbanded, 230002) is then a property of one
+    -- container instead of a log line every poll tick.
     containers = {},
   }
 end
@@ -141,6 +147,13 @@ function M.save(state, path)
       peer = ctr.peer,
       session = ctr.session,
       last_seen_time = ctr.last_seen_time,
+      -- Health of the last fetch. Persisted on purpose: a chat that was dead
+      -- when Neovim was closed is still dead on the next start, and the picker
+      -- should say so instead of showing a fresh-looking "ok".
+      fail_count = ctr.fail_count,
+      last_error = ctr.last_error,
+      permanent_error = ctr.permanent_error,
+      next_retry_at = ctr.next_retry_at,
     }
   end
 
@@ -311,7 +324,8 @@ function M.load(state, path)
     and data.identities_hash
     or nil
 
-  -- Containers: `chat_id` -> { chat_type, peer, session, last_seen_time }.
+  -- Containers: `chat_id` -> { chat_type, peer, session, last_seen_time,
+  -- fail_count, last_error, permanent_error, next_retry_at }.
   -- Old state files have no `containers` key, so the main container is
   -- derived from the legacy `last_message_time` on load. That keeps a
   -- single-chat setup resuming at exactly the same cursor as before.
@@ -324,6 +338,18 @@ function M.load(state, path)
           peer = ctr.peer,
           session = ctr.session,
           last_seen_time = ctr.last_seen_time,
+          -- Failure state is optional: a file written before health tracking
+          -- existed simply has none, which reads as "healthy".
+          fail_count = tonumber(ctr.fail_count) or nil,
+          last_error = type(ctr.last_error) == 'string' and ctr.last_error
+            or nil,
+          -- Kept as the human-readable reason (not a bare `true`) so a picker
+          -- can print it straight after a restart: the loaded value is
+          -- shown, not re-derived from the code that produced it.
+          permanent_error = type(ctr.permanent_error) == 'string'
+              and ctr.permanent_error
+            or (ctr.permanent_error == true and 'permanent failure' or nil),
+          next_retry_at = tonumber(ctr.next_retry_at) or nil,
         }
       end
     end
@@ -367,6 +393,10 @@ function M.reset_cursors_to_now(state)
   state.last_message_time = now
   for _, ctr in pairs(state.containers) do
     ctr.last_seen_time = now
+    -- A restart is a fresh attempt: the backoff window of a container that was
+    -- failing is dropped so the first tick probes it again instead of waiting
+    -- out the window recorded before Neovim was closed.
+    ctr.next_retry_at = nil
   end
   return now
 end

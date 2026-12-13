@@ -483,6 +483,60 @@ so it resumes with a working session instead of silently writing replies into a
 session that no longer exists. Bindings set by hand to a session this module did
 not derive are left untouched.
 
+### Poll health and dropping a dead chat
+
+Polling is silent while it works. When a fetch fails, the failure is recorded
+**per chat** — one dead group never hides a healthy one — and the chat backs off
+instead of being retried every 3 seconds.
+
+| Failure | Effect |
+| ------- | ------ |
+| Transient (`5xx`, rate limit, timeout, empty body) | counted, retried after `interval`, doubling to at most 60s |
+| Permanent (`230002`, bot/user can NOT be out of the chat) | counted, `permanent_error` set, retried after **10 minutes** |
+
+`230002` means the bot is not in that conversation: it was removed from the
+group, the group was disbanded, or `chat_id` points at a chat this app was never
+added to. Retrying it changes nothing until a human acts, so it is treated as a
+property of that container.
+
+Logging follows the same rule: one line on the first failure, a heartbeat every
+10 attempts while it persists, and one line when it recovers.
+
+Every successful fetch clears the count, so a chat that comes back needs no
+restart.
+
+The failure state is visible per chat through `get_containers()`:
+
+```lua
+for _, ctr in ipairs(require('chat.integrations.lark').get_containers()) do
+  print(ctr.chat_id, ctr.chat_type, ctr.session, ctr.fail_count, ctr.permanent_error)
+end
+```
+
+#### Dropping a container
+
+A chat that can never be read again stays in the poll list until it is removed
+explicitly — no automatic rule can decide to forget a conversation:
+
+```lua
+require('chat.integrations.lark').remove_container('oc_deadbeef')
+```
+
+Dropping a container stops polling it and forgets its cursor, binding and
+failure state. It does **not** delete the bound session: that is your history,
+and only `sessions.delete()` removes it.
+
+The configured `chat_id` (the *main* container) is refused. It mirrors the
+platform-level session that `:Chat bridge lark` and the HTTP API address, so
+replacing it means changing `integrations.lark.chat_id` instead.
+
+The same action is available in the picker — see
+[`chat_container`](../usage/index.md#5-chat_container---chats-and-poll-health).
+
+Recall that a restart **keeps** the recorded failure but drops the parking
+ticket: the first tick probes every chat again, so a group fixed while Neovim
+was closed recovers on its own.
+
 ---
 
 ## Lark Tools Sharing One App

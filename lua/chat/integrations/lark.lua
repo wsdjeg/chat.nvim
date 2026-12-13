@@ -117,6 +117,7 @@ M.bridge = ctx.container.bridge
 --------------------------------------------------
 M.get_containers = ctx.container.get_containers
 M.add_container = ctx.container.add_container
+M.remove_container = ctx.container.remove_container
 M.create_p2p = ctx.p2p.create_p2p
 M.provision_p2p = ctx.p2p.provision_p2p
 

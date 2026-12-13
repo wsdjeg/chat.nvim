@@ -42,6 +42,100 @@ function M.new(ctx)
   end
 
   --------------------------------------------------
+  -- Per-container poll health
+  --
+  -- Healthy polling is silent. A failure belongs to the *chat* that failed,
+  -- not to the platform: one dead group must not hide a working one, and a
+  -- picker lists health per container. The first failure logs once, a
+  -- persisting one re-logs every FAILURE_HEARTBEAT attempts, and recovery logs
+  -- once.
+  --------------------------------------------------
+
+  --- Record a failed fetch of one container and schedule its next attempt.
+  ---
+  --- A permanent error (see util.PERMANENT_ERRORS) parks the container for
+  --- PERMANENT_RETRY_MS instead of being retried on every tick: the failure
+  --- needs a human, and retrying it just floods the log. The container is *not*
+  --- removed automatically -- `chat_id` may be the configured main container,
+  --- and dropping it silently would look like the chat disappeared.
+  --- @param chat_id string
+  --- @param reason string
+  --- @param code integer|nil API error code, when the failure is an API error
+  local function poll_failed(chat_id, reason, code)
+    local ctr = state.containers[chat_id]
+    if not ctr then
+      -- Removed while the request was in flight: nothing left to record.
+      log.debug(
+        '[Lark] Failure for unknown container ' .. chat_id .. ': ' .. reason
+      )
+      return
+    end
+
+    local permanent = code ~= nil and util.PERMANENT_ERRORS[code] or nil
+    ctr.fail_count = (ctr.fail_count or 0) + 1
+    ctr.last_error = reason
+    if permanent then
+      ctr.permanent_error = permanent
+    end
+    ctr.next_retry_at = os.time() * 1000
+      + util.backoff_ms(ctr.fail_count, permanent, state.poll_interval)
+
+    if ctr.fail_count == 1 then
+      log.warn(
+        '[Lark] Polling failed ('
+          .. chat_id
+          .. '): '
+          .. reason
+          .. (permanent and (' [' .. permanent .. ']') or '')
+      )
+    elseif ctr.fail_count % util.FAILURE_HEARTBEAT == 0 then
+      log.warn(
+        string.format(
+          '[Lark] Polling still failing (%s, %d attempts, last: %s)',
+          chat_id,
+          ctr.fail_count,
+          reason
+        )
+      )
+    else
+      -- Between heartbeats: the first line described the failure, and one
+      -- entry per attempt would be exactly the flood this replaces.
+      log.debug(
+        '[Lark] Polling failed again ('
+          .. chat_id
+          .. '): '
+          .. reason
+      )
+    end
+
+    -- Persisted so the picker still shows the failure after a restart.
+    save_state()
+  end
+
+  --- Record a successful fetch, clearing whatever the last failure recorded.
+  --- @param chat_id string
+  local function poll_ok(chat_id)
+    local ctr = state.containers[chat_id]
+    if not ctr then
+      return
+    end
+    if (ctr.fail_count or 0) > 0 or ctr.permanent_error then
+      log.info(
+        string.format(
+          '[Lark] Polling recovered (%s) after %d failed attempt(s)',
+          chat_id,
+          ctr.fail_count or 0
+        )
+      )
+      ctr.fail_count = nil
+      ctr.last_error = nil
+      ctr.permanent_error = nil
+      ctr.next_retry_at = nil
+      save_state()
+    end
+  end
+
+  --------------------------------------------------
   -- Get bot info
   --------------------------------------------------
 
@@ -386,27 +480,33 @@ function M.new(ctx)
   --- @param response string raw response body
   local function handle_messages(chat_id, response)
     if response == nil or response == '' then
-      log.debug('[Lark] Empty response body (' .. chat_id .. ')')
+      -- An empty body is a failed *fetch*: curl reported nothing usable. It
+      -- counts against this container, not the platform.
+      poll_failed(chat_id, 'empty response body')
       return
     end
 
     local ok, result = pcall(json.decode, response)
     if not ok then
+      poll_failed(chat_id, 'JSON decode failed')
       log.error('[Lark] JSON decode failed: ' .. response)
       return
     end
 
     if not result then
+      poll_failed(chat_id, 'empty response')
       log.error('[Lark] Empty response')
       return
     end
 
     -- Check for API errors
     if result.code and result.code ~= 0 then
-      log.error(
-        '[Lark] API error [' .. result.code .. ']: '
-          .. (result.msg or 'unknown')
-      )
+      local reason = 'API error [' .. result.code .. ']: '
+        .. (result.msg or 'unknown')
+      -- `code` is passed on so a permanent error (230002, bot not in the chat)
+      -- is recognised here instead of being retried every tick forever.
+      poll_failed(chat_id, reason, result.code)
+      log.error('[Lark] ' .. reason)
       return
     end
 
@@ -417,13 +517,20 @@ function M.new(ctx)
     elseif result.items then
       messages = result.items
     else
+      -- `code == 0` with no `data.items`: the request itself succeeded, the
+      -- payload is simply shaped differently. Not a container failure.
       log.debug('[Lark] No messages in response')
+      poll_ok(chat_id)
       return
     end
 
     if #messages == 0 then
+      poll_ok(chat_id)
       return
     end
+
+    -- The request answered: whatever the last attempt recorded is over.
+    poll_ok(chat_id)
 
     local ctr = ctx.container.ensure_container(chat_id)
     local has_new = false
@@ -652,6 +759,10 @@ function M.new(ctx)
 
       timeout:start(5000, 0, function()
         log.warn('[Lark] Request timeout (' .. chat_id .. ')')
+        -- A timed-out request is a failed fetch of *this* container: count it,
+        -- so a chat the API never answers backs off instead of being retried
+        -- every tick forever.
+        poll_failed(chat_id, 'request timeout')
         settle()
       end)
 
@@ -725,6 +836,7 @@ function M.new(ctx)
 
     local generation = poll_generation
     local index = 0
+    local now = os.time() * 1000
     local function next_container()
       -- Every step re-checks the chain: a `done()` that arrives after
       -- disconnect() must end the round instead of fetching the containers
@@ -735,11 +847,21 @@ function M.new(ctx)
         return
       end
 
-      index = index + 1
-      if index > #ids then
-        state.is_fetching = false
-        return
-      end
+      -- Walk to the next container that is due. A failing chat owns a
+      -- `next_retry_at` in the future and is simply stepped over: its failure
+      -- was already logged and recorded, and hammering a dead chat is what
+      -- produced the log flood this replaces.
+      repeat
+        index = index + 1
+        if index > #ids then
+          state.is_fetching = false
+          return
+        end
+        local ctr = state.containers[ids[index]]
+      until not ctr
+        or not ctr.next_retry_at
+        or ctr.next_retry_at <= now
+
       -- Sequential on purpose: parallel requests would race on the rate limit
       -- and make the log unreadable.
       fetch_container(ids[index], next_container, generation)
