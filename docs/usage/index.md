@@ -368,6 +368,41 @@ session is being opened instead.
 See [Session Trash](#session-trash) for what the trash does and does not
 protect.
 
+#### 5. `chat_container` - Chats and Poll Health
+
+One row per platform chat (a *container*: a Lark group or p2p chat, a Discord
+channel or DM, a Telegram group or private chat):
+
+```
+[lark] [group] oc_xxxxxxxx · main
+[lark] [p2p]   ou_xxxxxxxx
+[telegram] [group] team
+[lark] [group] oc_deadbeef  FAILED · bot is not in the chat
+[discord] [group] #general  failing ×3 · retry in 24s
+```
+
+- Shows the platform, the chat type, and the chat id (or its title / peer when
+  the platform knows one)
+- Marks the **main** chat, which `:Chat bridge <platform>` addresses and which
+  cannot be dropped
+- Shows poll health per chat: healthy rows carry no marker, `FAILED` marks a
+  permanent error, `failing ×N` counts a transient one
+
+**Keyboard Shortcuts:**
+
+- `<CR>` (Enter): Open the session bound to that chat
+- `<C-d>`: Drop the container — stop polling it and forget its cursor
+
+Dropping keeps the picker open and refreshes the list, so several dead chats can
+be cleaned up in one pass. The bound session is **not** deleted: it is your
+history, and only `<C-d>` in the `chat` source (or `:Chat delete`) removes it.
+The main chat is refused — change `integrations.<platform>.chat_id` instead.
+
+Only platforms that publish a container list appear here, and only platforms
+that implement removal accept `<C-d>`; the rest answer with a notice instead.
+See [Lark poll health](../integrations/lark.md#poll-health-and-dropping-a-dead-chat)
+for what makes a failure permanent.
+
 ---
 
 ## Skills (Slash Commands)
