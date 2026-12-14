@@ -326,7 +326,14 @@ end
 -- ── 生命周期 ──────────────────────────────────────────────
 
 --- 从磁盘加载任务并 arm 所有 timer
+---
+--- 幂等：重复调用（lazy.nvim 重载、配置热重载等二次 setup()）会先清理
+--- 旧 timer 并重置任务表。否则旧 timer 仍持有闭包引用继续触发，
+--- 造成消息重复推送，甚至误删刚加载的新任务。
 function M.init()
+  M.shutdown()
+  M.tasks = {}
+
   local path = get_storage_path()
   local f = io.open(path, 'r')
   if not f then
@@ -345,7 +352,7 @@ function M.init()
 
   local loaded = 0
   local skipped = 0
-  for id, task_data in pairs(data) do
+  for _, task_data in pairs(data) do
     -- 跳过已过期的一次性任务
     if task_data.interval or (task_data.trigger_at and task_data.trigger_at > os.time()) then
       local task = {
@@ -373,6 +380,11 @@ function M.init()
       loaded,
       skipped
     ))
+  end
+
+  -- 把过期的一次性任务从磁盘清掉，避免每次启动重复告警、死记录常驻
+  if skipped > 0 then
+    M.save()
   end
 end
 

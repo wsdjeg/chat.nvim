@@ -213,16 +213,16 @@ require('chat').setup({
 
 ## Storage Paths
 
-All persistent data (sessions, plans, scheduler, memory, user profiles) is stored under `storage_dir`. Sub-module storage directories are automatically derived from `storage_dir` unless explicitly overridden:
+All persistent data (sessions, plans, scheduler, memory, user profiles) is stored under `storage_dir`. Sub-module storage paths are automatically derived from `storage_dir` unless explicitly overridden:
 
-| Module         | Config Key              | Derived Path               | Description                        |
-| -------------- | ----------------------- | -------------------------- | ---------------------------------- |
-| Sessions       | —                       | `storage_dir .. 'sessions/'` | Chat session JSON files          |
-| Session Trash  | `sessions.trash`        | `storage_dir .. 'sessions-trash/'` | Soft-deleted session JSON files |
-| Plans          | —                       | `storage_dir .. 'plans/'`  | Task plan JSON files               |
-| Scheduler      | —                       | `storage_dir .. 'scheduler/'` | Scheduled task JSON files        |
-| Memory         | `memory.storage_dir`    | `storage_dir .. 'memory/'` | Three-tier memory database         |
-| User Profiles  | `user.storage_dir`      | `storage_dir .. 'users/'`  | User profile markdown files        |
+| Module         | Config Key           | Derived Path                           | Description                        |
+| -------------- | -------------------- | -------------------------------------- | ---------------------------------- |
+| Sessions       | —                    | `storage_dir .. 'sessions/'`           | Chat session JSON files            |
+| Session Trash  | `sessions.trash`     | `storage_dir .. 'sessions-trash/'`     | Soft-deleted session JSON files    |
+| Plans          | —                    | `storage_dir .. 'plans.json'`          | Task plan JSON file                |
+| Scheduler      | —                    | `storage_dir .. 'scheduled_tasks.json'` | Scheduled task JSON file           |
+| Memory         | `memory.storage_dir` | `storage_dir .. 'memory/'`             | Three-tier memory database         |
+| User Profiles  | `user.storage_dir`   | `storage_dir .. 'users/'`              | User profile markdown files        |
 
 The session trash is a sibling of `sessions/`, never inside it: the loader globs
 `sessions/*.json`, so a nested directory would be re-read as an active session.

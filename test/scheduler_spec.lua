@@ -375,6 +375,54 @@ function TestScheduler:testInitLoadsPeriodicEvenIfOverdue()
   scheduler.cancel(old_id)
 end
 
+function TestScheduler:testInitIsIdempotent()
+  local id = scheduler.create({
+    session = 'idempotent-session',
+    message = 'Idempotent task',
+    trigger_at = os.time() + 86400,
+  })
+
+  local old_task = scheduler.tasks[id]
+  local old_timer = old_task.timer
+  lu.assertNotNil(old_timer)
+
+  -- A second init() (e.g. lazy.nvim reload / config hot reload calling
+  -- setup() twice) must not leave the old timer armed.
+  scheduler.init()
+
+  lu.assertTrue(old_timer:is_closing())
+  lu.assertNotNil(scheduler.tasks[id])
+  lu.assertNotEquals(scheduler.tasks[id], old_task)
+  lu.assertNotNil(scheduler.tasks[id].timer)
+
+  scheduler.cancel(id)
+end
+
+function TestScheduler:testInitPurgesExpiredTasksFromDisk()
+  local expired_id = '7777777777-12345'
+  scheduler.tasks[expired_id] = {
+    id = expired_id,
+    session = 'expired-purge',
+    trigger_at = os.time() - 3600,
+    message = 'Expired purge',
+    created = os.time() - 7200,
+    executed_count = 0,
+  }
+  scheduler.save()
+
+  scheduler.tasks = {}
+  scheduler.init()
+
+  -- init() must rewrite the file without the expired one-shot record,
+  -- so the "skipped N expired" log does not repeat on every startup.
+  local path = require('chat.config').config.storage_dir .. 'scheduled_tasks.json'
+  local f = io.open(path, 'r')
+  lu.assertNotNil(f)
+  local content = f:read('*a')
+  f:close()
+  lu.assertNil(content:find(expired_id, 1, true))
+end
+
 -- ── Edge Cases ─────────────────────────────────────────────
 
 function TestScheduler:testCreateTaskWithPastTrigger()

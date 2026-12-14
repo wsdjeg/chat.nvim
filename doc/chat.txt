@@ -287,15 +287,16 @@ automatically derived unless explicitly overridden.
  4.2 Storage Paths                                          *chat-storage-paths*
 
 All persistent data is stored under `storage_dir`. Sub-module storage
-directories are automatically derived unless explicitly overridden:
+paths are automatically derived unless explicitly overridden:
 
-| Module        | Config Key           | Derived Path                  |
-| ------------- | -------------------- | ----------------------------- |
-| Sessions      | -                    | `storage_dir`                 |
-| Plans         | -                    | `storage_dir .. 'plans/'`     |
-| Scheduler     | -                    | `storage_dir .. 'scheduler/'` |
-| Memory        | `memory.storage_dir` | `storage_dir .. 'memory/'`    |
-| User Profiles | `user.storage_dir`   | `storage_dir .. 'users/'`     |
+| Module        | Config Key           | Derived Path                             |
+| ------------- | -------------------- | ---------------------------------------- |
+| Sessions      | -                    | `storage_dir .. 'sessions/'`             |
+| Session Trash | `sessions.trash`     | `storage_dir .. 'sessions-trash/'`       |
+| Plans         | -                    | `storage_dir .. 'plans.json'`            |
+| Scheduler     | -                    | `storage_dir .. 'scheduled_tasks.json'`  |
+| Memory        | `memory.storage_dir` | `storage_dir .. 'memory/'`               |
+| User Profiles | `user.storage_dir`   | `storage_dir .. 'users/'`                |
 
 To override a specific module's storage path:
 >
