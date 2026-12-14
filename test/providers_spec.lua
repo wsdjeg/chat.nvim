@@ -22,6 +22,8 @@ local ALL_PROVIDERS = {
   'moonshot',
   'ollama',
   'openai',
+  'opencode',
+  'opencode_go',
   'openrouter',
   'qwen',
   'siliconflow',
@@ -49,6 +51,8 @@ local URLS = {
   moonshot = 'https://api.moonshot.cn/v1/chat/completions',
   ollama = '/v1/chat/completions',
   openai = 'https://api.openai.com/v1/chat/completions',
+  opencode = 'https://opencode.ai/inference/openai/v1/chat/completions',
+  opencode_go = 'https://opencode.ai/inference/go/openai/v1/chat/completions',
   openrouter = 'https://openrouter.ai/api/v1/chat/completions',
   qwen = 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
   siliconflow = 'https://api.siliconflow.cn/v1/chat/completions',
@@ -80,6 +84,8 @@ local STATIC_LIST_PROVIDERS = {
 -- [modname] = JSON payload shape for the fake response
 local DYNAMIC_PAYLOADS = {
   openai = '{"data":[{"id":"gpt-test-1"},{"id":"gpt-test-2"}]}',
+  opencode = '{"data":[{"id":"glm-5.3"},{"id":"kimi-k3"}]}',
+  opencode_go = '{"data":[{"id":"glm-5.3"},{"id":"deepseek-v4-pro"}]}',
   aliyuncs = '{"data":[{"id":"qwen-max"}]}',
   baidu = '{"data":[{"id":"ernnie-4"}]}',
   siliconflow = '{"data":[{"id":"Qwen/Qwen3"}]}',
@@ -266,6 +272,8 @@ function TestProviders:test_openai_compat_auth_headers()
     'longcat',
     'moonshot',
     'openai',
+    'opencode',
+    'opencode_go',
     'openrouter',
     'qwen',
     'siliconflow',
@@ -625,6 +633,162 @@ end
 function TestProviders:test_openai_omits_unset_effort_for_reasoning_models()
   local _, _, body = do_request_with_effort('openai', '', 'o3-mini')
   lu.assertNil(body.reasoning_effort, 'no level -> field omitted')
+end
+
+----------------------------------------------------------------------- opencode
+
+local OPENCODE_CATALOG = {
+  opencode = 'https://opencode.ai/inference/v1/models',
+  opencode_go = 'https://opencode.ai/inference/go/v1/models',
+}
+
+function TestProviders:test_opencode_catalog_url_and_auth()
+  -- The catalog is public, but the key is still sent when one is configured,
+  -- because a keyed response narrows the list to what that workspace can use.
+  for mod, url in pairs(OPENCODE_CATALOG) do
+    local provider = load_fresh(mod)
+    local calls = {}
+    fake_system(function(cmd)
+      table.insert(calls, table.concat(cmd, ' '))
+      return { code = 0, stdout = '{"data":[{"id":"m1"}]}' }
+    end)
+    provider.available_models()
+    lu.assertEquals(#calls, 1, mod .. ' fetches the catalog once')
+    lu.assertStrContains(calls[1], url, false, mod .. ' catalog endpoint')
+    lu.assertStrContains(calls[1], 'Bearer ' .. mod .. '-test-key', false, mod .. ' catalog auth')
+  end
+end
+
+function TestProviders:test_opencode_session_header()
+  -- Console routes on (and caches prompts by) x-opencode-session, so every
+  -- request and the catalog fetch must carry the session id.
+  for _, mod in ipairs({ 'opencode', 'opencode_go' }) do
+    local _, j = do_request(mod)
+    local cmd_str = table.concat(j.cmd, '\n')
+    lu.assertStrContains(cmd_str, 'x-opencode-session: ', false, mod .. ' session header')
+    lu.assertStrContains(cmd_str, '-A', false, mod .. ' sends a user agent')
+    lu.assertStrContains(cmd_str, 'chat.nvim', false, mod .. ' identifies as chat.nvim')
+  end
+end
+
+function TestProviders:test_opencode_reasoning_effort_gated_on_catalog()
+  -- The gateway rejects an unrecognised argument with a 400 for the whole
+  -- request, and one endpoint serves both reasoning and plain models, so the
+  -- level must follow the catalog's capabilities.reasoning.supported flag.
+  for _, mod in ipairs({ 'opencode', 'opencode_go' }) do
+    local provider = load_fresh(mod)
+    fake_system(function()
+      return {
+        code = 0,
+        stdout = '{"data":['
+          .. '{"id":"reasoner","capabilities":{"reasoning":{"supported":true}}},'
+          .. '{"id":"plain"}'
+          .. ']}',
+      }
+    end)
+    lu.assertEquals(provider.available_models(), { 'reasoner', 'plain' })
+
+    local _, _, body = do_request_with_effort(mod, 'high', 'reasoner')
+    lu.assertEquals(body.reasoning_effort, 'high', mod .. ' reasoning model -> forwarded')
+
+    _, _, body = do_request_with_effort(mod, 'high', 'plain')
+    lu.assertNil(body.reasoning_effort, mod .. ' plain model -> field omitted')
+  end
+end
+
+function TestProviders:test_opencode_omits_effort_before_catalog_loads()
+  -- With no catalog yet nothing matches, so the field is omitted and the model
+  -- keeps its own default depth - the safe direction on an unknown model.
+  for _, mod in ipairs({ 'opencode', 'opencode_go' }) do
+    load_fresh(mod)
+    local _, _, body = do_request_with_effort(mod, 'high', 'any-model')
+    lu.assertNil(body.reasoning_effort, mod .. ' no catalog -> field omitted')
+  end
+end
+
+function TestProviders:test_opencode_omits_unset_effort()
+  for _, mod in ipairs({ 'opencode', 'opencode_go' }) do
+    local provider = load_fresh(mod)
+    fake_system(function()
+      return {
+        code = 0,
+        stdout = '{"data":[{"id":"reasoner","capabilities":{"reasoning":{"supported":true}}}]}',
+      }
+    end)
+    provider.available_models()
+    local _, _, body = do_request_with_effort(mod, '', 'reasoner')
+    lu.assertNil(body.reasoning_effort, mod .. ' no level -> field omitted')
+  end
+end
+
+function TestProviders:test_opencode_available_models_async()
+  -- available_models() is called from the main loop (prompt window, HTTP
+  -- route), so it must return while the fetch is still in flight.
+  for _, mod in ipairs({ 'opencode', 'opencode_go' }) do
+    local provider = load_fresh(mod)
+    local state = pending_system()
+    lu.assertEquals(provider.available_models(), {}, mod .. ' empty while loading')
+    lu.assertEquals(state.calls, 1, mod .. ' one background fetch')
+
+    state:respond({ code = 0, stdout = '{"data":[{"id":"a"},{"id":"b"}]}' })
+    lu.assertEquals(provider.available_models(), { 'a', 'b' }, mod .. ' filled after response')
+    lu.assertEquals(state.calls, 1, mod .. ' replays the cache')
+  end
+end
+
+function TestProviders:test_opencode_available_models_failure_retries()
+  -- A failed catalog fetch must clear the in-flight guard, otherwise a gateway
+  -- that becomes reachable later would never be discovered.
+  for _, mod in ipairs({ 'opencode', 'opencode_go' }) do
+    local provider = load_fresh(mod)
+    local state = pending_system()
+    lu.assertEquals(provider.available_models(), {}, mod .. ' empty while loading')
+
+    state:respond({ code = 7, stdout = '' })
+    lu.assertEquals(provider.available_models(), {}, mod .. ' failure -> empty')
+    lu.assertEquals(state.calls, 2, mod .. ' retries after a failure')
+  end
+end
+
+function TestProviders:test_opencode_available_models_invalid_json()
+  for _, mod in ipairs({ 'opencode', 'opencode_go' }) do
+    local provider = load_fresh(mod)
+    local state = pending_system()
+    provider.available_models()
+    state:respond({ code = 0, stdout = 'not json{{{' })
+    lu.assertEquals(provider.available_models(), {}, mod .. ' invalid JSON tolerated')
+  end
+end
+
+function TestProviders:test_opencode_streams_usage()
+  -- Chat Completions only reports cost and usage on the final chunk, which the
+  -- gateway only sends when stream_options.include_usage is set.
+  for _, mod in ipairs({ 'opencode', 'opencode_go' }) do
+    local _, j, body = do_request(mod)
+    lu.assertEquals(body.stream_options.include_usage, true, mod .. ' include_usage')
+    lu.assertStrContains(table.concat(j.cmd, ' '), '-N', false, mod .. ' unbuffered streaming')
+  end
+end
+
+function TestProviders:test_opencode_no_api_key()
+  -- Go and Console are separate fields: a Console key must not be reused for
+  -- Go (it would spend the wrong quota), so each needs its own entry.
+  for _, mod in ipairs({ 'opencode', 'opencode_go' }) do
+    local saved = config.config.api_key[mod]
+    config.config.api_key[mod] = nil
+    tokens.reset()
+    local provider = require('chat.providers.' .. mod)
+    local jobid = provider.request({
+      session = self.session_id,
+      messages = { { role = 'user', content = 'x' } },
+      on_stdout = function() end,
+      on_stderr = function() end,
+      on_exit = function() end,
+    })
+    lu.assertNil(jobid, mod .. ' no key -> no request started')
+    config.config.api_key[mod] = saved
+    tokens.reset()
+  end
 end
 
 function TestProviders:test_yuanjing_chat_template_kwargs()

@@ -427,6 +427,8 @@ api_key = {
   longcat = 'lc-xxxxxxxxxxxx',         -- LongCat AI
   cherryin = 'sk-xxxxxxxxxxxx',        -- CherryIN AI
   yuanjing = 'xxxxxxxx-xxxx-xxxx',     -- Yuanjing AI
+  opencode = 'oc_sk_xxxxxxxxxxxx',     -- OpenCode Console (pay-as-you-go)
+  opencode_go = 'oc_sk_xxxxxxxxxxxx',  -- OpenCode Go (subscription)
 }
 ```
 

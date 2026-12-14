@@ -33,7 +33,7 @@ Most AI services use OpenAI-compatible APIs, so the default protocol is `openai`
 
 ## Built-in Providers
 
-chat.nvim comes with 23 built-in providers:
+chat.nvim comes with 25 built-in providers:
 
 ### 1. DeepSeek
 
@@ -475,6 +475,56 @@ api_key = {
 {: .warning }
 
 > This provider uses the `anthropic` protocol instead of the default OpenAI protocol.
+
+### 24. OpenCode Console
+
+[OpenCode Console](https://opencode.ai/docs/console/models/) - pay-as-you-go gateway with OpenCode's curated model list
+
+```lua
+provider = 'opencode'
+model = 'glm-5.3'
+```
+
+**Configuration:**
+
+```lua
+api_key = {
+  opencode = 'oc_sk_xxxxxxxxxxxx',  -- or a list of keys for rotation
+}
+```
+
+**Notes:**
+
+- Console is a gateway: the same model can be served over Chat Completions, Responses, Anthropic Messages or Gemini, and Console translates the protocols a model does not speak natively. This provider always uses Chat Completions (`/inference/openai/v1/chat/completions`), which is the one chat.nvim parses for `reasoning_content`; a model that is Responses- or Messages-native still streams its thinking back through the gateway
+- Available models are fetched from `https://opencode.ai/inference/v1/models`. The list is public, so it loads before a key is configured; with a key it narrows to what that workspace can use
+- Every request sends `x-opencode-session` (the session id), which is what the gateway routes on and keys its prompt cache on, and identifies itself with a `chat.nvim` user agent
+- Honours `reasoning_effort` only for models whose catalog entry declares `capabilities.reasoning.supported`: one endpoint serves both reasoning and plain models, and the gateway fails the whole request with a 400 on an unrecognised argument rather than ignoring it. Before the catalog arrives no model matches, so the level is omitted and the model keeps its own default depth
+- Free-tier chat models are only callable from within OpenCode; other clients get HTTP `403` even with a valid key. Use paid models, or `opencode_go` below
+
+### 25. OpenCode Go
+
+[OpenCode Go](https://opencode.ai/docs/console/go/) - subscription (Go / Go Plus / Go Teams) endpoint on the same gateway
+
+```lua
+provider = 'opencode_go'
+model = 'glm-5.3'
+```
+
+**Configuration:**
+
+```lua
+api_key = {
+  opencode_go = 'oc_sk_xxxxxxxxxxxx',  -- or a list of keys for rotation
+}
+```
+
+**Notes:**
+
+- Identical wire format to `opencode`, but served from `/inference/go`, and billed against the Go allowance instead of the workspace balance. **A Console key does not spend Go quota and vice versa**, so the two have separate `api_key` fields even when the same key value is used
+- Available models are fetched from `https://opencode.ai/inference/go/v1/models`
+- Go documents a client-side profile: send typical coding-agent traffic, identify with a real user agent rather than a generic HTTP-library one, and send a stable `x-opencode-session` per conversation so routing and prompt caching can be optimised. All three are done here
+- Honours `reasoning_effort` under the same catalog gate as `opencode`
+- Keys Go does not cover (no active subscription, or a model outside the plan) return HTTP `403`; usage against the 5-hour / weekly / monthly limits is reported in `opencode.allowance` on each response
 
 ---
 

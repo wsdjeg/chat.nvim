@@ -1029,6 +1029,8 @@ if needed.
 17. `baidu` - https://qianfan.baidubce.com/
 18. `xiaomi` - https://www.xiaomimimo.com/
 19. `aliyuncs` - https://www.aliyun.com/product/bailian
+20. `opencode` - https://opencode.ai/docs/console/models/
+21. `opencode_go` - https://opencode.ai/docs/console/go/
 
 Note: Most built-in providers use the OpenAI protocol by default. Exceptions:
 - `anthropic` uses the Anthropic protocol
