@@ -276,6 +276,95 @@ function TestFormatter:test_generate_buffer()
   lu.assertTrue(#lines >= 4)
 end
 
+function TestFormatter:test_generate_preview_keeps_only_the_newest_page()
+  -- The picker preview is a scratch buffer rebuilt on every cursor move, so it
+  -- formats one page instead of the whole history.
+  local saved = config.config.result
+  config.config.result = { page_size = 2 }
+  local ok, err = pcall(function()
+    -- `unique-N` markers, not `m1`..`m10`: `m1` is a prefix of `m10`, so a
+    -- substring assertion would pass even when the old pages leaked through.
+    local function marker(i)
+      return 'unique-' .. i .. '-end'
+    end
+
+    local messages = {}
+    for i = 1, 10 do
+      table.insert(messages, {
+        role = 'user',
+        content = marker(i),
+        created = os.time(),
+      })
+    end
+
+    local lines = formatter.generate_preview(messages, 'x')
+    local joined = table.concat(lines, '\n')
+
+    lu.assertStrContains(lines[1], '8 earlier messages hidden')
+    lu.assertEquals('', lines[2], 'hint is followed by a blank line')
+
+    -- Only the two newest messages are rendered.
+    lu.assertStrContains(joined, marker(9))
+    lu.assertStrContains(joined, marker(10))
+    for i = 1, 8 do
+      lu.assertNotStrContains(joined, marker(i))
+    end
+
+    -- The page is exactly a tail of the full render: paging hides rows, it
+    -- never reformats them.
+    local tail = formatter.generate_buffer({ messages[9], messages[10] }, 'x')
+    for i = 1, #tail do
+      lu.assertEquals(tail[i], lines[#lines - #tail + i])
+    end
+    lu.assertTrue(
+      #formatter.generate_buffer(messages, 'x') > #lines,
+      'the full render is longer than the page'
+    )
+  end)
+  config.config.result = saved
+  if not ok then
+    error(err)
+  end
+end
+
+function TestFormatter:test_generate_preview_renders_everything_when_paging_disabled()
+  -- `result.page_size = 0` means "no paging", the behaviour before paging
+  -- existed: no hint line, and the whole session is rendered.
+  local saved = config.config.result
+  config.config.result = { page_size = 0 }
+  local ok, err = pcall(function()
+    local messages = {}
+    for i = 1, 3 do
+      table.insert(messages, {
+        role = 'user',
+        content = 'm' .. i,
+        created = os.time(),
+      })
+    end
+
+    local lines = formatter.generate_preview(messages, 'x')
+    lu.assertEquals(
+      formatter.generate_buffer(messages, 'x'),
+      lines,
+      'paging disabled renders the whole session'
+    )
+    lu.assertNotStrContains(table.concat(lines, '\n'), 'hidden')
+  end)
+  config.config.result = saved
+  if not ok then
+    error(err)
+  end
+end
+
+function TestFormatter:test_generate_preview_has_no_hint_for_a_short_session()
+  local messages = {
+    { role = 'user', content = 'only', created = os.time() },
+  }
+  local lines = formatter.generate_preview(messages, 'x')
+  lu.assertEquals(formatter.generate_buffer(messages, 'x'), lines)
+  lu.assertNotStrContains(table.concat(lines, '\n'), 'hidden')
+end
+
 function TestFormatter:test_generate_buffer_with_map()
   local messages = {
     { role = 'user', content = 'q1\nq2', created = os.time() },

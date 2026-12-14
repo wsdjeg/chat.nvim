@@ -330,6 +330,14 @@ Search through your chat history sessions:
 - `<C-t>`: Open the session cache JSON in a new tab
 - `<C-o>`: Open HTML preview in browser
 
+{: .info }
+
+> The preview pane shows only the newest page of the conversation — the same
+> `result.page_size` messages the result window renders — and a first line
+> reports how many earlier messages were skipped. The preview buffer is rebuilt
+> on every cursor move, so formatting the whole history there would repeat work
+> for a pane that has no paging keys. Open the session to read the rest.
+
 #### 2. `chat_provider` - Provider Switcher
 
 Switch between different AI providers:

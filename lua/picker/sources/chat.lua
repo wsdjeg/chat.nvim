@@ -121,8 +121,11 @@ M.preview_win = true
 
 function M.preview(item, win, buf)
   local line = 1
+  -- Only the newest page is formatted: the preview buffer is rebuilt every
+  -- time the cursor moves to another entry, and the reader can not page
+  -- through it anyway. `generate_preview` prints a hint line for the rest.
   previewer.buflines =
-    formatter.generate_buffer(sessions.get_messages(item.value), item.value)
+    formatter.generate_preview(sessions.get_messages(item.value), item.value)
   previewer.filetype = 'markdown'
   previewer.preview(line, win, buf, true)
 end

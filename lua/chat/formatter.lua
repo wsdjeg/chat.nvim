@@ -21,6 +21,28 @@ local function role_labels()
     icons.padded('user') .. (names.user or 'You') .. ':'
 end
 
+--- Messages rendered per page, or nil when paging is disabled.
+---
+--- The result window (`chat.windows.result`) and the picker previews ask the
+--- same question -- "how much history is worth formatting at once" -- so they
+--- share `result.page_size`. A user who lowered the page size for the result
+--- window does not want the picker to ignore it.
+---
+--- `chat.windows.result` keeps its own copy of this computation: importing it
+--- from here would make formatter and result require each other.
+--- @return number|nil limit
+local function page_size()
+  local opts = config.config.result or {}
+  local size = tonumber(opts.page_size)
+  if size == nil then
+    size = 50
+  end
+  if size <= 0 then
+    return nil
+  end
+  return math.floor(size)
+end
+
 function M.generate_message(message, session)
   local bot_label, user_label = role_labels()
   if message.role == 'assistant' and message.tool_calls then
@@ -226,6 +248,50 @@ function M.generate_buffer(messages, session)
   local lines = {}
   for _, m in ipairs(messages) do
     for _, l in ipairs(M.generate_message(m, session)) do
+      table.insert(lines, l)
+    end
+  end
+  return lines
+end
+
+--- Render a session for a one-shot preview, newest page only.
+---
+--- The picker preview is a scratch buffer that is rebuilt from scratch every
+--- time the cursor moves to another entry, so formatting the whole history
+--- there repeats the work `generate_buffer` does for the result window -- for
+--- a buffer the reader can not page through anyway. Only the newest
+--- `result.page_size` messages are formatted, and a hint line says how many
+--- were skipped.
+---
+--- `generate_buffer` stays for callers that want the whole history (and for
+--- the result window's paged render, see `generate_buffer_with_map`).
+---
+--- @param messages table Array of message objects
+--- @param session string Session ID
+--- @return table lines
+function M.generate_preview(messages, session)
+  local total = #messages
+  local limit = page_size()
+  local first = 1
+  if limit and total > limit then
+    first = total - limit + 1
+  end
+
+  local lines = {}
+  local hidden = first - 1
+  if hidden > 0 then
+    table.insert(
+      lines,
+      string.format(
+        '↑ %d earlier message%s hidden · open the session to read the rest',
+        hidden,
+        hidden == 1 and '' or 's'
+      )
+    )
+    table.insert(lines, '')
+  end
+  for i = first, total do
+    for _, l in ipairs(M.generate_message(messages[i], session)) do
       table.insert(lines, l)
     end
   end

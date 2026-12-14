@@ -137,8 +137,10 @@ M.preview_win = true
 
 function M.preview(item, win, buf)
   local line = 1
+  -- Newest page only: the preview buffer is rebuilt on every cursor move, and
+  -- it has no paging keys of its own.
   previewer.buflines =
-    formatter.generate_buffer(sessions.get_messages(item.value), item.value)
+    formatter.generate_preview(sessions.get_messages(item.value), item.value)
   previewer.filetype = 'markdown'
   previewer.preview(line, win, buf, true)
 end

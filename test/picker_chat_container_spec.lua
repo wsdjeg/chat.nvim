@@ -71,8 +71,10 @@ function TestPickerChatContainer:setUp()
     return {}
   end
 
-  self.generate_buffer = require('chat.formatter').generate_buffer
-  require('chat.formatter').generate_buffer = function()
+  -- preview() renders the newest page through `generate_preview()`, so that
+  -- is the function to stub; `generate_buffer` is no longer called here.
+  self.generate_preview = require('chat.formatter').generate_preview
+  require('chat.formatter').generate_preview = function()
     return { '## rendered session' }
   end
 
@@ -84,7 +86,7 @@ end
 function TestPickerChatContainer:tearDown()
   sessions.exists = self.exists
   sessions.get_messages = self.get_messages
-  require('chat.formatter').generate_buffer = self.generate_buffer
+  require('chat.formatter').generate_preview = self.generate_preview
   require('chat.log').notify = self.log_notify
   self.chat.open = self.chat_open
   if self.integrations then

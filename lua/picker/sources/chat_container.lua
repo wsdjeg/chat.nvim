@@ -216,7 +216,9 @@ function M.preview(item, win, buf)
   local lines
 
   if session and sessions.exists(session) then
-    lines = formatter.generate_buffer(sessions.get_messages(session), session)
+    -- Newest page only: the preview buffer is rebuilt on every cursor move, and
+    -- it has no paging keys of its own.
+    lines = formatter.generate_preview(sessions.get_messages(session), session)
   else
     lines = {
       '## Container',

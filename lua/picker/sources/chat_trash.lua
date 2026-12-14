@@ -143,7 +143,9 @@ function M.preview(item, win, buf)
   local payload = sessions.read_trash(item.value)
   local lines
   if payload and type(payload.messages) == 'table' then
-    lines = formatter.generate_buffer(
+    -- Newest page only: the preview buffer is rebuilt on every cursor move, and
+    -- it has no paging keys of its own.
+    lines = formatter.generate_preview(
       payload.messages,
       payload.id or (item.entry and item.entry.id)
     )

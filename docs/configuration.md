@@ -198,6 +198,13 @@ require('chat').setup({
 - **The hint line is chrome.** It is highlighted as
   `highlights.result_hint` (default `ChatNvimResultHint`, derived from `Comment`
   with italics), is not part of the conversation, and `dd` on it does nothing.
+- **Picker previews share this setting.** The preview panes of the `chat`,
+  `chat_integrations`, `chat_container` and `chat_trash` sources render only the
+  newest `page_size` messages, with a first line reporting how many were skipped.
+  The preview buffer is rebuilt on every cursor move and has no paging keys, so
+  formatting the entire history there would repeat work for a pane the reader can
+  not scroll further back through. Set `page_size = 0` to render everything in
+  the preview as well.
 - **Switching or reopening resets paging.** `:Chat next` / `:Chat prev` and a
   closed-then-reopened window start at the newest page again; "load more" belongs
   to the conversation it was used in, not to the window.
