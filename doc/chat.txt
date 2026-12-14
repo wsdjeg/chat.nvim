@@ -982,6 +982,7 @@ The following key bindings are available in the `Input` window:
 | `Normal` | `<Leader>fr` | run `:Picker chat`                      |
 | `Normal` | `<Leader>fp` | run `:Picker chat_provider`             |
 | `Normal` | `<Leader>fm` | run `:Picker chat_model`                |
+| `Normal` | `<Leader>fx` | run `:Picker chat_trash`                |
 | `Normal` | `<M-t>`      | Rename current session title            |
 | `Normal` | `<M-b>`      | jump result window cursor to last line  |
 The following key bindings are available in the `Result` window:
