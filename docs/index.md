@@ -96,7 +96,7 @@ nav_order: 1
 
   <div class="feature-card">
     <h3>⏰ Scheduled Tasks</h3>
-    <p>Create one-time or recurring scheduled tasks that persist across Neovim restarts and trigger LLM actions.</p>
+    <p>Create one-time or recurring scheduled tasks that trigger LLM actions, stored on disk so periodic ones keep running across Neovim restarts.</p>
   </div>
 
   <div class="feature-card">

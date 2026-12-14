@@ -7,7 +7,7 @@ nav_order: 46
 
 # schedule_task
 
-Schedule a task to be executed at a future time. Tasks persist across Neovim restarts (stored on disk).
+Schedule a task to be executed at a future time. Tasks are stored on disk and restored at startup: periodic tasks always survive a Neovim restart, while a one-shot task whose trigger time already passed while Neovim was closed is dropped instead of firing late.
 
 When a scheduled task fires, a message is injected into the target session's message queue, and the LLM will process it as if the user sent it.
 
@@ -97,7 +97,7 @@ Cancel a scheduled task by ID.
 > - `delay_seconds` and `trigger_at` are mutually exclusive for one-time tasks
 > - `interval` creates a recurring task (use `repeat_count` to limit repetitions)
 > - `skip_if_busy`: when `true`, periodic tasks check if the session is busy (in progress) at trigger time. If busy, the task skips firing without incrementing the execution count and re-arms for the next cycle. One-shot tasks are unaffected by this option.
-> - Tasks survive Neovim restarts (stored on disk)
+> - Tasks are stored on disk and reloaded at startup: periodic tasks always survive a Neovim restart, while a one-shot task that came due while Neovim was closed is dropped instead of firing late
 > - Maximum delay: 30 days (2592000 seconds)
 > - When a task fires, the message is processed by the LLM as if the user sent it
 

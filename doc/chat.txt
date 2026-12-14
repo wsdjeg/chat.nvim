@@ -1741,8 +1741,9 @@ Can look up ANY user's profile by passing their `user_id`.
 
 **schedule_task**                                    *chat-tool-schedule_task*
 
-Schedule a task to be executed at a future time. Tasks persist across Neovim
-restarts.
+Schedule a task to be executed at a future time. Tasks are stored on disk and
+reloaded at startup: periodic tasks always survive a restart, while a one-shot
+task that came due while Neovim was closed is dropped instead of firing late.
 
 Actions: `create` (default), `list`, `cancel`.
 

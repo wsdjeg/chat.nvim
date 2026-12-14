@@ -50,7 +50,9 @@ function M.scheme()
       description = [[Schedule a task to be executed at a future time.
 
 This tool allows you to create, list, and cancel scheduled tasks. 
-Scheduled tasks persist across Neovim restarts (stored on disk).
+Tasks are stored on disk and reloaded at startup: periodic tasks always
+survive a Neovim restart, while a one-shot task that came due while Neovim
+was closed is dropped instead of firing late.
 
 When a scheduled task fires, a message is injected into the target session's 
 message queue, and the LLM will process it as if the user sent it.
