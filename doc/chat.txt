@@ -84,11 +84,11 @@ all within one unified environment, using a clean, floating window interface.
   automatic extraction and priority-based retrieval
 - **Parallel Sessions**: Run multiple independent conversations with different
   AI models, each maintaining separate context and settings
-- **Multiple AI Providers**: Built-in support for 19+ providers including
+- **Multiple AI Providers**: Built-in support for 25 providers including
   DeepSeek, GitHub AI, Moonshot, OpenRouter, Qwen, SiliconFlow, Tencent,
   BigModel, Volcengine, OpenAI, Anthropic Claude, Google Gemini, Ollama,
-  LongCat, CherryIN, Yuanjing, Baidu, Xiaomi, Alibaba Cloud, and custom
-  providers
+  LongCat, CherryIN, Yuanjing, Baidu, Xiaomi, Alibaba Cloud, OpenCode, and
+  custom providers
 - **Tool Call Integration**: 41+ built-in tools for file operations
   (`@read_file`, `@write_file`, `@find_files`, `@search_text`, `@copy_file`,
   `@move_file`, `@create_directory`, `@list_directory`, `@file_info`),
@@ -1029,12 +1029,17 @@ if needed.
 17. `baidu` - https://qianfan.baidubce.com/
 18. `xiaomi` - https://www.xiaomimimo.com/
 19. `aliyuncs` - https://www.aliyun.com/product/bailian
-20. `opencode` - https://opencode.ai/docs/console/models/
-21. `opencode_go` - https://opencode.ai/docs/console/go/
+20. `volcengine_coding_plan` - https://console.volcengine.com
+21. `xiaomi_token_plan` - https://www.xiaomimimo.com/
+22. `aliyuncs_coding_plan` - https://www.aliyun.com/product/bailian
+23. `aliyuncs_coding_plan_anthropic` - https://www.aliyun.com/product/bailian
+24. `opencode` - https://opencode.ai/docs/console/models/
+25. `opencode_go` - https://opencode.ai/docs/console/go/
 
 Note: Most built-in providers use the OpenAI protocol by default. Exceptions:
 - `anthropic` uses the Anthropic protocol
 - `gemini` uses the Gemini protocol
+- `aliyuncs_coding_plan_anthropic` uses the Anthropic protocol
 
 ------------------------------------------------------------------------------
  6.2 Custom Providers                                  *chat-custom-providers*

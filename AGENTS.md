@@ -77,6 +77,26 @@ After `@git_push`, **always** run `@git_status` to verify the workspace is clean
 
 - **Verify before writing**: Only reference commands that actually exist in the codebase. Check `lua/chat/init.lua` for `:Chat` subcommands, `lua/chat/skills.lua` for slash skills, and `docs/usage/index.md` for the full command reference.
 - **No invented commands**: Commands like `:ChatSwitchProvider`, `:ChatSwitchModel`, `:ChatHistory` do **not** exist. Use `/provider`, `/model`, `:Chat prev`/`:Chat next` instead.
+- **Keep counts in sync**: when a provider or tool is added or removed, update every count reference in the same commit:
+  - providers: `README.md` ("N AI Providers"), `docs/index.md` (hero stats + feature card), `docs/providers.md` ("comes with N built-in providers" and the numbered sections), `doc/chat.txt` (features list and `*chat-built-in-providers*` list)
+  - tools: `README.md`, `docs/index.md`, `docs/tools/index.md`, `docs/usage/index.md`, `doc/chat.txt`
+
+---
+
+## Providers
+
+**Never create subdirectories under `lua/chat/providers/`.** Every provider is exactly one flat file: `lua/chat/providers/<name>.lua`.
+
+| Rule | Detail |
+|------|--------|
+| Flat layout only | No `providers/openai/`, no `providers/cloud/`, no `providers/anthropic/`, no `providers/<vendor>/<name>.lua` |
+| One file per provider | The file name **is** the provider name used in `provider = '<name>'` and in `api_key = { <name> = ... }` |
+| No shared subfolders | Shared helper code belongs in `lua/chat/providers.lua` (the loader) or `lua/chat/protocol/` - never in a nested provider folder |
+| No index/aggregator files | `providers.lua` already enumerates the directory; do not add `providers/init.lua` or per-vendor listings |
+
+Why: `lua/chat/providers.lua` resolves a provider with `require('chat.providers.' .. name)`, so a nested layout silently breaks every lookup, `/provider` completion, and the HTTP API provider list.
+
+Adding a provider = **one** new file in `lua/chat/providers/` + one entry in `docs/providers.md`, and all count references synced (see Documentation Principles).
 
 ---
 
@@ -317,6 +337,8 @@ chat.nvim/
 │   ├── config.lua
 │   ├── ui.lua
 │   ├── provider.lua
+│   ├── providers/       # one flat file per provider, NO subdirectories
+│   ├── protocol/        # openai, anthropic, gemini
 │   ├── memory.lua
 │   ├── http.lua
 │   ├── tools/           # file, git, memory, web
@@ -326,6 +348,7 @@ chat.nvim/
 │   ├── run.lua
 │   └── *_spec.lua
 ├── docs/
+├── doc/                 # vim help: chat.txt, tags
 ├── Makefile
 ├── README.md
 ├── AGENTS.md
