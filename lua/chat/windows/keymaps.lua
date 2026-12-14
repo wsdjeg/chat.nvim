@@ -56,6 +56,7 @@ function M.setup_prompt_keymaps(buf, opts)
   local send_message_fn = opts.send_message_fn
   local retry_message_fn = opts.retry_message_fn
   local rename_title_fn = opts.rename_title_fn
+  local scroll_to_bottom_fn = opts.scroll_to_bottom_fn
 
   -- Disable <C-o> in prompt buffer
   vim.api.nvim_buf_set_keymap(buf, 'n', '<C-o>', '<Nop>', {})
@@ -153,6 +154,15 @@ function M.setup_prompt_keymaps(buf, opts)
   vim.api.nvim_buf_set_keymap(buf, 'n', 'r', '', {
     callback = retry_message_fn,
   })
+
+  -- Jump the result window cursor to its last line without leaving the input
+  -- window, so a long response can be read from the bottom after replying.
+  if scroll_to_bottom_fn then
+    vim.api.nvim_buf_set_keymap(buf, 'n', '<M-b>', '', {
+      callback = scroll_to_bottom_fn,
+      silent = true,
+    })
+  end
 
   -- Rename session title
   if rename_title_fn then

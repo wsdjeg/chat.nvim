@@ -65,6 +65,7 @@ function TestWindowsKeymaps:testSetupPromptKeymaps()
     send_message_fn = function() end,
     retry_message_fn = function() end,
     rename_title_fn = function() end,
+    scroll_to_bottom_fn = function() end,
   })
   local keys = keys_for(self.buf)
   lu.assertNotNil(keys['<CR>'])
@@ -77,7 +78,24 @@ function TestWindowsKeymaps:testSetupPromptKeymaps()
   lu.assertNotNil(keys['<M-l>'])
   lu.assertNotNil(keys['r'])
   lu.assertNotNil(keys['<M-t>'])
+  lu.assertNotNil(keys['<M-b>'])
   lu.assertNotNil(keys['<C-O>'])
 end
 
+function TestWindowsKeymaps:testSetupPromptKeymapsNoScrollToBottom()
+  -- <M-b> is only bound when the caller provides the callback, so a bare
+  -- setup never steals a default alt-b binding.
+  keymaps.setup_prompt_keymaps(self.buf, {
+    close_fn = function() end,
+    focus_result_fn = function() end,
+    cancel_progress_fn = function() end,
+    send_message_fn = function() end,
+    retry_message_fn = function() end,
+  })
+  local keys = keys_for(self.buf)
+  lu.assertNil(keys['<M-b>'])
+  lu.assertNil(keys['<M-t>'])
+end
+
 return TestWindowsKeymaps
+

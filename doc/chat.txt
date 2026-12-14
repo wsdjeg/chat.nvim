@@ -983,6 +983,7 @@ The following key bindings are available in the `Input` window:
 | `Normal` | `<Leader>fp` | run `:Picker chat_provider`             |
 | `Normal` | `<Leader>fm` | run `:Picker chat_model`                |
 | `Normal` | `<M-t>`      | Rename current session title            |
+| `Normal` | `<M-b>`      | jump result window cursor to last line  |
 The following key bindings are available in the `Result` window:
 
 | Mode     | Key Binding  | Description                             |

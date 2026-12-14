@@ -282,6 +282,7 @@ function M.open(opt)
           sessions.cancel_progress(current_session)
         end
       end,
+      scroll_to_bottom_fn = result.scroll_to_bottom,
       send_message_fn = function()
         if not current_session or not sessions.exists(current_session) then
           log.notify('No active session. Please create or select a session.', 'ErrorMsg')

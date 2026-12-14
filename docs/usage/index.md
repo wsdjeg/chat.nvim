@@ -258,6 +258,7 @@ The following key bindings are available in the **Input** window:
 | `Normal` | `<Leader>fm` | Run `:Picker chat_model`                |
 | `Normal` | `<Leader>fx` | Run `:Picker chat_trash`                |
 | `Normal` | `<M-t>`      | Rename current session title            |
+| `Normal` | `<M-b>`      | Jump result window cursor to last line  |
 
 ### Result Window Key Bindings
 
