@@ -56,6 +56,7 @@ local function build_session_info(id, data)
     cwd = data.cwd or vim.fn.getcwd(),
     provider = data.provider,
     model = data.model,
+    reasoning_effort = sessions.get_session_reasoning_effort(id),
     pin = sessions.get_session_pin(id),
     in_progress = sessions.is_in_progress(id) or queue.has_pending(id),
     message_count = message_count,
@@ -99,6 +100,59 @@ local function set_first_available_model(session_id, provider_name)
   if #models > 0 then
     sessions.set_session_model(session_id, models[1])
   end
+end
+
+--- Levels the `/reasoning` skill accepts, mirrored here so that a typo comes
+--- back as a 400 instead of a value every provider silently ignores.
+local REASONING_LEVELS = { 'low', 'medium', 'high' }
+
+--- Normalize a reasoning-effort value from a request body.
+---
+--- Returns `(true, level)` — where `level == ''` means "no level, let the
+--- provider pick" — or `(false, error_message)` for a value no provider
+--- understands. `null`, `''`, `off`, `none` and `default` all collapse to
+--- `''`, matching the `/reasoning` skill: a provider with no reasoning knob and
+--- a provider at its default would otherwise both look "configured".
+---
+--- @param value any Value decoded from the request body (may be vim.NIL)
+--- @return boolean ok
+--- @return string|nil level Normalized level, or the error message when ok is false
+local function normalize_reasoning_level(value)
+  -- JSON null decodes to vim.NIL in Neovim; normalize to Lua nil
+  if value == vim.NIL then
+    value = nil
+  end
+  if value == nil then
+    return true, ''
+  end
+  if type(value) ~= 'string' then
+    return false, 'reasoning_effort must be a string or null'
+  end
+
+  local level = vim.trim(value):lower()
+  if level == '' or level == 'off' or level == 'none' or level == 'default' then
+    return true, ''
+  end
+  if not vim.tbl_contains(REASONING_LEVELS, level) then
+    return false, 'Unknown reasoning effort: ' .. level .. ' (use '
+      .. table.concat(REASONING_LEVELS, ', ') .. ', or null to clear)'
+  end
+  return true, level
+end
+
+--- Read the reasoning-effort field of a request body.
+---
+--- `reasoning_effort` matches both the config key and the field providers send
+--- in their requests; `effort` is accepted as an alias because it is the
+--- shorter, easy-to-guess name.
+--- @param obj table Decoded request body
+--- @return any value
+local function reasoning_field(obj)
+  local value = obj.reasoning_effort
+  if value == nil then
+    value = obj.effort
+  end
+  return value
 end
 
 --------------------------------------------------
@@ -335,10 +389,11 @@ end
 
 --- POST /session/new: create new session
 local function handle_new_session(client, body, content_length)
-  -- Parse the optional body first: an unknown provider has to be rejected
-  -- before a session is created, otherwise a typo leaves a stranded session
-  -- that would only fail later, at request time.
-  local provider_name, model_name
+  -- Parse the optional body first: an unknown provider or an unknown
+  -- reasoning level has to be rejected before a session is created, otherwise
+  -- a typo leaves a stranded session that would only fail (or silently
+  -- ignore the level) later, at request time.
+  local provider_name, model_name, effort_level = nil, nil, nil
   if content_length and content_length > 0 then
     local ok, obj = pcall(vim.json.decode, body:sub(1, content_length))
     if ok and type(obj) == 'table' then
@@ -353,6 +408,16 @@ local function handle_new_session(client, body, content_length)
       end
       if obj.model and type(obj.model) == 'string' and obj.model ~= '' then
         model_name = obj.model
+      end
+      local valid, level = normalize_reasoning_level(reasoning_field(obj))
+      if not valid then
+        response.send_json(client, 400, { error = level })
+        return
+      end
+      -- '' means "no level chosen": keep the config default already copied
+      -- into the new session instead of overwriting it with an empty string.
+      if level ~= '' then
+        effort_level = level
       end
     end
   end
@@ -375,6 +440,10 @@ local function handle_new_session(client, body, content_length)
     sessions.set_session_model(new_id, model_name)
   end
 
+  if effort_level then
+    sessions.set_session_reasoning_effort(new_id, effort_level)
+  end
+
   -- Get updated session data
   local all_sessions = sessions.get()
   local session_data = all_sessions[new_id]
@@ -385,6 +454,7 @@ local function handle_new_session(client, body, content_length)
     cwd = session_data.cwd or vim.fn.getcwd(),
     provider = session_data.provider,
     model = session_data.model,
+    reasoning_effort = sessions.get_session_reasoning_effort(new_id),
     in_progress = false,
     message_count = 0,
     last_message = nil,
@@ -662,6 +732,51 @@ local function handle_set_model(client, path, body, content_length)
   end
 
   sessions.set_session_model(session_id, model)
+  response.send_response(client, 204)
+end
+
+--- PUT /session/:id/reasoning: set reasoning effort for session
+---
+--- Body: { "reasoning_effort": "high" } (or `"effort"`), `low|medium|high`.
+--- An empty string (or JSON null) clears the level, so the provider falls back
+--- to its own default thinking depth.
+---
+--- Only the portable levels are accepted, same as the `/reasoning` skill:
+--- provider-specific dialects exist, but a level no provider understands would
+--- sit in the session forever while every request quietly ignored it.
+local function handle_set_reasoning_effort(client, path, body, content_length)
+  local session_id = path:match('^/session/([^/]+)/reasoning$')
+  if not session_id then
+    response.send_response(client, 400)
+    return
+  end
+
+  session_id = url_decode(session_id)
+
+  if not ensure_session_exists(client, session_id) then
+    return
+  end
+
+  local ok, obj = parse_json_body(client, body, content_length)
+  if not ok then
+    return
+  end
+
+  local valid, level = normalize_reasoning_level(reasoning_field(obj))
+  if not valid then
+    response.send_json(client, 400, { error = level })
+    return
+  end
+
+  -- set_session_reasoning_effort refuses (returns nil) while the session is
+  -- streaming. Answering 204 anyway would report a write that never happened.
+  if not sessions.set_session_reasoning_effort(session_id, level) then
+    response.send_json(client, 409, {
+      error = 'Session is in progress, reasoning effort not changed',
+    })
+    return
+  end
+
   response.send_response(client, 204)
 end
 
@@ -1451,6 +1566,8 @@ function M.handle_request(client, method, path, headers, body, content_length)
     handle_set_provider(client, path, body, content_length)
   elseif method == 'PUT' and path:match('^/session/[^/]+/model$') then
     handle_set_model(client, path, body, content_length)
+  elseif method == 'PUT' and path:match('^/session/[^/]+/reasoning$') then
+    handle_set_reasoning_effort(client, path, body, content_length)
   elseif method == 'PUT' and path:match('^/session/[^/]+/cwd$') then
     handle_set_cwd(client, path, body, content_length)
   elseif method == 'GET' and path:match('^/session/[^/]+/upload%-dir$') then

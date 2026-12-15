@@ -234,6 +234,7 @@ function M.describe(session_id)
     session = session_id,
     provider = data.provider,
     model = data.model,
+    reasoning_effort = data.reasoning_effort,
     cwd = data.cwd,
     content = content,
     reasoning_content = reasoning_content,

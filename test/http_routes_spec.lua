@@ -432,6 +432,41 @@ function TestHTTPRoutes:test_new_session_provider_only_auto_model()
   package.loaded['chat.providers.routes-auto-test'] = nil
 end
 
+function TestHTTPRoutes:test_new_session_with_reasoning_effort()
+  local _, status, body = req(
+    'POST',
+    '/session/new',
+    '{"provider":"openai","model":"gpt-4o","reasoning_effort":"low"}'
+  )
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.reasoning_effort, 'low')
+  lu.assertEquals(sessions.get_session_reasoning_effort(data.id), 'low')
+end
+
+function TestHTTPRoutes:test_new_session_unknown_reasoning_rejected()
+  -- An unknown level is rejected before the session is created, so it cannot
+  -- leave a stranded session behind.
+  local _, status, body = req(
+    'POST',
+    '/session/new',
+    '{"reasoning_effort":"ultra"}'
+  )
+  lu.assertEquals(status, 400)
+  lu.assertStrContains(body, 'Unknown reasoning effort')
+end
+
+function TestHTTPRoutes:test_new_session_without_effort_keeps_config_default()
+  local _, status, body = req('POST', '/session/new', '')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  -- no field given: the config default copied into the new session survives
+  lu.assertEquals(
+    data.reasoning_effort,
+    config.config.reasoning_effort
+  )
+end
+
 function TestHTTPRoutes:test_new_session_provider_only_unknown_module()
   -- An unknown provider module is rejected instead of being written into the
   -- new session: that session would only fail later, at request time.
@@ -677,6 +712,139 @@ end
 function TestHTTPRoutes:test_set_model_missing()
   local _, status = req('PUT', '/session/' .. self.sid .. '/model', '{}')
   lu.assertEquals(status, 400)
+end
+
+-- ─── PUT /session/:id/reasoning ─────────────────────────
+
+function TestHTTPRoutes:test_set_reasoning()
+  local _, status = req(
+    'PUT',
+    '/session/' .. self.sid .. '/reasoning',
+    '{"reasoning_effort":"medium"}'
+  )
+  lu.assertEquals(status, 204)
+  lu.assertEquals(sessions.get_session_reasoning_effort(self.sid), 'medium')
+end
+
+function TestHTTPRoutes:test_set_reasoning_effort_alias()
+  -- `effort` is accepted as a shorter alias for `reasoning_effort`
+  local _, status = req(
+    'PUT',
+    '/session/' .. self.sid .. '/reasoning',
+    '{"effort":"low"}'
+  )
+  lu.assertEquals(status, 204)
+  lu.assertEquals(sessions.get_session_reasoning_effort(self.sid), 'low')
+end
+
+function TestHTTPRoutes:test_set_reasoning_normalizes_case_and_space()
+  local _, status = req(
+    'PUT',
+    '/session/' .. self.sid .. '/reasoning',
+    '{"reasoning_effort":"  HIGH  "}'
+  )
+  lu.assertEquals(status, 204)
+  lu.assertEquals(sessions.get_session_reasoning_effort(self.sid), 'high')
+end
+
+function TestHTTPRoutes:test_set_reasoning_clears_on_null()
+  sessions.set_session_reasoning_effort(self.sid, 'high')
+  local _, status = req(
+    'PUT',
+    '/session/' .. self.sid .. '/reasoning',
+    '{"reasoning_effort":null}'
+  )
+  lu.assertEquals(status, 204)
+  lu.assertEquals(sessions.get_session_reasoning_effort(self.sid), '')
+end
+
+function TestHTTPRoutes:test_set_reasoning_clears_on_empty_string()
+  sessions.set_session_reasoning_effort(self.sid, 'high')
+  local _, status = req(
+    'PUT',
+    '/session/' .. self.sid .. '/reasoning',
+    '{"reasoning_effort":""}'
+  )
+  lu.assertEquals(status, 204)
+  lu.assertEquals(sessions.get_session_reasoning_effort(self.sid), '')
+end
+
+function TestHTTPRoutes:test_set_reasoning_clears_on_off()
+  sessions.set_session_reasoning_effort(self.sid, 'high')
+  local _, status = req(
+    'PUT',
+    '/session/' .. self.sid .. '/reasoning',
+    '{"reasoning_effort":"off"}'
+  )
+  lu.assertEquals(status, 204)
+  lu.assertEquals(sessions.get_session_reasoning_effort(self.sid), '')
+end
+
+function TestHTTPRoutes:test_set_reasoning_unknown_level_rejected()
+  -- A level no provider understands is refused up front: storing it would
+  -- leave the session looking configured while every request ignored it.
+  local before = sessions.get_session_reasoning_effort(self.sid)
+  local _, status, body = req(
+    'PUT',
+    '/session/' .. self.sid .. '/reasoning',
+    '{"reasoning_effort":"xhigh"}'
+  )
+  lu.assertEquals(status, 400)
+  lu.assertStrContains(body, 'Unknown reasoning effort')
+  lu.assertEquals(sessions.get_session_reasoning_effort(self.sid), before)
+end
+
+function TestHTTPRoutes:test_set_reasoning_invalid_type_rejected()
+  local _, status = req(
+    'PUT',
+    '/session/' .. self.sid .. '/reasoning',
+    '{"reasoning_effort":42}'
+  )
+  lu.assertEquals(status, 400)
+end
+
+function TestHTTPRoutes:test_set_reasoning_invalid_json_rejected()
+  local _, status = req(
+    'PUT',
+    '/session/' .. self.sid .. '/reasoning',
+    'not-json{'
+  )
+  lu.assertEquals(status, 400)
+end
+
+function TestHTTPRoutes:test_set_reasoning_session_not_found()
+  local _, status = req(
+    'PUT',
+    '/session/routes-missing-session/reasoning',
+    '{"reasoning_effort":"high"}'
+  )
+  lu.assertEquals(status, 404)
+end
+
+function TestHTTPRoutes:test_set_reasoning_in_progress_409()
+  -- set_session_reasoning_effort refuses while streaming; 204 would report a
+  -- write that never happened.
+  local progress = require('chat.sessions.progress')
+  local before = sessions.get_session_reasoning_effort(self.sid)
+  progress.set_session_jobid(self.sid, 99996)
+  local _, status, body = req(
+    'PUT',
+    '/session/' .. self.sid .. '/reasoning',
+    '{"reasoning_effort":"low"}'
+  )
+  lu.assertEquals(status, 409)
+  lu.assertStrContains(body, 'in progress')
+  lu.assertEquals(sessions.get_session_reasoning_effort(self.sid), before)
+  progress.on_progress_exit(99996, 0, 0)
+end
+
+function TestHTTPRoutes:test_session_info_exposes_reasoning_effort()
+  -- GET /sessions and GET /sessions/:id report the current level so a client
+  -- can render the same pill the TUI does.
+  sessions.set_session_reasoning_effort(self.sid, 'high')
+  local _, status, body = req('GET', '/sessions/' .. self.sid)
+  lu.assertEquals(status, 200)
+  lu.assertEquals(vim.json.decode(body).reasoning_effort, 'high')
 end
 
 -- ─── PUT /session/:id/cwd ───────────────────────────────

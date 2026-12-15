@@ -57,6 +57,7 @@ chat.nvim offers HTTP API for external applications to interact with your chat s
 | `/session/{id}/messages/{index}` | DELETE | Delete a specific message |
 | `/session/{id}/provider` | PUT | Set the session's provider |
 | `/session/{id}/model` | PUT | Set the session's model |
+| `/session/{id}/reasoning` | PUT | Set the session's reasoning effort |
 | `/session/{id}/cwd` | PUT | Set the session's working directory |
 | `/session/{id}/upload-dir` | GET | Get the session's upload directory |
 | `/session/{id}/upload-dir` | PUT | Set the session's upload directory |

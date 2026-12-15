@@ -102,6 +102,7 @@ nvim --headless -c "luafile server.lua"
 | `/session/{id}/messages/{index}` | DELETE | Delete a specific message |
 | `/session/{id}/provider` | PUT | Set the provider for a session (auto-selects the first available model when `model` is omitted) |
 | `/session/{id}/model` | PUT | Set the model for a session |
+| `/session/{id}/reasoning` | PUT | Set the reasoning effort for a session (clears with `null`) |
 | `/session/{id}/cwd` | PUT | Set the working directory for a session |
 | `/session/{id}/upload-dir` | GET | Get the upload directory for a session |
 | `/session/{id}/upload-dir` | PUT | Set the upload directory for a session |
@@ -175,6 +176,7 @@ Get a list of all sessions with details.
     "cwd": "/home/user/project",
     "provider": "openai",
     "model": "gpt-4o",
+    "reasoning_effort": "high",
     "pin": false,
     "in_progress": false,
     "message_count": 5,
@@ -203,6 +205,7 @@ Get a list of all sessions with details.
 | `cwd` | string | Session working directory |
 | `provider` | string | Provider name |
 | `model` | string | Model name |
+| `reasoning_effort` | string | Reasoning effort level (`''` = provider default); change it with `PUT /session/{id}/reasoning` |
 | `pin` | boolean | Whether the session is pinned |
 | `in_progress` | boolean | Whether generation is in progress |
 | `message_count` | number | Total number of messages |
@@ -677,7 +680,8 @@ Create a new session, optionally specifying the provider and model.
 ```json
 {
   "provider": "openai",
-  "model": "gpt-4o"
+  "model": "gpt-4o",
+  "reasoning_effort": "high"
 }
 ```
 
@@ -687,6 +691,7 @@ Create a new session, optionally specifying the provider and model.
 |---|---|---|---|
 | `provider` | string | No | Provider to use; must resolve to an existing provider module, otherwise the request fails with `400` |
 | `model` | string | No | Model to use; when `provider` is given but `model` is omitted, the provider's first available model is auto-selected |
+| `reasoning_effort` | string | No | Reasoning effort for the new session (`low`, `medium`, `high`); an unknown level fails with `400`. Omitted means the config default (`chat.reasoning_effort`) applies. `effort` is accepted as an alias |
 
 **Response (400 Bad Request):**
 
@@ -707,6 +712,7 @@ Returned when `provider` is given but no matching provider module exists. No ses
   "cwd": "/home/user/project",
   "provider": "openai",
   "model": "gpt-4o",
+  "reasoning_effort": "high",
   "in_progress": false,
   "message_count": 0,
   "last_message": null,
@@ -728,6 +734,7 @@ Returned when `provider` is given but no matching provider module exists. No ses
 | `cwd` | string | Current working directory |
 | `provider` | string | Provider name |
 | `model` | string | Model name |
+| `reasoning_effort` | string | Reasoning effort level (`''` = provider default) |
 | `in_progress` | boolean | Generation status (false for new sessions) |
 | `message_count` | number | Message count (0 for new sessions) |
 | `last_message` | null | Last message (null for new sessions) |
@@ -745,6 +752,12 @@ curl -X POST http://127.0.0.1:7777/session/new \
   -H "X-API-Key: your-secret-key" \
   -H "Content-Type: application/json" \
   -d '{"provider": "openai", "model": "gpt-4o"}'
+
+# Create session with a reasoning effort override
+curl -X POST http://127.0.0.1:7777/session/new \
+  -H "X-API-Key: your-secret-key" \
+  -H "Content-Type: application/json" \
+  -d '{"provider": "openai", "model": "o3", "reasoning_effort": "low"}'
 ```
 
 ---
@@ -1086,6 +1099,63 @@ curl -X PUT http://127.0.0.1:7777/session/2024-01-15-10-30-00/model \
   -H "X-API-Key: your-secret-key" \
   -H "Content-Type: application/json" \
   -d '{"model": "claude-3-5-sonnet-20241022"}'
+```
+
+---
+
+### PUT `/session/{id}/reasoning`
+
+Set the reasoning effort (thinking depth) for a session — the HTTP equivalent of the `/reasoning` skill.
+
+The value is stored verbatim in the session and each provider decides what to do with it: some forward it as `reasoning_effort`, some ignore it. Only the portable levels `low`, `medium`, `high` are accepted, because a level no provider understands would sit in the session forever while every request silently ignored it.
+
+Clearing works three ways — send JSON `null`, an empty string, or `"off"` / `"none"` / `"default"`. That removes the level so the provider falls back to its own default thinking depth.
+
+**Request Body:**
+
+```json
+{
+  "reasoning_effort": "high"
+}
+```
+
+`effort` is accepted as an alias for `reasoning_effort`:
+
+```json
+{
+  "effort": "low"
+}
+```
+
+**Parameters:**
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `reasoning_effort` | string\|null | Yes | `low`, `medium`, `high`; `null`/`""`/`off` clears it. `effort` is accepted as an alias |
+
+**Response Status Codes:**
+
+| Status Code | Description |
+|---|---|
+| 204 | Success - reasoning effort stored (or cleared) |
+| 404 | Session not found |
+| 400 | Invalid JSON body, wrong value type, or an unknown level |
+| 409 | Session is in progress; the effort was not changed |
+
+**Example:**
+
+```bash
+# Set the thinking depth
+curl -X PUT http://127.0.0.1:7777/session/2024-01-15-10-30-00/reasoning \
+  -H "X-API-Key: your-secret-key" \
+  -H "Content-Type: application/json" \
+  -d '{"reasoning_effort": "high"}'
+
+# Clear it: back to the provider's own default
+curl -X PUT http://127.0.0.1:7777/session/2024-01-15-10-30-00/reasoning \
+  -H "X-API-Key: your-secret-key" \
+  -H "Content-Type: application/json" \
+  -d '{"reasoning_effort": null}'
 ```
 
 ---
@@ -1542,10 +1612,10 @@ The body is HTTP/1.1 chunked and stays open. Frames:
 | `done` | `{"session":..,"complete":true,"content":"..",...}` | The reply finished and was **persisted**: drop the local buffer and render from the history |
 | `done` (aborted) | `{"session":..,"complete":false,"aborted":true}` | The request was stopped, the connection failed, or the job died: the partial text is discarded, **drop the local buffer** |
 
-`snapshot` entries carry `session`, `provider`, `model`, `cwd`, `content`,
-`reasoning_content`, `tool_calls` and `in_progress`. `content` is the whole
-partial text, including a not-yet-finished auto-continuation fragment, so a
-client can replace its local copy with the snapshot verbatim.
+`snapshot` entries carry `session`, `provider`, `model`, `reasoning_effort`,
+`cwd`, `content`, `reasoning_content`, `tool_calls` and `in_progress`. `content`
+is the whole partial text, including a not-yet-finished auto-continuation
+fragment, so a client can replace its local copy with the snapshot verbatim.
 
 `tool_calls` is the accumulated state of a **tool round in progress**:
 
@@ -1909,6 +1979,12 @@ curl -X PUT http://127.0.0.1:7777/session/2024-01-15-10-30-00/model \
   -H "X-API-Key: your-secret-key" \
   -H "Content-Type: application/json" \
   -d '{"model": "claude-3-5-sonnet-20241022"}'
+
+# Set reasoning effort (low|medium|high; null clears it)
+curl -X PUT http://127.0.0.1:7777/session/2024-01-15-10-30-00/reasoning \
+  -H "X-API-Key: your-secret-key" \
+  -H "Content-Type: application/json" \
+  -d '{"reasoning_effort": "high"}'
 
 # Set working directory
 curl -X PUT http://127.0.0.1:7777/session/2024-01-15-10-30-00/cwd \
