@@ -57,12 +57,22 @@ Never batch git calls. Send `@git_add`, wait for result, then `@git_commit`, wai
 After any code change, auto-execute without asking:
 
 ```
-Modify -> Verify -> make test -> git_add -> git_commit -> git_push -> git_status -> Done
+Modify -> Verify -> docs sync -> make test -> git_add -> git_commit -> git_push -> git_status -> Done
 ```
 
-**Never:** skip verification, skip tests, read only partial file, modify without commit, commit without push, skip final status check.
+**Never:** skip verification, skip docs sync, skip tests, read only partial file, modify without commit, commit without push, skip final status check.
 
-**Always:** after code changes, check if corresponding docs (e.g., `docs/api/http.md`, `docs/usage/`) need updating to reflect the changes.
+**Docs and code ship in the same commit.** A capability change without its docs is an incomplete change - not a follow-up task.
+
+### Docs sync gate (blocking)
+
+Before `@git_add`, answer these three questions. Any "yes" means docs must be updated **in the same commit**:
+
+1. Does something the user sees change? (command, slash skill, tool, config option, provider, IM platform, HTTP endpoint, keybinding, feature count)
+2. Does an existing sentence elsewhere now contradict the code?
+3. Does an existing doc claim behavior that no longer matches?
+
+Then follow the matrix in [Documentation Sync](#documentation-sync-matrix). Do the sync **before** the push, never "later".
 
 ### Post-push workspace verification
 
@@ -73,13 +83,84 @@ After `@git_push`, **always** run `@git_status` to verify the workspace is clean
 
 ---
 
+## Documentation Sync Matrix
+
+The repo documents itself in **five** places. Every change must land in all five that it touches.
+
+| Surface | File(s) | Role |
+|---------|---------|------|
+| `README.md` | `README.md` | GitHub front page: features, counts, quick start, tool list |
+| Web docs | `docs/**/*.md` | Jekyll site (nvim.chat): per-feature pages |
+| Vim help | `doc/chat.txt` | `:help chat` - offline, ships with the plugin |
+| Nvim tool docs | tool `description` / `optional` in `lua/chat/tools/*.lua` | What the LLM actually sees |
+| Code comments | in-source `---` blocks | Only when the *why* is non-obvious |
+
+`CHANGELOG.md` is release-please territory - **never** edit it (see [Forbidden Files](#forbidden-files)).
+
+### What change forces which file
+
+| Change | Update in the same commit |
+|--------|---------------------------|
+| New / renamed / removed **tool** | `lua/chat/tools/<name>.lua` (schema + description), `docs/tools/<name>.md` (new page with front matter `parent: Tools`), `docs/tools/index.md` (table row + "Here is a list of N built-in tools"), `docs/usage/index.md` (Overview + Built-in Tools, two counts), `README.md` (tool count + category bullet), `docs/index.md` (hero stats + feature card), `doc/chat.txt` (`chat-features` count + `**<name>**` section in `chat-available-tools`) |
+| New / removed **provider** | `lua/chat/providers/<name>.lua` (flat file only), `docs/providers.md` (new numbered `### N. <Name>` with models + notes, and the intro count), `README.md` (provider count + provider list), `docs/index.md` (hero stats + feature card), `doc/chat.txt` (provider count + numbered item in `*chat-built-in-providers*`) |
+| New / removed **slash skill** | `lua/chat/skills.lua` (or `lua/chat/skills/*.lua`), `docs/usage/index.md` (Built-in Skills table), `doc/chat.txt` (`5.4 Skills` table), `README.md` (Slash Commands bullet if the set is described there) |
+| New / changed **`:Chat` subcommand** | `lua/chat/init.lua` (registration), `docs/usage/index.md` (Basic Commands table), `doc/chat.txt` (`5.1 Basic Commands` table), `README.md` (Session Management bullet if listed) |
+| New / changed **config option** | `lua/chat/config.lua` (default + validation), `docs/configuration.md` (its own section + the Complete Configuration Example), `doc/chat.txt` (matching `chat-*-configuration` section), `README.md` (only if it is a headline feature) |
+| New / changed **HTTP endpoint** | `lua/chat/http/routes.lua`, `docs/api/http.md` (Endpoint Details + Endpoints Overview), `docs/api/index.md` (Endpoints list), `doc/chat.txt` (`8. HTTP API` endpoint lists) |
+| New / changed **IM integration** | `lua/chat/integrations/<name>.lua`, `docs/integrations/<name>.md`, `docs/integrations/index.md` (Supported Platforms + Platform Comparison + Configuration), `doc/chat.txt` (`10. IM Integration`), `README.md` + `docs/index.md` (IM platform count/list) |
+| Changed **keybinding** | `docs/usage/index.md` (Key Bindings), `doc/chat.txt` (`5.6 Key Bindings`), `README.md` (Key Binding table) |
+
+### Counts that must stay in sync
+
+Counts are written as literal numbers, so they rot silently. When adding or removing a provider, tool, or IM platform, grep for the old number and fix **every** hit:
+
+```bash
+@search_text pattern="49" file_types=["*.md", "*.txt"] exclude_patterns=["CHANGELOG.md"]
+```
+
+Current literal references:
+
+| Count | Locations |
+|-------|-----------|
+| providers (25) | `README.md` ("N AI Providers"), `docs/index.md` (hero stats + feature card), `docs/providers.md` ("comes with N built-in providers" + numbered sections), `doc/chat.txt` (features list + `*chat-built-in-providers*` numbered list) |
+| tools (49) | `README.md` ("N Built-in Tools" + "N built-in tools let AI assistants..."), `docs/index.md` (hero stats + feature card + "N local tools"), `docs/tools/index.md` ("Here is a list of N built-in tools"), `docs/usage/index.md` (two occurrences), `doc/chat.txt` (`chat-features` - keep the `N+` phrasing truthful) |
+| IM platforms (7) | `docs/index.md` (hero stats), `README.md` (IM Integration bullet list), `doc/chat.txt` (`chat-features` IM bullet) |
+
+Verify with the tool dir listing before writing the number: `@list_directory path="lua/chat/tools"` / `lua/chat/providers` - the file count *is* the tool/provider count.
+
+### Surface-specific rules
+
+- **`docs/*.md`** needs Jekyll front matter. Child pages of a section use `parent: <Section>` so the sidebar nests; top-level pages use `nav_order`. A new tool page starts with:
+  ```yaml
+  ---
+  layout: default
+  title: <tool_name>
+  parent: Tools
+  nav_order: <n>
+  ---
+  ```
+  Then `## Usage`, `## Examples`, `## Parameters`, `## Notes` - match the sibling pages.
+- **`doc/chat.txt`** is hand-maintained vim help: 78-column wrap, `*tags*` right-aligned at the end of a heading line, tables in `| ... |` form, code examples wrapped in `>` / `<`. Update the `CONTENTS` list when a section is added.
+- **Tool descriptions** (`lua/chat/tools/*.lua`) are prompt text for the model, not user docs. Keep them terse; the long form belongs in `docs/tools/<name>.md`.
+- When docs and code disagree, **the code is right** - fix the docs, never the docs to justify code you did not write.
+
+### Verification pass
+
+Docs-only commits still get this pass (skipping `make test` is acceptable only when no `.lua` file changed):
+
+1. Re-read each edited file - check the number, the table row, and the front matter.
+2. Every newly referenced command/skill/tool must exist: check `lua/chat/skills.lua`, `lua/chat/tools/`, `lua/chat/init.lua`.
+3. Re-grep the count you just changed - confirm zero stale hits (excluding `CHANGELOG.md`).
+4. Confirm cross-links resolve (`./read_file.md`, `../configuration.md#anchor`, `|chat-*|` tags).
+
+---
+
 ## Documentation Principles
 
-- **Verify before writing**: Only reference commands that actually exist in the codebase. Check `lua/chat/init.lua` for `:Chat` subcommands, `lua/chat/skills.lua` for slash skills, and `docs/usage/index.md` for the full command reference.
+- **Verify before writing**: Only reference commands that actually exist in the codebase. Check `lua/chat/init.lua` for `:Chat` subcommands, `lua/chat/skills.lua` (+ `lua/chat/skills/`) for slash skills, `lua/chat/tools/` for tools, and `docs/usage/index.md` for the full command reference.
 - **No invented commands**: Commands like `:ChatSwitchProvider`, `:ChatSwitchModel`, `:ChatHistory` do **not** exist. Use `/provider`, `/model`, `:Chat prev`/`:Chat next` instead.
-- **Keep counts in sync**: when a provider or tool is added or removed, update every count reference in the same commit:
-  - providers: `README.md` ("N AI Providers"), `docs/index.md` (hero stats + feature card), `docs/providers.md` ("comes with N built-in providers" and the numbered sections), `doc/chat.txt` (features list and `*chat-built-in-providers*` list)
-  - tools: `README.md`, `docs/index.md`, `docs/tools/index.md`, `docs/usage/index.md`, `doc/chat.txt`
+- **One fact, one source**: state a fact once per surface (README = pitch, docs = detail, chat.txt = reference). Do not copy whole paragraphs between them - copy only the numbers and the names, which must match exactly.
+- **Counts and lists move together**: adding an item to a list without bumping its count is the most common docs bug. See [Counts that must stay in sync](#counts-that-must-stay-in-sync).
 
 ---
 
@@ -96,7 +177,7 @@ After `@git_push`, **always** run `@git_status` to verify the workspace is clean
 
 Why: `lua/chat/providers.lua` resolves a provider with `require('chat.providers.' .. name)`, so a nested layout silently breaks every lookup, `/provider` completion, and the HTTP API provider list.
 
-Adding a provider = **one** new file in `lua/chat/providers/` + one entry in `docs/providers.md`, and all count references synced (see Documentation Principles).
+Adding a provider = **one** new file in `lua/chat/providers/` + a numbered entry in `docs/providers.md`, and all count references synced (see [Documentation Sync Matrix](#what-change-forces-which-file)).
 
 ---
 
@@ -339,16 +420,17 @@ chat.nvim/
 │   ├── provider.lua
 │   ├── providers/       # one flat file per provider, NO subdirectories
 │   ├── protocol/        # openai, anthropic, gemini
+│   ├── skills.lua       # built-in slash skills (+ skills/ for file-based ones)
 │   ├── memory.lua
-│   ├── http.lua
+│   ├── http/            # init.lua, routes.lua
 │   ├── tools/           # file, git, memory, web
 │   └── integrations/    # discord, lark, slack, ...
 ├── test/
 │   ├── minimal_init.lua
 │   ├── run.lua
 │   └── *_spec.lua
-├── docs/
-├── doc/                 # vim help: chat.txt, tags
+├── docs/                # Jekyll site (nvim.chat)
+├── doc/                 # vim help: chat.txt
 ├── Makefile
 ├── README.md
 ├── AGENTS.md
