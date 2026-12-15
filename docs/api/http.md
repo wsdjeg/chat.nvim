@@ -1091,6 +1091,7 @@ Set the model for a session.
 | 204 | Success - model updated |
 | 404 | Session not found |
 | 400 | Missing or invalid model value |
+| 409 | Session is in progress; model not changed |
 
 **Example:**
 

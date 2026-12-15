@@ -383,6 +383,8 @@ end
 --- Updates window title if session is current
 --- @param session_id string The session identifier
 --- @param model string The model name to set
+--- @return boolean|nil True if set successfully, false if the session is
+--- missing, nil if the session is in progress (change refused)
 function M.set_session_model(session_id, model)
   if not storage.sessions[session_id] then
     return false
@@ -399,6 +401,7 @@ function M.set_session_model(session_id, model)
   if session_id == require('chat.windows').current_session() then
     require('chat.windows').redraw_title()
   end
+  return true
 end
 
 --- Gets the reasoning effort for a session.

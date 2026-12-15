@@ -714,6 +714,23 @@ function TestHTTPRoutes:test_set_model_missing()
   lu.assertEquals(status, 400)
 end
 
+function TestHTTPRoutes:test_set_model_in_progress_409()
+  -- set_session_model refuses while streaming; 204 would tell the caller the
+  -- model changed when the session still has the old one.
+  local progress = require('chat.sessions.progress')
+  progress.set_session_jobid(self.sid, 99996)
+  local model_before = sessions.get_session_model(self.sid)
+  local _, status, body = req(
+    'PUT',
+    '/session/' .. self.sid .. '/model',
+    '{"model":"gpt-4o-mini"}'
+  )
+  lu.assertEquals(status, 409)
+  lu.assertStrContains(body, 'in progress')
+  lu.assertEquals(sessions.get_session_model(self.sid), model_before)
+  progress.on_progress_exit(99996, 0, 0)
+end
+
 -- ─── PUT /session/:id/reasoning ─────────────────────────
 
 function TestHTTPRoutes:test_set_reasoning()

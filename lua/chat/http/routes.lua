@@ -731,7 +731,15 @@ local function handle_set_model(client, path, body, content_length)
     return
   end
 
-  sessions.set_session_model(session_id, model)
+  -- set_session_model refuses (returns nil) while the session is streaming.
+  -- Reporting 204 anyway would tell the caller the model changed when the
+  -- session still points at the old one.
+  if not sessions.set_session_model(session_id, model) then
+    response.send_json(client, 409, {
+      error = 'Session is in progress, model not changed',
+    })
+    return
+  end
   response.send_response(client, 204)
 end
 

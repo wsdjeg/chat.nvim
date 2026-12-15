@@ -405,7 +405,7 @@ end
 function TestSessionsCoreExtra:testSetSessionModelCurrentSessionRedraws()
   add_session('a')
   self.current_session = 'a'
-  lu.assertNil(core.set_session_model('a', 'm2'))
+  lu.assertTrue(core.set_session_model('a', 'm2'))
   lu.assertEquals('m2', storage.sessions['a'].model)
   lu.assertEquals(1, self.redraws)
 end
