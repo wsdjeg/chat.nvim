@@ -4,12 +4,62 @@ local log = require('chat.log')
 
 local DISCORD_EPOCH = 1420070400000
 
+--- Write `lines` into `buf` regardless of its 'modifiable' state.
+---
+--- The result buffer is deliberately kept non-modifiable, so every streaming
+--- write has to toggle the option first. Two things have to survive that
+--- toggle:
+---
+---   * the restore must run even when the write fails, otherwise a single error
+---     leaves the result buffer editable (and paging / `dd` start operating on
+---     a buffer the user can type into);
+---   * a "Keyboard interrupt" must not escape into the caller's vim.schedule
+---     callback. The write itself already landed: the error is raised on the
+---     way out by a buffer watcher, because cmp-buffer wraps its index_range in
+---     nvim_buf_call() and that re-throws a pending Ctrl-C at try_leave.
+---     Letting it propagate aborts the loop that feeds the streamed response, so
+---     the remaining chunks of the delta are dropped and `:messages` fills with
+---     "vim.schedule callback: ... Keyboard interrupt".
+---
+--- Any other error is re-raised after the restore so real bugs stay visible.
+---@param buf integer Buffer handle
+---@param from integer First line to replace (0-indexed, negative from the end)
+---@param to integer Last line to replace (exclusive)
+---@param lines string[] Replacement lines
+---@return boolean ok True when the write was applied
 function M.buf_set_lines(buf, from, to, lines)
-  local modifiable =
-    vim.api.nvim_get_option_value('modifiable', { buf = buf })
+  if not vim.api.nvim_buf_is_valid(buf) then
+    return false
+  end
+
+  local modifiable = vim.api.nvim_get_option_value('modifiable', { buf = buf })
   vim.api.nvim_set_option_value('modifiable', true, { buf = buf })
-  vim.api.nvim_buf_set_lines(buf, from, to, false, lines)
-  vim.api.nvim_set_option_value('modifiable', modifiable, { buf = buf })
+
+  local ok, err =
+    pcall(vim.api.nvim_buf_set_lines, buf, from, to, false, lines)
+
+  -- Restore unconditionally, and ignore a buffer that died in the meantime:
+  -- a stale handle must not turn a successful write into an error.
+  if vim.api.nvim_buf_is_valid(buf) then
+    pcall(
+      vim.api.nvim_set_option_value,
+      'modifiable',
+      modifiable,
+      { buf = buf }
+    )
+  end
+
+  if ok then
+    return true
+  end
+
+  err = tostring(err)
+  if err:find('Keyboard interrupt', 1, true) then
+    log.debug('buf_set_lines interrupted, write already applied: ' .. err)
+    return true
+  end
+
+  error(err, 0)
 end
 
 --- Convert an ISO 8601 datetime string to a Discord Snowflake ID.
