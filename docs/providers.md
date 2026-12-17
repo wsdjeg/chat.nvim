@@ -825,6 +825,24 @@ A provider module must implement:
 ### Optional Fields
 
 - **`protocol`** - Specify which protocol to use (default: `openai`)
+- **`usage`** - Subscription quota meters shown as the last pill of the input window title. Declaring it makes the prompt title show the 5-hour / weekly allowance of the subscription:
+
+```lua
+-- Optional: subscription quota meters (see Usage → Quota Meters)
+M.usage = {
+  url = 'https://api.example.com/usage',
+  -- Either one entry per meter found under payload.usage[<key>].percent
+  meters = {
+    { key = 'rolling', label = '5h' },
+    { key = 'weekly', label = '7d' },
+  },
+  -- ... or a reader for a payload that does not fit that layout, returning
+  -- { label, percent } entries
+  -- parse = function(payload) ... end,
+}
+```
+
+The URL is fetched in the background with the first configured api key (peeked, never consumed from the rotation), cached for a minute, and repainted once the answer arrives. A provider without `usage` contributes no pill, and a `parse` that raises yields no pill instead of an error in the title builder.
 
 ### Using Custom Provider
 

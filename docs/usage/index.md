@@ -323,6 +323,15 @@ share of that window's own allowance already used.
   where the percent arrives as the string `"8%"`). Because the shapes are
   unrelated, each provider carries its own reader instead of sharing one
   field layout.
+- **The declaration lives in the provider module.** A provider with a meter
+  exports an `M.usage` table carrying its `url` plus either `meters` (one
+  entry per meter found under `payload.usage[<key>].percent`) or a
+  `parse(payload)` returning `{ label, percent }` entries. `chat.quota` keeps
+  only the snapshot rhythm — TTL, one request at a time, repaint on arrival —
+  and discovers providers by that field, so adding a subscription provider
+  touches no shared file and no provider list has to be kept in sync. A
+  module without `M.usage` contributes no pill, and a `parse` that raises
+  yields no pill instead of an error in the title builder.
 - **MiniMax reports two windows per pool.** The `general` pool is the text
   pool this plugin spends, so it wins over the video pool that appears in the
   same `model_remains` list. A window whose status is `3` (not applicable — a

@@ -20,6 +20,22 @@ local sessions = require('chat.sessions')
 local tokens = require('chat.tokens')
 local util = require('chat.util')
 
+-- Subscription quota meters (see chat.quota). The answer carries one entry per
+-- limit under `usage`, each with a `status`, a numeric `percent` and a
+-- `resetsAt`; the two short windows are shown in the prompt window title.
+--
+-- Only the 5-hour and weekly meters are listed. The monthly meter is left out
+-- on purpose: the 5h window is 20% and the weekly one 50% of that same monthly
+-- allowance, so the ceiling is a number the reader already knows from the plan
+-- page while the two slices are what actually stops a request.
+M.usage = {
+  url = BASE .. '/v1/usage',
+  meters = {
+    { key = 'rolling', label = '5h' },
+    { key = 'weekly', label = '7d' },
+  },
+}
+
 -- Model ids, filled in by the background fetch below. Module level so later
 -- calls replay the cache instead of spawning a second curl for the same data.
 local available_models = {}

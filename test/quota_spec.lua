@@ -4,6 +4,10 @@
 -- The module is I/O-free in its read path (`label`) and asynchronous in its
 -- write path (`refresh`), so the tests fake `vim.system` and the clock the same
 -- way the provider specs do: no network, no sleeping.
+--
+-- Which endpoint to read and how to read it is the provider's own declaration
+-- (`M.usage`), so `quota.lua` keeps no provider list: the injected providers
+-- below reach it only through `package.loaded`.
 local lu = require('luaunit')
 local config = require('chat.config')
 local quota = require('chat.quota')
@@ -11,6 +15,10 @@ local quota = require('chat.quota')
 TestQuota = {}
 
 local real_vim_system = vim.system
+
+-- Provider modules injected by the discovery tests, so tearDown can drop both
+-- the module and any api key they needed.
+local INJECTED = { 'quota_fake', 'quota_nourl', 'quota_broken' }
 
 --- Usage payload shaped like the OpenCode Go `/v1/usage` answer.
 local function payload(rolling, weekly)
@@ -61,6 +69,15 @@ local function flush_schedule()
   end)
 end
 
+--- Register a fake provider module under `chat.providers.<name>`.
+--- @param name string provider name
+--- @param mod table module table (typically only `usage`)
+--- @return string name
+local function register_provider(name, mod)
+  package.loaded['chat.providers.' .. name] = mod
+  return name
+end
+
 function TestQuota:setUp()
   -- Drain repaints queued by the previous test before this test installs any
   -- counter of its own.
@@ -83,6 +100,11 @@ function TestQuota:tearDown()
   quota.TTL = self.saved_ttl
   config.config.api_key.opencode_go = self.saved_go_key
   config.config.api_key.minimax_m_plan = self.saved_minimax_key
+  for _, name in ipairs(INJECTED) do
+    package.loaded['chat.providers.' .. name] = nil
+    package.preload['chat.providers.' .. name] = nil
+    config.config.api_key[name] = nil
+  end
   vim.system = real_vim_system
   quota.reset()
 end
@@ -143,6 +165,66 @@ function TestQuota:test_unsupported_for_providers_without_usage_endpoint()
   lu.assertFalse(quota.supported(nil))
 end
 
+-- provider-declared usage ----------------------------------------------------
+--
+-- Discovery is dynamic: a provider that declares `M.usage` is picked up without
+-- anything in quota.lua knowing its name.
+
+function TestQuota:test_supported_for_provider_declaring_usage()
+  local name = register_provider('quota_fake', {
+    usage = {
+      url = 'https://example.com/usage',
+      meters = { { key = 'rolling', label = '5h' } },
+    },
+  })
+  lu.assertTrue(quota.supported(name))
+end
+
+function TestQuota:test_usage_without_url_is_not_supported()
+  local name = register_provider('quota_nourl', { usage = { meters = {} } })
+  lu.assertFalse(quota.supported(name))
+end
+
+function TestQuota:test_unknown_provider_module_is_not_supported()
+  lu.assertFalse(quota.supported('quota_does_not_exist'))
+end
+
+function TestQuota:test_provider_that_raises_on_load_is_not_supported()
+  -- A broken user provider must not break the title rebuild.
+  package.preload['chat.providers.quota_broken'] = function()
+    error('boom')
+  end
+  lu.assertFalse(quota.supported('quota_broken'))
+end
+
+function TestQuota:test_refresh_uses_the_url_the_provider_declares()
+  local name = register_provider('quota_fake', {
+    usage = {
+      url = 'https://example.com/usage',
+      meters = {
+        { key = 'rolling', label = '5h' },
+        { key = 'weekly', label = '7d' },
+      },
+    },
+  })
+  config.config.api_key[name] = 'fake-key'
+  local state = self:fake_system({ code = 0, stdout = payload(30, 50) })
+  lu.assertTrue(quota.refresh(name))
+  lu.assertStrContains(state.cmds[1], 'example.com/usage', false)
+  lu.assertStrContains(state.cmds[1], 'Bearer fake-key', false)
+  lu.assertEquals(quota.label(name), '5h 30% · 7d 50%')
+end
+
+function TestQuota:test_built_in_subscription_providers_declare_usage()
+  for _, name in ipairs({ 'opencode_go', 'minimax_m_plan' }) do
+    local mod = require('chat.providers.' .. name)
+    lu.assertNotNil(mod.usage, name .. ' declares a usage spec')
+    lu.assertStrContains(mod.usage.url, 'https://', false)
+  end
+  -- The pay-as-you-go MiniMax key bills the account balance: no meter.
+  lu.assertNil(require('chat.providers.minimax').usage)
+end
+
 -- format ---------------------------------------------------------------------
 
 local SPEC = {
@@ -188,11 +270,70 @@ function TestQuota:test_format_rounds_fractional_percent()
   )
 end
 
+-- parse readers --------------------------------------------------------------
+--
+-- A provider whose payload does not fit the `usage[key].percent` layout ships
+-- a `parse(payload)` that returns the same { label, percent } entries.
+
+function TestQuota:test_format_uses_the_parse_reader_when_given()
+  local spec = {
+    url = 'https://example.com/usage',
+    parse = function(p)
+      return {
+        { label = '5h', percent = p.five_hour },
+        { label = '7d', percent = p.seven_day },
+      }
+    end,
+  }
+  lu.assertEquals(
+    quota.format(spec, { five_hour = 12, seven_day = 34 }),
+    '5h 12% · 7d 34%'
+  )
+end
+
+function TestQuota:test_parse_reader_that_raises_yields_no_label()
+  local spec = {
+    url = 'https://example.com/usage',
+    parse = function()
+      error('unexpected shape')
+    end,
+  }
+  lu.assertNil(quota.format(spec, {}))
+end
+
+function TestQuota:test_parse_reader_without_meters_yields_no_label()
+  local spec = {
+    url = 'https://example.com/usage',
+    parse = function()
+      return nil
+    end,
+  }
+  lu.assertNil(quota.format(spec, {}))
+end
+
+function TestQuota:test_usage_without_reader_yields_no_label()
+  lu.assertNil(quota.format({ url = 'https://example.com/usage' }, { usage = {} }))
+end
+
+function TestQuota:test_format_skips_meters_without_label_or_percent()
+  local spec = {
+    url = 'https://example.com/usage',
+    parse = function()
+      return {
+        { label = '5h', percent = 30 },
+        { percent = 50 }, -- no label
+        { label = '7d', percent = 'n/a' }, -- unreadable percent
+        'garbage',
+      }
+    end,
+  }
+  lu.assertEquals(quota.format(spec, {}), '5h 30%')
+end
+
 -- MiniMax parsing ------------------------------------------------------------
 --
--- The MiniMax reader has no spec of its own to hand to `M.format`: it is wired
--- into the endpoint table, so these cases drive the public `refresh()` path and
--- assert on the resulting pill label.
+-- The MiniMax reader is declared by the provider module itself, so these cases
+-- drive the public `refresh()` path and assert on the resulting pill label.
 
 function TestQuota:test_minimax_reads_both_windows_from_percent_strings()
   -- MiniMax sends "8%" / "19%" as strings, not numbers: the percent sign has

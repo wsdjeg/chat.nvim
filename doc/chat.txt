@@ -127,11 +127,11 @@ all within one unified environment, using a clean, floating window interface.
   timeouts with configurable retry count and delay
 - **Token Usage Tracking**: Display real-time token consumption for each
   response
-- **Subscription Quota Meters**: For subscription providers that publish a
-  usage endpoint (OpenCode Go, MiniMax M Plan), the 5-hour and weekly
-  allowance meters are shown as the last pill of the prompt window title
-  (`5h 30% · 7d 50%`), refreshed in the background after every finished
-  request
+- **Subscription Quota Meters**: For subscription providers whose module
+  declares a `usage` spec (OpenCode Go, MiniMax M Plan, or your own), the
+  5-hour and weekly allowance meters are shown as the last pill of the
+  prompt window title (`5h 30% · 7d 50%`), refreshed in the background after
+  every finished request
 - **Lightweight Implementation**: Pure Lua with minimal dependencies and
   comprehensive error handling
 - **Customizable Configuration**: Flexible setup for API keys, allowed paths,
@@ -1023,9 +1023,10 @@ without a reasoning effort, without a cwd or without integrations shows fewer
 pills. The session title is left out of the prompt title because it is
 already shown in the result title and both windows are stacked vertically.
 
-The quota pill is the last one, and only for subscription providers that
-publish a usage endpoint (`opencode_go`, `minimax_m_plan`). It shows the two
-short allowance windows, each as the share of its own allowance already used:
+The quota pill is the last one, and only for subscription providers whose
+module declares a `usage` spec (`opencode_go`, `minimax_m_plan`). It shows
+the two short allowance windows, each as the share of its own allowance
+already used:
 
     5h 30% · 7d 50%
 
@@ -1059,6 +1060,25 @@ away.
 
 Providers without a usage endpoint are unaffected: no request is made and
 the title ends at the integration pill.
+
+The endpoint and the reading live in the provider module itself, as an
+optional `M.usage` table (`chat.quota` keeps only the snapshot rhythm, so
+adding a subscription provider touches no shared file):
+
+    M.usage = {
+      url = 'https://example.com/usage',
+      -- either one entry per meter under payload.usage[<key>].percent
+      meters = {
+        { key = 'rolling', label = '5h' },
+        { key = 'weekly', label = '7d' },
+      },
+      -- or a reader for a payload that does not fit that layout, returning
+      -- { label, percent } entries
+      -- parse = function(payload) ... end,
+    }
+
+A module without `M.usage` has no meter, and a `parse` that raises yields no
+pill instead of an error in the title builder.
 
 ==============================================================================
  6. PROVIDERS                                                 *chat-providers*
@@ -1124,6 +1144,23 @@ A provider module must implement:
 
 **Optional fields:**
 - **`protocol`** - Specify which protocol to use (default: `openai`)
+- **`usage`** - Subscription quota meters shown as the last pill of the
+  input window title (see |chat-window-title|):
+
+      M.usage = {
+        url = 'https://api.example.com/usage',
+        -- one entry per meter under payload.usage[<key>].percent
+        meters = {
+          { key = 'rolling', label = '5h' },
+          { key = 'weekly', label = '7d' },
+        },
+        -- ... or a reader returning { label, percent } entries
+        -- parse = function(payload) ... end,
+      }
+
+  The URL is fetched in the background with the first configured api key,
+  cached for a minute, and repainted once the answer arrives. A provider
+  without `usage` contributes no pill.
 
 **Example custom provider:**
 >

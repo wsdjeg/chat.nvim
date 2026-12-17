@@ -2,24 +2,33 @@
 -- Subscription quota meters shown at the end of the prompt window title.
 --
 -- Some subscription providers publish the state of their rolling allowance
--- windows over HTTP. OpenCode Go and MiniMax M Plan both do, but in unrelated
--- shapes: Go answers one meter per limit (`rolling` for the 5-hour window,
--- `weekly`, `monthly`), each carrying a `status`, a whole-number `percent` and
--- a `resetsAt`; MiniMax answers one entry per quota pool, with the two windows
--- as percent strings (`"8%"`). Both reduce to the same pill, appended after the
--- cwd and the integration pills:
+-- windows over HTTP. Which URL that is, and how the answer has to be read, is
+-- the provider's own business: a provider module that has a meter exports a
+-- `usage` table
+--
+--     M.usage = {
+--       url = 'https://example.com/usage',
+--       -- either the declarative shape, one entry per meter found under
+--       -- `payload.usage[<key>].percent`
+--       meters = { { key = 'rolling', label = '5h' }, ... },
+--       -- or a reader returning the same list of { label, percent } entries
+--       parse = function(payload) ... end,
+--     }
+--
+-- and this module owns only the rhythm around it: when to fetch, how long a
+-- snapshot stays valid, one request at a time per provider, and the repaint
+-- once fresh numbers arrive. Adding a subscription provider is therefore one
+-- `usage` table in its own file - nothing here changes, and no provider list
+-- is kept in this module to drift out of date.
+--
+-- Either shape reduces to the same pill, appended after the cwd and the
+-- integration pills:
 --
 --     ╭ opencode_go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% · 7d 50% ╮
 --
--- The two windows inside that pill are joined by a middle dot, never by a pipe:
+-- The windows inside that pill are joined by a middle dot, never by a pipe:
 -- `build_title` joins whole pills with ` | `, so a pipe inside one pill would
 -- read as a pill boundary and make the plain-text title unparseable.
---
--- Only the 5-hour and weekly windows are shown. For Go the monthly meter is
--- deliberately left out: the 5h window is 20% and the weekly one 50% of that
--- same monthly allowance, so the ceiling is a number the reader already knows
--- from the plan page while the two slices are what actually stops a request.
--- MiniMax publishes no monthly window at all.
 --
 -- The numbers are a snapshot, not a live counter. They are fetched in the
 -- background whenever the title is rebuilt and again after every finished
@@ -27,7 +36,7 @@
 -- purpose: the title is built on the main loop, where a blocking curl would
 -- freeze the editor.
 --
--- Providers without a usage endpoint are a no-op - `M.label()` returns nil and
+-- Providers without a `usage` table are a no-op - `M.label()` returns nil and
 -- the pill is simply absent, instead of an empty badge.
 
 local M = {}
@@ -38,9 +47,9 @@ local tokens = require('chat.tokens')
 
 --- Whole-number percent clamped to 0..100, or nil when unreadable.
 ---
---- Providers disagree on the wire format: Go sends a number, MiniMax a string
---- with a trailing percent sign. Normalising here keeps the rest of the module
---- on plain integers.
+--- Providers disagree on the wire format: OpenCode Go sends a number, MiniMax
+--- a string with a trailing percent sign. Normalising here keeps the provider
+--- readers on whatever the endpoint actually writes.
 --- @param value any number or "8%" string
 --- @return integer|nil percent
 local function normalize_percent(value)
@@ -61,106 +70,95 @@ local function normalize_percent(value)
   return percent
 end
 
---- Join the meter labels of one pill.
+--- Label of a single meter, e.g. `5h 30%`, or nil when unreadable.
+--- @param meter table|nil { label = string, percent = number|string }
+--- @return string|nil text
+local function meter_label(meter)
+  if type(meter) ~= 'table' or type(meter.label) ~= 'string' then
+    return nil
+  end
+  local percent = normalize_percent(meter.percent)
+  if not percent then
+    return nil
+  end
+  return string.format('%s %d%%', meter.label, percent)
+end
+
+--- Join the meters of one pill.
+---
+--- Every meter is optional: an entry without a readable percentage simply
+--- contributes no part, so a partial answer degrades to a shorter pill instead
+--- of an error or an empty badge.
 ---
 --- The separator is a middle dot, matching `chat.usage` and the rest of the
 --- plugin: ` | ` is reserved for joining the pills themselves in
 --- `chat.windows.prompt`, so using it here would blur the pill boundary in the
 --- plain-text title.
---- @param parts string[] meter labels, e.g. { "5h 30%", "7d 50%" }
---- @return string label e.g. "5h 30% · 7d 50%"
-local function join_meters(parts)
-  return table.concat(parts, ' · ')
-end
-
---- Read the MiniMax M Plan / Token Plan answer.
----
---- `GET backend/account/token_plan/remains_percent` returns one entry per
---- quota pool under `model_remains`. `general` is the text pool this plugin
---- spends, so it wins over the others (video pools appear in the same list);
---- an unknown rename falls back to the first entry so the pill degrades
---- instead of vanishing.
----
---- The two `*_status` fields carry `1` normal, `2` exhausted and `3` window
---- does not apply - a Scale plan has no 5-hour window, and reporting `0%` for
---- it would read as "nothing used" when the truth is "not a thing".
---- @param payload table decoded JSON
---- @return string|nil label
-local function read_token_plan(payload)
-  local base = payload.base_resp
-  if type(base) == 'table' and base.status_code ~= nil and base.status_code ~= 0 then
-    -- 1016 invalid API key, 1003 key without permission - both mean there are
-    -- no meters to read, which keeps the previous label on screen the same way
-    -- a transport error does.
+--- @param meters table[]|nil list of { label, percent }
+--- @return string|nil label e.g. "5h 30% · 7d 50%", nil when nothing is readable
+local function render(meters)
+  if type(meters) ~= 'table' then
     return nil
   end
-
-  local remains = payload.model_remains
-  if type(remains) ~= 'table' or #remains == 0 then
-    return nil
-  end
-  local entry = remains[1]
-  for _, item in ipairs(remains) do
-    if type(item) == 'table' and item.model_name == 'general' then
-      entry = item
-      break
-    end
-  end
-  if type(entry) ~= 'table' then
-    return nil
-  end
-
-  local windows = {
-    {
-      used = 'current_interval_used_percent',
-      status = 'current_interval_status',
-      label = '5h',
-    },
-    {
-      used = 'current_weekly_used_percent',
-      status = 'current_weekly_status',
-      label = '7d',
-    },
-  }
   local parts = {}
-  for _, window in ipairs(windows) do
-    if entry[window.status] ~= 3 then
-      local percent = normalize_percent(entry[window.used])
-      if percent then
-        table.insert(parts, string.format('%s %d%%', window.label, percent))
-      end
+  for _, meter in ipairs(meters) do
+    local text = meter_label(meter)
+    if text then
+      table.insert(parts, text)
     end
   end
   if #parts == 0 then
     return nil
   end
-  return join_meters(parts)
+  return table.concat(parts, ' · ')
 end
 
---- Endpoints we know how to read, per provider.
+--- Meters of a payload shaped `{ usage = { <key> = { percent = N } } }`.
 ---
---- `meters` is both the display order and the rename table of the default
---- reader: the response names its windows after their length (`rolling`,
---- `weekly`) while the pill says `5h` / `7d`, which fits a badge and reads the
---- way the provider's own console writes it. A provider whose payload does not
---- fit that shape ships a `parse` instead, which takes over the whole reading
---- of the answer.
-local ENDPOINTS = {
-  opencode_go = {
-    url = 'https://opencode.ai/inference/go/v1/usage',
-    meters = {
-      { key = 'rolling', label = '5h' },
-      { key = 'weekly', label = '7d' },
-    },
-  },
-  minimax_m_plan = {
-    -- Needs an M Plan subscription key. The pay-as-you-go `minimax` provider
-    -- has no entry of its own: its key bills the account balance and answers
-    -- `status_code` 1016 / 1003 here, because there is no allowance to report.
-    url = 'https://api.minimax.cn/backend/account/token_plan/remains_percent',
-    parse = read_token_plan,
-  },
-}
+--- This is the declarative shape a provider selects with `usage.meters`: the
+--- endpoint names its windows after their length (`rolling`, `weekly`) while
+--- the pill says `5h` / `7d`, which fits a badge and reads the way the
+--- provider's own console writes it.
+--- @param meters table[] list of { key = string, label = string }
+--- @param payload table decoded JSON
+--- @return table[]|nil meters
+local function read_usage_meters(meters, payload)
+  local usage = payload.usage
+  if type(usage) ~= 'table' then
+    return nil
+  end
+  local out = {}
+  for _, meter in ipairs(meters) do
+    local entry = usage[meter.key]
+    if type(entry) == 'table' then
+      table.insert(out, { label = meter.label, percent = entry.percent })
+    end
+  end
+  return out
+end
+
+--- The `usage` spec a provider module declares, or nil when it has none.
+---
+--- The module is loaded on demand and never trusted: a missing provider, a
+--- module without a `usage` field or one that raises on load all collapse to
+--- nil, which is what makes the pill disappear instead of erroring out of a
+--- title rebuild.
+--- @param provider string|nil Provider module name
+--- @return table|nil spec { url = string, meters = ... | parse = function }
+local function provider_spec(provider)
+  if type(provider) ~= 'string' or provider == '' then
+    return nil
+  end
+  local ok, mod = pcall(require, 'chat.providers.' .. provider)
+  if not ok or type(mod) ~= 'table' then
+    return nil
+  end
+  local spec = mod.usage
+  if type(spec) ~= 'table' or type(spec.url) ~= 'string' then
+    return nil
+  end
+  return spec
+end
 
 --- Milliseconds a fetched snapshot is reused before another request is made.
 ---
@@ -184,48 +182,36 @@ local cache = {}
 -- curl per title rebuild before the first answer has arrived.
 local inflight = {}
 
---- True when the provider has a usage endpoint we can read.
+--- True when the provider declares a usage endpoint we can read.
 --- @param provider string|nil Provider module name
 --- @return boolean
 function M.supported(provider)
-  return type(provider) == 'string' and ENDPOINTS[provider] ~= nil
+  return provider_spec(provider) ~= nil
 end
 
 --- Turn a decoded usage payload into the pill label.
 ---
---- Every meter is optional: a response that omits one (or reports it without a
---- readable percentage) simply contributes no part, so a partial answer
---- degrades to a shorter pill instead of an error or an empty badge.
---- @param spec table endpoint spec (see ENDPOINTS)
+--- A provider either lists `meters` (read from `payload.usage[key].percent`) or
+--- ships a `parse(payload)` returning `{ label, percent }` entries for a shape
+--- that does not fit that layout; both land in the same renderer.
+--- @param spec table usage spec (see provider_spec)
 --- @param payload any decoded JSON
 --- @return string|nil label e.g. "5h 30% · 7d 50%", nil when nothing is readable
 function M.format(spec, payload)
-  if type(payload) ~= 'table' then
+  if type(spec) ~= 'table' or type(payload) ~= 'table' then
     return nil
   end
   if spec.parse then
-    return spec.parse(payload)
-  end
-
-  local usage = payload.usage
-  if type(usage) ~= 'table' then
-    return nil
-  end
-
-  local parts = {}
-  for _, meter in ipairs(spec.meters) do
-    local m = usage[meter.key]
-    if type(m) == 'table' then
-      local percent = normalize_percent(m.percent)
-      if percent then
-        table.insert(parts, string.format('%s %d%%', meter.label, percent))
-      end
+    local ok, meters = pcall(spec.parse, payload)
+    if not ok then
+      return nil
     end
+    return render(meters)
   end
-  if #parts == 0 then
+  if type(spec.meters) ~= 'table' then
     return nil
   end
-  return join_meters(parts)
+  return render(read_usage_meters(spec.meters, payload))
 end
 
 --- Cached pill label for a provider, or nil when there is nothing to show.
@@ -271,14 +257,14 @@ end
 --- @param force? boolean Ignore the TTL and refetch a fresh snapshot
 --- @return boolean started True when a request was actually spawned
 function M.refresh(provider, force)
-  if not M.supported(provider) then
+  local spec = provider_spec(provider)
+  if not spec then
     return false
   end
   if inflight[provider] then
     return false
   end
 
-  local spec = ENDPOINTS[provider]
   local entry = cache[provider]
   if not force and entry and M._clock() - entry.at < M.TTL then
     return false

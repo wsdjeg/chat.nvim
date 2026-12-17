@@ -22,6 +22,82 @@ local function get_max_tokens(model)
   return model_max_tokens[model] or 4096
 end
 
+--- Read the M Plan / Token Plan quota answer into pill meters.
+---
+--- `GET backend/account/token_plan/remains_percent` returns one entry per
+--- quota pool under `model_remains`. `general` is the text pool this plugin
+--- spends, so it wins over the others (video pools appear in the same list);
+--- an unknown rename falls back to the first entry so the pill degrades
+--- instead of vanishing.
+---
+--- The two `*_status` fields carry `1` normal, `2` exhausted and `3` window
+--- does not apply - a Scale plan has no 5-hour window, and reporting `0%` for
+--- it would read as "nothing used" when the truth is "not a thing".
+---
+--- The percentages arrive as strings (`"8%"`); they are passed through raw and
+--- normalised by `chat.quota` when the label is built.
+--- @param payload table decoded JSON
+--- @return table[]|nil meters { label, percent } entries
+local function read_token_plan(payload)
+  local base = payload.base_resp
+  if type(base) == 'table' and base.status_code ~= nil and base.status_code ~= 0 then
+    -- 1016 invalid API key, 1003 key without permission - both mean there are
+    -- no meters to read, which keeps the previous label on screen the same way
+    -- a transport error does.
+    return nil
+  end
+
+  local remains = payload.model_remains
+  if type(remains) ~= 'table' or #remains == 0 then
+    return nil
+  end
+  local entry = remains[1]
+  for _, item in ipairs(remains) do
+    if type(item) == 'table' and item.model_name == 'general' then
+      entry = item
+      break
+    end
+  end
+  if type(entry) ~= 'table' then
+    return nil
+  end
+
+  local windows = {
+    {
+      used = 'current_interval_used_percent',
+      status = 'current_interval_status',
+      label = '5h',
+    },
+    {
+      used = 'current_weekly_used_percent',
+      status = 'current_weekly_status',
+      label = '7d',
+    },
+  }
+  local meters = {}
+  for _, window in ipairs(windows) do
+    if entry[window.status] ~= 3 then
+      table.insert(meters, {
+        label = window.label,
+        percent = entry[window.used],
+      })
+    end
+  end
+  if #meters == 0 then
+    return nil
+  end
+  return meters
+end
+
+-- Subscription quota meters (see chat.quota). Needs an M Plan subscription
+-- key: the pay-as-you-go `minimax` provider declares no `usage` at all, because
+-- its key bills the account balance and this endpoint answers `status_code`
+-- 1016 / 1003 for it - there is no allowance to report.
+M.usage = {
+  url = 'https://api.minimax.cn/backend/account/token_plan/remains_percent',
+  parse = read_token_plan,
+}
+
 function M.available_models()
   return {
     'MiniMax-M4',
