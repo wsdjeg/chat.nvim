@@ -23,6 +23,32 @@ local function payload(rolling, weekly)
   })
 end
 
+--- Usage payload shaped like the MiniMax M Plan
+--- `backend/account/token_plan/remains_percent` answer.
+--- @param interval string|nil 5-hour window used percent, e.g. "8%"
+--- @param weekly string|nil weekly window used percent, e.g. "19%"
+--- @param opt? table { interval_status, weekly_status, extra }
+local function minimax_payload(interval, weekly, opt)
+  opt = opt or {}
+  local general = {
+    model_name = opt.model_name or 'general',
+    current_interval_used_percent = interval,
+    current_interval_total_percent = '100%',
+    current_interval_status = opt.interval_status or 1,
+    current_weekly_used_percent = weekly,
+    current_weekly_total_percent = '100%',
+    current_weekly_status = opt.weekly_status or 1,
+  }
+  local remains = { general }
+  if opt.extra then
+    table.insert(remains, opt.extra)
+  end
+  return vim.json.encode({
+    model_remains = remains,
+    base_resp = { status_code = opt.status_code or 0, status_msg = 'success' },
+  })
+end
+
 --- Let every queued `vim.schedule` callback run.
 ---
 --- A successful fetch schedules a repaint, so callbacks pile up from one test
@@ -42,18 +68,21 @@ function TestQuota:setUp()
   self.now = 1000000
   self.saved_clock = quota._clock
   self.saved_ttl = quota.TTL
-  self.saved_key = config.config.api_key.opencode_go
+  self.saved_go_key = config.config.api_key.opencode_go
+  self.saved_minimax_key = config.config.api_key.minimax_m_plan
   quota._clock = function()
     return self.now
   end
   config.config.api_key.opencode_go = 'go-test-key'
+  config.config.api_key.minimax_m_plan = 'mm-test-key'
   quota.reset()
 end
 
 function TestQuota:tearDown()
   quota._clock = self.saved_clock
   quota.TTL = self.saved_ttl
-  config.config.api_key.opencode_go = self.saved_key
+  config.config.api_key.opencode_go = self.saved_go_key
+  config.config.api_key.minimax_m_plan = self.saved_minimax_key
   vim.system = real_vim_system
   quota.reset()
 end
@@ -100,9 +129,16 @@ function TestQuota:test_supported_for_opencode_go()
   lu.assertTrue(quota.supported('opencode_go'))
 end
 
+function TestQuota:test_supported_for_minimax_m_plan()
+  lu.assertTrue(quota.supported('minimax_m_plan'))
+end
+
 function TestQuota:test_unsupported_for_providers_without_usage_endpoint()
   lu.assertFalse(quota.supported('openai'))
   lu.assertFalse(quota.supported('opencode'))
+  -- The pay-as-you-go MiniMax key class bills the account balance and has no
+  -- allowance to report, so it stays out.
+  lu.assertFalse(quota.supported('minimax'))
   lu.assertFalse(quota.supported(''))
   lu.assertFalse(quota.supported(nil))
 end
@@ -150,6 +186,115 @@ function TestQuota:test_format_rounds_fractional_percent()
     quota.format(spec, { usage = { rolling = { percent = 29.6 } } }),
     '5h 30%'
   )
+end
+
+-- MiniMax parsing ------------------------------------------------------------
+--
+-- The MiniMax reader has no spec of its own to hand to `M.format`: it is wired
+-- into the endpoint table, so these cases drive the public `refresh()` path and
+-- assert on the resulting pill label.
+
+function TestQuota:test_minimax_reads_both_windows_from_percent_strings()
+  -- MiniMax sends "8%" / "19%" as strings, not numbers: the percent sign has
+  -- to be stripped before the label can be built.
+  self:fake_system({ code = 0, stdout = minimax_payload('8%', '19%') })
+  lu.assertTrue(quota.refresh('minimax_m_plan'))
+  lu.assertEquals(quota.label('minimax_m_plan'), '5h 8% | 7d 19%')
+end
+
+function TestQuota:test_minimax_request_uses_the_token_plan_endpoint()
+  local state = self:fake_system({ code = 0, stdout = minimax_payload('8%', '19%') })
+  quota.refresh('minimax_m_plan')
+  lu.assertStrContains(
+    state.cmds[1],
+    'api.minimax.cn/backend/account/token_plan/remains_percent',
+    false
+  )
+  lu.assertStrContains(state.cmds[1], 'Bearer mm-test-key', false)
+end
+
+function TestQuota:test_minimax_prefers_the_general_quota_pool()
+  local state = self:fake_system({ code = 0, stdout = minimax_payload('8%', '19%', {
+    extra = {
+      model_name = 'video',
+      current_interval_used_percent = '90%',
+      current_interval_status = 1,
+      current_weekly_used_percent = '95%',
+      current_weekly_status = 1,
+    },
+  }) })
+  quota.refresh('minimax_m_plan')
+  lu.assertEquals(state.calls, 1)
+  -- `general` is the text pool this plugin spends; the video pool in the same
+  -- list must not hijack the pill.
+  lu.assertEquals(quota.label('minimax_m_plan'), '5h 8% | 7d 19%')
+end
+
+function TestQuota:test_minimax_falls_back_to_the_first_pool()
+  self:fake_system({ code = 0, stdout = minimax_payload('4%', '11%', {
+    model_name = 'text',
+  }) })
+  quota.refresh('minimax_m_plan')
+  lu.assertEquals(quota.label('minimax_m_plan'), '5h 4% | 7d 11%')
+end
+
+function TestQuota:test_minimax_skips_the_window_that_does_not_apply()
+  -- status 3 means "no such window" (a Scale plan has weekly only), which has
+  -- to be dropped from the pill instead of being read as 0%.
+  self:fake_system({ code = 0, stdout = minimax_payload('8%', '19%', {
+    interval_status = 3,
+  }) })
+  quota.refresh('minimax_m_plan')
+  lu.assertEquals(quota.label('minimax_m_plan'), '7d 19%')
+end
+
+function TestQuota:test_minimax_nil_when_both_windows_do_not_apply()
+  self:fake_system({ code = 0, stdout = minimax_payload('8%', '19%', {
+    interval_status = 3,
+    weekly_status = 3,
+  }) })
+  quota.refresh('minimax_m_plan')
+  lu.assertNil(quota.label('minimax_m_plan'))
+end
+
+function TestQuota:test_minimax_business_error_yields_no_pill()
+  -- 1016 invalid key / 1003 key without permission come back as HTTP 200 with
+  -- a non-zero status_code, so the body has to be checked, not just curl exit.
+  self:fake_system({ code = 0, stdout = minimax_payload('8%', '19%', {
+    status_code = 1016,
+  }) })
+  quota.refresh('minimax_m_plan')
+  lu.assertNil(quota.label('minimax_m_plan'))
+end
+
+function TestQuota:test_minimax_tolerates_unreadable_percent_strings()
+  self:fake_system({ code = 0, stdout = minimax_payload('n/a', '19%') })
+  quota.refresh('minimax_m_plan')
+  lu.assertEquals(quota.label('minimax_m_plan'), '7d 19%')
+end
+
+function TestQuota:test_minimax_tolerates_empty_pool_list()
+  self:fake_system({
+    code = 0,
+    stdout = vim.json.encode({ model_remains = {}, base_resp = { status_code = 0 } }),
+  })
+  quota.refresh('minimax_m_plan')
+  lu.assertNil(quota.label('minimax_m_plan'))
+end
+
+function TestQuota:test_minimax_is_noop_without_api_key()
+  config.config.api_key.minimax_m_plan = nil
+  local state = self:fake_system({ code = 0, stdout = minimax_payload('8%', '19%') })
+  lu.assertFalse(quota.refresh('minimax_m_plan'))
+  lu.assertEquals(state.calls, 0)
+  lu.assertNil(quota.label('minimax_m_plan'))
+end
+
+function TestQuota:test_minimax_and_go_cache_independently()
+  self:fake_system({ code = 0, stdout = minimax_payload('8%', '19%') })
+  quota.refresh('minimax_m_plan')
+  lu.assertEquals(quota.label('minimax_m_plan'), '5h 8% | 7d 19%')
+  lu.assertNil(quota.label('opencode_go'), 'one provider does not fill the other')
 end
 
 -- label / refresh ------------------------------------------------------------

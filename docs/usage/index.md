@@ -305,18 +305,35 @@ Blank pills are skipped, so a session without a reasoning effort, without a cwd 
 
 ### Quota Meters
 
-Subscription providers publish the state of their rolling allowance windows over HTTP. OpenCode Go is one: its usage endpoint answers one meter per limit, and the two short windows are shown as the **last** pill of the input window title:
+Subscription providers publish the state of their rolling allowance windows over HTTP. Two are read today — **OpenCode Go** and **MiniMax M Plan** — and the two short windows are shown as the **last** pill of the input window title:
 
 ```
 ╭ opencode_go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% | 7d 50% ╮
 ```
 
-`5h` is the rolling five-hour window and `7d` the weekly one, each as a
-percentage of the monthly allowance it is carved out of.
+`5h` is the rolling five-hour window and `7d` the weekly one, reported as the
+share of that window's own allowance already used.
 
-- **The monthly meter is left out.** The 5-hour window is 20% and the weekly
-  one 50% of that same allowance, so the ceiling is a number already known
-  from the plan page while the two slices are what actually stops a request.
+- **Each provider is read in its own shape.** OpenCode Go answers one meter
+  per limit (`GET https://opencode.ai/inference/go/v1/usage`, a numeric
+  `percent` per meter); MiniMax M Plan answers one entry per quota pool
+  (`GET https://api.minimax.cn/backend/account/token_plan/remains_percent`,
+  where the percent arrives as the string `"8%"`). Because the shapes are
+  unrelated, each provider carries its own reader instead of sharing one
+  field layout.
+- **MiniMax reports two windows per pool.** The `general` pool is the text
+  pool this plugin spends, so it wins over the video pool that appears in the
+  same `model_remains` list. A window whose status is `3` (not applicable — a
+  Scale plan has no 5-hour window) is dropped from the pill rather than shown
+  as `0%`, and a non-zero `base_resp.status_code` (an invalid key, or one
+  without permission) counts as a failed fetch so the last known numbers stay.
+- **The monthly meter is left out.** For OpenCode Go the 5-hour window is 20%
+  and the weekly one 50% of a single monthly allowance, so the ceiling is a
+  number already known from the plan page while the two slices are what
+  actually stops a request. MiniMax publishes no monthly window at all.
+- **A pay-as-you-go key has nothing to report.** The `minimax` provider bills
+  the account balance, so only `minimax_m_plan` has a meter; the same endpoint
+  answers `1016` / `1003` for a pay-as-you-go key and no pill appears.
 - **The numbers are a snapshot.** They are fetched in the background when the
   title is painted, and again after every finished request (a reply has just
   spent quota, so its meters are stale by definition). A snapshot is reused

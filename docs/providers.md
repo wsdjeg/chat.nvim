@@ -638,6 +638,8 @@ api_key = {
 - `MiniMax-M4-Highspeed` is deliberately absent: it is pay-as-you-go only and an M Plan subscription key fails on it
 - Request body, `thinking.type`, `reasoning_effort` forwarding and the `max_completion_tokens` ceilings are identical to `minimax` — only the `api_key` field and the model list differ
 - Pick the provider that matches the key you own: `minimax` for a pay-as-you-go key, `minimax_m_plan` for an M Plan subscription key
+- The 5-hour and weekly meters are also shown as the last pill of the input window title (`5h 8% | 7d 19%`), read from `https://api.minimax.cn/backend/account/token_plan/remains_percent` with the subscription key and refreshed in the background. The `general` pool is used, a window reported as not applicable (`status` 3, e.g. the 5-hour window on a Scale plan) is dropped from the pill, and a `base_resp.status_code` of `1016` / `1003` keeps the previous numbers. See [Quota Meters](./usage/#quota-meters)
+- The pay-as-you-go `minimax` provider has no quota pill: its key bills the account balance, and the same endpoint answers `1016` / `1003` for it
 
 ---
 

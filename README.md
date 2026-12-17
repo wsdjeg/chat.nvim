@@ -48,7 +48,7 @@ unified environment.
 - **🌐 HTTP API** - Built-in server for external integration with API key authentication
 - **👤 User Profiles** - Per-user preferences and skills for personalized assistance
 - **⏰ Scheduled Tasks** - One-time or recurring tasks that persist across Neovim restarts
-- **📊 Quota Meters** - Subscription providers that publish one (OpenCode Go) show their 5h / 7d allowance as the last pill of the prompt window title
+- **📊 Quota Meters** - Subscription providers that publish one (OpenCode Go, MiniMax M Plan) show their 5h / 7d allowance as the last pill of the prompt window title
 - **⚡ Streaming Responses** - Real-time AI responses with cancellation, auto-continuation and token tracking
 
 ## 🚀 Quick Start

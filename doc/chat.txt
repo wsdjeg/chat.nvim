@@ -128,9 +128,10 @@ all within one unified environment, using a clean, floating window interface.
 - **Token Usage Tracking**: Display real-time token consumption for each
   response
 - **Subscription Quota Meters**: For subscription providers that publish a
-  usage endpoint (OpenCode Go), the 5-hour and weekly allowance meters are
-  shown as the last pill of the prompt window title (`5h 30% | 7d 50%`),
-  refreshed in the background after every finished request
+  usage endpoint (OpenCode Go, MiniMax M Plan), the 5-hour and weekly
+  allowance meters are shown as the last pill of the prompt window title
+  (`5h 30% | 7d 50%`), refreshed in the background after every finished
+  request
 - **Lightweight Implementation**: Pure Lua with minimal dependencies and
   comprehensive error handling
 - **Customizable Configuration**: Flexible setup for API keys, allowed paths,
@@ -1023,15 +1024,28 @@ pills. The session title is left out of the prompt title because it is
 already shown in the result title and both windows are stacked vertically.
 
 The quota pill is the last one, and only for subscription providers that
-publish a usage endpoint (`opencode_go`). It shows the two short allowance
-windows, as percentages of the monthly allowance they are carved out of:
+publish a usage endpoint (`opencode_go`, `minimax_m_plan`). It shows the two
+short allowance windows, each as the share of its own allowance already used:
 
     5h 30% | 7d 50%
 
-`5h` is the rolling five-hour window, `7d` the weekly one. The monthly meter
-is left out: the 5-hour window is 20% and the weekly one 50% of the same
-monthly allowance, so the ceiling is the number already known from the plan
-page while the two slices are what actually stops a request.
+`5h` is the rolling five-hour window, `7d` the weekly one.
+
+Each provider is read in its own shape, because the two payloads have
+nothing in common: OpenCode Go answers one meter per limit, MiniMax one
+entry per quota pool where the percentage arrives as a string (`"8%"`).
+For MiniMax the `general` pool is the text pool this plugin spends, so it
+wins over the video pool in the same list; a window whose status is 3 (not
+applicable, e.g. the 5-hour window on a Scale plan) is dropped instead of
+being shown as `0%`; and a non-zero `base_resp.status_code`, which is how an
+invalid or unpermitted key answers, counts as a failed fetch. The
+pay-as-you-go `minimax` provider has no meter at all: its key bills the
+account balance, so the same endpoint answers `1016` / `1003` for it.
+
+For OpenCode Go the monthly meter is left out: the 5-hour window is 20% and
+the weekly one 50% of the same monthly allowance, so the ceiling is the
+number already known from the plan page while the two slices are what
+actually stops a request. MiniMax publishes no monthly window.
 
 The numbers are a snapshot: fetched in the background when the title is
 painted, and again after every finished request (a reply has just spent
