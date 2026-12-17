@@ -135,19 +135,33 @@ Always run `@git_status` after `@git_push`.
 
 ### 5.2 Counts That Must Stay in Sync
 
-Literal numbers rot silently. Grep the old number before writing the new one, and fix every hit:
+No count is written down in this file — numbers rot. **Derive the number from the source, grep it in every surface, fix what you find.**
 
-```text
-@search_text pattern="49" file_types=["*.md", "*.txt"] exclude_patterns=["CHANGELOG.md"]
-```
+| Count | Source of truth |
+| --- | --- |
+| providers | `@list_directory path="lua/chat/providers"` — one file per provider (3.3) |
+| tools | `@list_directory path="lua/chat/tools"` — one file per tool |
+| IM platforms | `lua/chat/integrations/*.lua` minus `init.lua`; subdirectories are per-platform helpers, not platforms. Cross-check with `docs/integrations/` minus `index.md` |
+
+Sequence when a count changes:
+
+1. Count the source above — that value is the truth, whatever any file claims.
+2. Grep the previous value and fix every hit:
+
+   ```text
+   @search_text pattern="<old-count>" file_types=["*.md", "*.txt"] exclude_patterns=["CHANGELOG.md", "AGENTS.md"]
+   ```
+
+   The grep also catches unrelated uses of the same digits; only edit the hits sitting in a count context per the table below.
+3. Re-grep the old value; zero stale hits besides `CHANGELOG.md`.
+
+Where each count lives:
 
 | Count | Locations |
 | --- | --- |
-| providers (28) | `README.md` ("N AI Providers"), `docs/index.md` (hero + card), `docs/providers.md` ("N built-in providers" + sections), `doc/chat.txt` (features + `*chat-built-in-providers*`) |
-| tools (49) | `README.md` ("N Built-in Tools" + "N built-in tools let AI assistants..."), `docs/index.md` (hero + card + "N local tools"), `docs/tools/index.md` ("list of N built-in tools"), `docs/usage/index.md` (twice), `doc/chat.txt` (`chat-features`, keep `N+` truthful) |
-| IM platforms (7) | `docs/index.md` (hero), `README.md` (IM bullet list), `doc/chat.txt` (`chat-features` IM bullet) |
-
-The directory listing is the truth: `@list_directory path="lua/chat/tools"` / `lua/chat/providers` — the file count *is* the count.
+| providers | `README.md` ("N AI Providers"), `docs/index.md` (hero + card), `docs/providers.md` ("N built-in providers" + sections), `doc/chat.txt` (features + `*chat-built-in-providers*`) |
+| tools | `README.md` ("N Built-in Tools" + "N built-in tools let AI assistants..."), `docs/index.md` (hero + card + "N local tools"), `docs/tools/index.md` ("list of N built-in tools"), `docs/usage/index.md` (twice), `doc/chat.txt` (`chat-features`, keep `N+` truthful) |
+| IM platforms | `docs/index.md` (hero), `README.md` (IM bullet list), `doc/chat.txt` (`chat-features` IM bullet) |
 
 ### 5.3 Surface-Specific Rules
 
