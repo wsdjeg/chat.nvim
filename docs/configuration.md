@@ -430,7 +430,8 @@ api_key = {
   yuanjing = 'xxxxxxxx-xxxx-xxxx',     -- Yuanjing AI
   opencode = 'oc_sk_xxxxxxxxxxxx',     -- OpenCode Console (pay-as-you-go)
   opencode_go = 'oc_sk_xxxxxxxxxxxx',  -- OpenCode Go (subscription)
-  minimax = 'xxxxxxxx-xxxx-xxxx',      -- MiniMax (M Plan or pay-as-you-go key)
+  minimax = 'xxxxxxxx-xxxx-xxxx',      -- MiniMax (pay-as-you-go key)
+  minimax_m_plan = 'xxxxxxxx-xxxx-xxxx', -- MiniMax M Plan (subscription key)
 }
 ```
 

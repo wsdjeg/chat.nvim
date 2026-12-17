@@ -17,7 +17,7 @@ nav_order: 1
     <a href="https://github.com/wsdjeg/chat.nvim/releases" class="btn fs-5">Releases</a>
   </div>
   <p class="hero-stats">
-    27 AI providers · 49 built-in tools · three-tier memory · MCP · 7 IM integrations · built-in HTTP API
+    28 AI providers · 49 built-in tools · three-tier memory · MCP · 7 IM integrations · built-in HTTP API
   </p>
 </div>
 
@@ -55,7 +55,7 @@ nav_order: 1
   </div>
 
   <div class="feature-card">
-    <h3>🔥 27 AI Providers</h3>
+    <h3>🔥 28 AI Providers</h3>
     <p>DeepSeek, OpenAI, Anthropic, GitHub Models, Gemini, Ollama, Qwen, Volcengine, Moonshot, and more — with multi-key rotation and automatic failover.</p>
   </div>
 

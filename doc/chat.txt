@@ -84,11 +84,11 @@ all within one unified environment, using a clean, floating window interface.
   automatic extraction and priority-based retrieval
 - **Parallel Sessions**: Run multiple independent conversations with different
   AI models, each maintaining separate context and settings
-- **Multiple AI Providers**: Built-in support for 27 providers including
+- **Multiple AI Providers**: Built-in support for 28 providers including
   DeepSeek, GitHub AI, Moonshot, OpenRouter, Qwen, SiliconFlow, Tencent,
   BigModel, Volcengine, OpenAI, Anthropic Claude, Google Gemini, Ollama,
   LongCat, CherryIN, Yuanjing, Baidu, Xiaomi, Alibaba Cloud, OpenCode,
-  MiniMax, and custom providers
+  MiniMax, MiniMax M Plan, and custom providers
 - **Tool Call Integration**: 41+ built-in tools for file operations
   (`@read_file`, `@write_file`, `@find_files`, `@search_text`, `@copy_file`,
   `@move_file`, `@create_directory`, `@list_directory`, `@file_info`),
@@ -350,7 +350,8 @@ Configure API keys for the AI providers you plan to use:
       longcat = 'lc-xxxxxxxxxxxx',         -- LongCat AI
       cherryin = 'sk-xxxxxxxxxxxx',        -- CherryIN AI
       yuanjing = 'xxxxxxxx-xxxx-xxxx',     -- Yuanjing AI
-      minimax = 'xxxxxxxx-xxxx-xxxx',      -- MiniMax
+      minimax = 'xxxxxxxx-xxxx-xxxx',      -- MiniMax (pay-as-you-go key)
+      minimax_m_plan = 'xxxxxxxx-xxxx-xxxx', -- MiniMax M Plan (subscription key)
     }
 <
 
@@ -1042,6 +1043,7 @@ if needed.
 25. `opencode_go` - https://opencode.ai/docs/console/go/
 26. `bigmodel_coding_plan` - https://bigmodel.cn/glm-coding
 27. `minimax` - https://platform.minimaxi.com/
+28. `minimax_m_plan` - https://platform.minimaxi.com/
 
 Note: Most built-in providers use the OpenAI protocol by default. Exceptions:
 - `anthropic` uses the Anthropic protocol

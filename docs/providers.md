@@ -33,7 +33,7 @@ Most AI services use OpenAI-compatible APIs, so the default protocol is `openai`
 
 ## Built-in Providers
 
-chat.nvim comes with 27 built-in providers:
+chat.nvim comes with 28 built-in providers:
 
 ### 1. DeepSeek
 
@@ -574,7 +574,7 @@ api_key = {
 
 ### 27. MiniMax
 
-[MiniMax](https://platform.minimaxi.com/) - MiniMax M Plan / pay-as-you-go OpenAI-compatible endpoint (`api.minimax.cn/v1`)
+[MiniMax](https://platform.minimaxi.com/) - MiniMax pay-as-you-go OpenAI-compatible endpoint (`api.minimax.cn/v1`)
 
 ```lua
 provider = 'minimax'
@@ -599,13 +599,44 @@ api_key = {
 
 **Notes:**
 
-- M Plan subscription keys and pay-as-you-go API keys hit the **same endpoint** — only the key differs. Subscription keys draw on the M Plan quota, API keys on the account balance, and the two never mix, so switching between them is a key change only
-- `MiniMax-M4-Highspeed` is pay-as-you-go only: an M Plan subscription key fails on it
+- Bills the account balance. M Plan subscription keys are a **separate key class** drawing on the subscription quota, so they live in the `minimax_m_plan` provider instead of sharing this field
+- `MiniMax-M4-Highspeed` is pay-as-you-go only: an M Plan subscription key fails on it. Pooling the two key types into one `api_key` rotation would spend whichever quota the round-robin happened to pick and fail the other half of the requests, so they never mix
 - `thinking.type` is always `adaptive`: M4 / M4-Highspeed / M3.1-Flash reject `disabled` outright, and M3 accepts `adaptive` too, so one value covers the whole list
 - Honours `reasoning_effort`: the session's level (config `reasoning_effort`, default `high`, changed per session with `/reasoning`) is forwarded as-is. MiniMax accepts `low`, `medium`, `high`, `xhigh` and `max`, defaults to `max` when omitted, and ignores the field on `MiniMax-M3`. `''` omits the field entirely
 - Output ceiling is sent as `max_completion_tokens` (the field MiniMax recommends for new integrations, replacing the legacy `max_tokens`): 128K for the MiniMax models, 64K for `DeepSeek-Flash` with thinking on, 4096 for unknown ids. Thinking tokens count against this ceiling
 - Supports streaming, tool calls and multimodal (image/video) input
 - The Anthropic-compatible endpoint (`api.minimax.cn/anthropic`) is **not** used by this provider — it speaks the OpenAI protocol
+
+### 28. MiniMax M Plan
+
+[MiniMax M Plan](https://platform.minimaxi.com/) - MiniMax M Plan subscription endpoint (`api.minimax.cn/v1`)
+
+```lua
+provider = 'minimax_m_plan'
+model = 'MiniMax-M4'
+```
+
+**Available Models:**
+
+- `MiniMax-M4` - Flagship 2.74T multimodal model, 1M context, 128K default output
+- `MiniMax-M3.1-Flash` - Fast multimodal Frontier Coding model, 1M context
+- `MiniMax-M3` - Previous Frontier Coding model, 1M context
+- `DeepSeek-Flash` - Third-party DeepSeek V4.1 Flash, 1M context, switchable thinking
+
+**Configuration:**
+
+```lua
+api_key = {
+  minimax_m_plan = 'xxxxxxxx-xxxx-xxxx',  -- or a list of keys for rotation
+}
+```
+
+**Notes:**
+
+- The endpoint is the **same** as the pay-as-you-go `minimax` provider — only the key differs. What makes this a separate provider is the quota: M Plan keys draw on the subscription, and the two key classes are not interchangeable
+- `MiniMax-M4-Highspeed` is deliberately absent: it is pay-as-you-go only and an M Plan subscription key fails on it
+- Request body, `thinking.type`, `reasoning_effort` forwarding and the `max_completion_tokens` ceilings are identical to `minimax` — only the `api_key` field and the model list differ
+- Pick the provider that matches the key you own: `minimax` for a pay-as-you-go key, `minimax_m_plan` for an M Plan subscription key
 
 ---
 

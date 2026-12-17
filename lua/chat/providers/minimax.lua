@@ -34,6 +34,11 @@ function M.available_models()
 end
 
 function M.request(opt)
+  -- Pay-as-you-go keys bill the account balance. M Plan subscription keys are a
+  -- separate key class drawing on the subscription quota, so they live in
+  -- `minimax_m_plan` instead of sharing this field: pooling the two into one
+  -- rotation would spend whichever quota the round-robin happened to pick, and
+  -- `MiniMax-M4-Highspeed` (pay-as-you-go only) would fail on every M Plan key.
   local api_key, key_index = tokens.next('minimax')
   if not api_key then
     return nil

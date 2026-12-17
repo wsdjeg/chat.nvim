@@ -21,6 +21,7 @@ local ALL_PROVIDERS = {
   'github',
   'longcat',
   'minimax',
+  'minimax_m_plan',
   'moonshot',
   'ollama',
   'openai',
@@ -52,6 +53,7 @@ local URLS = {
   github = 'https://models.github.ai/inference/v1/chat/completions',
   longcat = 'https://api.longcat.chat/openai/v1/chat/completions',
   minimax = 'https://api.minimax.cn/v1/chat/completions',
+  minimax_m_plan = 'https://api.minimax.cn/v1/chat/completions',
   moonshot = 'https://api.moonshot.cn/v1/chat/completions',
   ollama = '/v1/chat/completions',
   openai = 'https://api.openai.com/v1/chat/completions',
@@ -76,6 +78,7 @@ local STATIC_LIST_PROVIDERS = {
   'deepseek',
   'longcat',
   'minimax',
+  'minimax_m_plan',
   'tencent',
   'volcengine',
   'volcengine_coding_plan',
@@ -278,6 +281,7 @@ function TestProviders:test_openai_compat_auth_headers()
     'github',
     'longcat',
     'minimax',
+    'minimax_m_plan',
     'moonshot',
     'openai',
     'opencode',
@@ -765,6 +769,50 @@ function TestProviders:test_minimax_no_api_key()
   })
   lu.assertNil(jobid, 'no key -> no request started')
   config.config.api_key.minimax = saved
+  tokens.reset()
+end
+
+function TestProviders:test_minimax_m_plan_uses_its_own_key()
+  -- M Plan subscription keys are a separate key class: they draw on the
+  -- subscription quota while `minimax` bills the account balance, so pooling
+  -- the two into one rotation would spend whichever quota the round-robin
+  -- happened to pick. Each provider must resolve its own api_key field.
+  local _, j = do_request('minimax_m_plan')
+  local cmd_str = table.concat(j.cmd, ' ')
+  lu.assertStrContains(cmd_str, 'Bearer minimax_m_plan-test-key', false, 'M Plan key used')
+  lu.assertNotStrContains(
+    cmd_str,
+    'Bearer minimax-test-key',
+    'must never fall back to the pay-as-you-go minimax key'
+  )
+end
+
+function TestProviders:test_minimax_m_plan_excludes_pay_as_you_go_only_model()
+  -- `MiniMax-M4-Highspeed` is pay-as-you-go only: an M Plan subscription key
+  -- fails on it, so it must not be offered as a choice for this provider.
+  local provider = require('chat.providers.minimax_m_plan')
+  local models = provider.available_models()
+  lu.assertFalse(
+    vim.tbl_contains(models, 'MiniMax-M4-Highspeed'),
+    'Highspeed is pay-as-you-go only and cannot be listed under the M Plan provider'
+  )
+  lu.assertTrue(vim.tbl_contains(models, 'MiniMax-M4'), 'the flagship model is available')
+end
+
+function TestProviders:test_minimax_m_plan_no_api_key()
+  local saved = config.config.api_key.minimax_m_plan
+  config.config.api_key.minimax_m_plan = nil
+  tokens.reset()
+  local provider = require('chat.providers.minimax_m_plan')
+  local jobid = provider.request({
+    session = self.session_id,
+    messages = { { role = 'user', content = 'x' } },
+    on_stdout = function() end,
+    on_stderr = function() end,
+    on_exit = function() end,
+  })
+  lu.assertNil(jobid, 'no M Plan key -> no request started')
+  config.config.api_key.minimax_m_plan = saved
   tokens.reset()
 end
 
