@@ -601,6 +601,28 @@ function TestProviders:test_volcengine_coding_plan_default_effort_from_config()
   lu.assertEquals(body.reasoning_effort, 'high')
 end
 
+function TestProviders:test_bigmodel_flags()
+  -- The ceiling comes from the `max_tokens` table in the BigModel parameter
+  -- reference: GLM-5 / GLM-4.7 / GLM-4.6 allow 131072, GLM-4.5 allows 98304.
+  -- `glm-4.7-flash` has no entry there, so it keeps the conservative fallback
+  -- instead of a guessed number.
+  local _, j, body = do_request('bigmodel', nil, 'glm-5')
+  lu.assertEquals(body.max_tokens, 131072)
+  lu.assertEquals(body.stream_options.include_usage, true)
+  lu.assertEquals(body.enable_thinking, true, 'legacy thinking flag stays')
+  local cmd_str = table.concat(j.cmd, ' ')
+  lu.assertStrContains(cmd_str, '-N', false, 'unbuffered streaming')
+  lu.assertStrContains(cmd_str, '--tcp-nodelay', false, 'tcp nodelay')
+  lu.assertStrContains(cmd_str, '--connect-timeout 10', false, 'connect timeout')
+  lu.assertStrContains(cmd_str, '--max-time 300', false, 'max time')
+
+  _, _, body = do_request('bigmodel', nil, 'glm-4.5')
+  lu.assertEquals(body.max_tokens, 98304, 'glm-4.5 caps at 96K')
+
+  _, _, body = do_request('bigmodel', nil, 'glm-4.7-flash')
+  lu.assertEquals(body.max_tokens, 4096, 'undocumented model keeps the fallback')
+end
+
 function TestProviders:test_bigmodel_coding_plan_flags()
   local _, j, body = do_request('bigmodel_coding_plan', nil, 'glm-5.4')
   lu.assertEquals(body.max_tokens, 128000)

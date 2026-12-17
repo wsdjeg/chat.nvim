@@ -161,8 +161,16 @@ model = 'hunyuan-lite'
 
 ```lua
 provider = 'bigmodel'
-model = 'glm-4'
+model = 'glm-5'
 ```
+
+**Available Models:**
+
+- `glm-5` - Flagship base model, 200K context, 128K output
+- `glm-4.7` - High-intelligence model, 200K context, 128K output
+- `glm-4.6` - Previous generation, 200K context, 128K output
+- `glm-4.5` - Older generation, 128K context, 96K output
+- `glm-4.7-flash` - Fast variant, no published output ceiling
 
 **Configuration:**
 
@@ -171,6 +179,13 @@ api_key = {
   bigmodel = 'xxxxxxxx-xxxx-xxxx',
 }
 ```
+
+**Notes:**
+
+- Supports streaming, function calling and thinking mode (`enable_thinking`)
+- Sends a per-model `max_tokens` ceiling taken from the BigModel parameter reference: `glm-5`, `glm-4.7` and `glm-4.6` get 131072, `glm-4.5` gets 98304, and models without a published ceiling (`glm-4.7-flash` and anything unknown) fall back to 4096
+- Streaming requests run unbuffered (`-N`, `--tcp-nodelay`, `--connect-timeout 10`, `--max-time 300`) so SSE fragments reach the buffer as they arrive instead of being coalesced into one chunk
+- This is the pay-as-you-go endpoint (`open.bigmodel.cn/api/paas/v4`) and bills your account balance. For a GLM Coding Plan subscription use `bigmodel_coding_plan` below — the keys and endpoints are not interchangeable
 
 ### 9. Volcengine
 
