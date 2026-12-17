@@ -15,7 +15,7 @@ unified environment.
 [![GitHub Release](https://img.shields.io/github/v/release/wsdjeg/chat.nvim)](https://github.com/wsdjeg/chat.nvim/releases)
 [![luarocks](https://img.shields.io/luarocks/v/wsdjeg/chat.nvim)](https://luarocks.org/modules/wsdjeg/chat.nvim)
 
-![chat-nvim](https://github.com/user-attachments/assets/42ea71b2-7b0f-497e-b236-d9ae5a207a8a)
+![chat-nvim](https://github.com/user-attachments/assets/d8098b56-053d-442b-b0c0-a97728ab799a)
 
 <!-- vim-markdown-toc GFM -->
 

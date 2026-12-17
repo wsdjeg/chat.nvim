@@ -21,7 +21,7 @@ nav_order: 1
   </p>
 </div>
 
-<img class="hero-image" src="https://github.com/user-attachments/assets/42ea71b2-7b0f-497e-b236-d9ae5a207a8a" alt="chat.nvim">
+<img class="hero-image" src="https://github.com/user-attachments/assets/d8098b56-053d-442b-b0c0-a97728ab799a" alt="chat.nvim">
 
 ---
 
