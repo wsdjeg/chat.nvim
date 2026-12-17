@@ -5,6 +5,7 @@ local sessions = require('chat.sessions')
 local integrations = require('chat.integrations')
 local title = require('chat.windows.title')
 local complete = require('chat.windows.complete')
+local quota = require('chat.quota')
 
 -- Placeholder shown when the prompt buffer is empty. It is rendered as
 -- virtual text only, so it never leaks into get_content().
@@ -74,6 +75,8 @@ end
 --   3. `<reasoning effort>`
 --   4. `<cwd>`
 --   5. `<integration> | <integration>...`
+--   6. `<5h quota> | <7d quota>` (only for providers that publish a usage
+--      endpoint, see chat.quota)
 --
 -- provider, model and reasoning effort used to share a single pill joined by
 -- `|`, which made a model switch repaint the provider text as well and left
@@ -83,15 +86,19 @@ end
 --
 -- Blank labels are skipped by `title.build`, so a session without a cwd,
 -- without integrations or without a reasoning effort shows fewer pills
--- instead of empty badges.
+-- instead of empty badges. The quota pill sits last and reads a cached
+-- snapshot only - `quota.refresh()` is what fetches, and it is called from the
+-- repaint paths rather than from this builder, which must stay free of I/O.
 -- @param session string session id
 -- @return string|nil provider pill label
 -- @return string|nil model pill label
 -- @return string|nil reasoning effort pill label
 -- @return string|nil cwd pill label
 -- @return string|nil integrations pill label
+-- @return string|nil quota pill label
 local function pill_labels(session)
-  local provider = pill(sessions.get_session_provider(session))
+  local provider_name = sessions.get_session_provider(session)
+  local provider = pill(provider_name)
   local model = pill(sessions.get_session_model(session))
   -- '' means "no reasoning" (or a provider without such a knob), so the pill
   -- disappears instead of advertising a level nothing is using.
@@ -113,7 +120,12 @@ local function pill_labels(session)
     integration = ' ' .. table.concat(integration_labels, ' | ') .. ' '
   end
 
-  return provider, model, effort, pill(sessions.getcwd(session)), integration
+  return provider,
+    model,
+    effort,
+    pill(sessions.getcwd(session)),
+    integration,
+    pill(quota.label(provider_name))
 end
 
 --- Join the non-blank labels with ` | `.
@@ -246,6 +258,14 @@ function M.redraw_title(session)
     return
   end
 
+  -- The quota pill reads a cached snapshot, so a stale one has to be refetched
+  -- somewhere: this is the single funnel every repaint goes through (provider
+  -- switch, model switch, cwd change, session switch), and `quota.refresh()`
+  -- is a no-op for unsupported providers, while a fetch is in flight, and
+  -- while the snapshot is younger than its TTL. When fresh numbers arrive the
+  -- callback repaints once more, which by then finds the cache warm.
+  quota.refresh(sessions.get_session_provider(session))
+
   vim.api.nvim_win_set_config(prompt_win, {
     title = M.build_title_chunks(session),
     title_pos = 'center',
@@ -297,6 +317,10 @@ function M.open_window(buf, start_col, start_row, screen_width, session)
   vim.api.nvim_set_option_value('number', false, { win = prompt_win })
   vim.api.nvim_set_option_value('list', false, { win = prompt_win })
   vim.api.nvim_set_option_value('signcolumn', 'yes', { win = prompt_win })
+
+  -- The title above was painted from whatever the quota cache held (nothing on
+  -- a cold start), so ask for a snapshot now. The answer repaints the title.
+  quota.refresh(sessions.get_session_provider(session))
 
   M.render_placeholder()
 

@@ -36,6 +36,7 @@ CONTENTS                                                                *chat*
       Skills (Slash Commands)                      |chat-skills-slash-commands|
       Examples                                               |chat-examples|
       Key Bindings                                       |chat-key-bindings|
+      Window Title                                       |chat-window-title|
   6. Providers                                                |chat-providers|
       Built-in Providers                           |chat-built-in-providers|
       Custom Providers                               |chat-custom-providers|
@@ -126,6 +127,10 @@ all within one unified environment, using a clean, floating window interface.
   timeouts with configurable retry count and delay
 - **Token Usage Tracking**: Display real-time token consumption for each
   response
+- **Subscription Quota Meters**: For subscription providers that publish a
+  usage endpoint (OpenCode Go), the 5-hour and weekly allowance meters are
+  shown as the last pill of the prompt window title (`5h 30% | 7d 50%`),
+  refreshed in the background after every finished request
 - **Lightweight Implementation**: Pure Lua with minimal dependencies and
   comprehensive error handling
 - **Customizable Configuration**: Flexible setup for API keys, allowed paths,
@@ -998,6 +1003,48 @@ The following key bindings are available in the `Result` window:
 
 The result window uses `markdown` filetype, enabling syntax highlighting and
 RenderMarkdown integration for rich rendering of AI responses.
+
+------------------------------------------------------------------------------
+ 5.7 Window Title                                          *chat-window-title*
+
+The **result** window title shows the session title, the token usage and
+the prompt cache hit ratio, each as its own pill. The **prompt** window
+title instead shows the session context, one pill per field, joined by the
+floating window's own top border:
+
+    <provider>  <model>  <reasoning effort>  <cwd>
+    <integration> | <integration>...  <5h quota> | <7d quota>
+
+Provider, model and reasoning effort are separate badges rather than one
+`provider | model` pill: they are three independent switches, so a model
+change repaints only its own pill. Blank pills are skipped, so a session
+without a reasoning effort, without a cwd or without integrations shows fewer
+pills. The session title is left out of the prompt title because it is
+already shown in the result title and both windows are stacked vertically.
+
+The quota pill is the last one, and only for subscription providers that
+publish a usage endpoint (`opencode_go`). It shows the two short allowance
+windows, as percentages of the monthly allowance they are carved out of:
+
+    5h 30% | 7d 50%
+
+`5h` is the rolling five-hour window, `7d` the weekly one. The monthly meter
+is left out: the 5-hour window is 20% and the weekly one 50% of the same
+monthly allowance, so the ceiling is the number already known from the plan
+page while the two slices are what actually stops a request.
+
+The numbers are a snapshot: fetched in the background when the title is
+painted, and again after every finished request (a reply has just spent
+quota, so its meters are stale by definition). A snapshot is reused for a
+minute, so a provider, model or cwd switch does not spawn a request each
+time. Fetching is asynchronous on purpose: a blocking curl in the title
+builder would freeze the editor, so the pill is simply absent until the
+first answer arrives. One failed fetch does not hide the numbers either:
+the last known value stays on screen and the next attempt is a minute
+away.
+
+Providers without a usage endpoint are unaffected: no request is made and
+the title ends at the integration pill.
 
 ==============================================================================
  6. PROVIDERS                                                 *chat-providers*

@@ -444,12 +444,20 @@ function M.on_complete(session_id, jobid)
   -- request (tool-call rounds and continuation chains each get their
   -- own on_complete). Stats must never break the message flow.
   local core = require('chat.sessions.core')
+  local provider = core.get_session_provider(session_id)
   pcall(function()
     require('chat.usage_stats').record(
-      core.get_session_provider(session_id),
+      provider,
       core.get_session_model(session_id),
       usage
     )
+  end)
+  -- A finished request has just spent quota, so the meters shown in the prompt
+  -- window title are stale by definition. `force` skips the TTL but not the
+  -- in-flight guard, and providers without a usage endpoint are a no-op, so
+  -- this stays cheap for everyone else. Best effort, like the accounting above.
+  pcall(function()
+    require('chat.quota').refresh(provider, true)
   end)
   local message = {
     on_complete = true,

@@ -4,6 +4,7 @@ local prompt = require('chat.windows.prompt')
 local sessions = require('chat.sessions')
 local integrations = require('chat.integrations')
 local title_mod = require('chat.windows.title')
+local quota = require('chat.quota')
 
 TestWindowsPrompt = {}
 
@@ -25,11 +26,19 @@ function TestWindowsPrompt:setUp()
   sessions.get_session_reasoning_effort = function() return '' end
   sessions.getcwd = function() return vim.fn.getcwd() end
   integrations.get_integrations = function() return {} end
+  -- Quota is a network read: the title builder must never trigger it, and the
+  -- open/redraw paths that do are stubbed out per test where it matters.
+  self.quota_label = quota.label
+  self.quota_refresh = quota.refresh
+  quota.label = function() return nil end
+  quota.refresh = function() return false end
 
   self.buf = prompt.create_buffer()
 end
 
 function TestWindowsPrompt:tearDown()
+  quota.label = self.quota_label
+  quota.refresh = self.quota_refresh
   prompt.close()
   if vim.api.nvim_buf_is_valid(self.buf) then
     vim.api.nvim_buf_delete(self.buf, { force = true })
@@ -252,6 +261,76 @@ function TestWindowsPrompt:testRedrawTitleKeepsBadges()
   lu.assertEquals(11, #conf.title)
   lu.assertEquals('\238\130\182', conf.title[1][1])
   lu.assertEquals('\238\130\180', conf.title[3][1])
+end
+
+-- Quota pill ----------------------------------------------------------------
+-- The subscription quota meters (5h / 7d) are the last pill, and only for
+-- providers that publish a usage endpoint. The title builder reads a cached
+-- snapshot: `quota.label` is pure, `quota.refresh` is what fetches.
+
+function TestWindowsPrompt:testBuildTitleAppendsQuotaPillLast()
+  sessions.get_session_provider = function() return 'opencode_go' end
+  sessions.getcwd = function() return '' end
+  quota.label = function() return '5h 30% | 7d 50%' end
+  local title = prompt.build_title('sess')
+  lu.assertEquals('opencode_go | gpt | 5h 30% | 7d 50%', title)
+end
+
+function TestWindowsPrompt:testBuildTitleOmitsQuotaPillWhenUnavailable()
+  -- No snapshot yet (or a provider without a usage endpoint): no empty badge.
+  quota.label = function() return nil end
+  local title = prompt.build_title('sess')
+  lu.assertNotStrContains(title, '5h')
+  lu.assertNotStrContains(title, '7d')
+end
+
+function TestWindowsPrompt:testWindowTitleShowsQuotaPill()
+  sessions.get_session_provider = function() return 'opencode_go' end
+  quota.label = function() return '5h 30% | 7d 50%' end
+  prompt.open_window(self.buf, 0, 0, 80, 'sess')
+  local conf = vim.api.nvim_win_get_config(prompt.get_win())
+  local labels = pill_labels_of(conf.title)
+  -- provider, model, cwd, quota: the quota pill is the last one
+  lu.assertEquals('5h 30% | 7d 50%', labels[#labels])
+  lu.assertEquals('opencode_go', labels[1])
+end
+
+function TestWindowsPrompt:testOpenWindowRequestsQuotaSnapshot()
+  local requested = {}
+  quota.refresh = function(provider)
+    table.insert(requested, provider)
+    return false
+  end
+  sessions.get_session_provider = function() return 'opencode_go' end
+  prompt.open_window(self.buf, 0, 0, 40, 'sess')
+  lu.assertEquals({ 'opencode_go' }, requested, 'open_window asks for a snapshot')
+end
+
+function TestWindowsPrompt:testRedrawTitleRequestsQuotaSnapshot()
+  local requested = {}
+  quota.refresh = function(provider)
+    table.insert(requested, provider)
+    return false
+  end
+  sessions.get_session_provider = function() return 'opencode_go' end
+  prompt.open_window(self.buf, 0, 0, 40, 'sess')
+  requested = {}
+  prompt.redraw_title('sess')
+  lu.assertEquals({ 'opencode_go' }, requested, 'redraw_title asks for a snapshot')
+end
+
+function TestWindowsPrompt:testBuildTitleNeverFetchesQuota()
+  -- The builder runs on every redraw; a fetch belongs to the repaint paths,
+  -- never to the builder itself.
+  local called = false
+  quota.refresh = function()
+    called = true
+    return false
+  end
+  sessions.get_session_provider = function() return 'opencode_go' end
+  prompt.build_title('sess')
+  prompt.build_title_chunks('sess')
+  lu.assertFalse(called, 'title builders stay I/O-free')
 end
 
 -- Placeholder ---------------------------------------------------------------

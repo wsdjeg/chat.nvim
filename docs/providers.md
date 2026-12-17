@@ -540,6 +540,7 @@ api_key = {
 - Go documents a client-side profile: send typical coding-agent traffic, identify with a real user agent rather than a generic HTTP-library one, and send a stable `x-opencode-session` per conversation so routing and prompt caching can be optimised. All three are done here
 - Honours `reasoning_effort` under the same catalog gate as `opencode`
 - Keys Go does not cover (no active subscription, or a model outside the plan) return HTTP `403`; usage against the 5-hour / weekly / monthly limits is reported in `opencode.allowance` on each response
+- The 5-hour and weekly meters are also shown as the last pill of the input window title (`5h 30% | 7d 50%`), read from `https://opencode.ai/inference/go/v1/usage` and refreshed in the background; the monthly meter stays out because the two short windows are 20% and 50% of that same monthly allowance. See [Quota Meters](./usage/#quota-meters)
 
 ### 26. BigModel Coding Plan
 

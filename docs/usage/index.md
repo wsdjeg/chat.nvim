@@ -297,11 +297,42 @@ The result window uses `markdown` filetype, enabling syntax highlighting and [Re
 
 Each session has a title displayed in the title bar of the **result** window. Press `<M-t>` in the input window to rename the current session title.
 
-The input window title instead shows the session context, one pill per field, joined by the floating window's own top border: `<provider>`, `<model>`, `<reasoning effort>`, `<cwd>` and `<integration> | <integration>...`.
+The input window title instead shows the session context, one pill per field, joined by the floating window's own top border: `<provider>`, `<model>`, `<reasoning effort>`, `<cwd>`, `<integration> | <integration>...` and — for providers that publish one — the subscription quota meters `<5h> | <7d>`.
 
 Provider, model and reasoning effort are deliberately **separate badges** rather than one `provider | model` pill: they are three independent switches, so a model change repaints only its own pill and the reasoning level gets a badge of its own instead of being squeezed out.
 
 Blank pills are skipped, so a session without a reasoning effort, without a cwd or without integrations shows fewer pills. The session title is intentionally omitted there because both windows are stacked vertically, so repeating it would only waste horizontal space.
+
+### Quota Meters
+
+Subscription providers publish the state of their rolling allowance windows over HTTP. OpenCode Go is one: its usage endpoint answers one meter per limit, and the two short windows are shown as the **last** pill of the input window title:
+
+```
+╭ opencode_go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% | 7d 50% ╮
+```
+
+`5h` is the rolling five-hour window and `7d` the weekly one, each as a
+percentage of the monthly allowance it is carved out of.
+
+- **The monthly meter is left out.** The 5-hour window is 20% and the weekly
+  one 50% of that same allowance, so the ceiling is a number already known
+  from the plan page while the two slices are what actually stops a request.
+- **The numbers are a snapshot.** They are fetched in the background when the
+  title is painted, and again after every finished request (a reply has just
+  spent quota, so its meters are stale by definition). A snapshot is reused
+  for a minute, so a provider / model / cwd switch does not spawn a new
+  request each time.
+- **Fetching never blocks the editor.** The request runs asynchronously; the
+  pill is simply absent until the first answer arrives, and a provider without
+  a usage endpoint contributes no pill at all rather than an empty badge.
+- **One failed fetch does not hide the numbers.** The last known value stays
+  on screen, and the next attempt is a minute away.
+- **The key is only read, never spent.** The first configured api key is used
+  without advancing the rotation cursor, so displaying the quota cannot change
+  which key the next real request picks.
+
+Providers without a usage endpoint are unaffected: no request is made, and the
+title ends at the integration pill.
 
 ---
 
