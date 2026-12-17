@@ -189,7 +189,7 @@ end
 function TestWindowsPrompt:testBuildTitleWithIntegrations()
   integrations.get_integrations = function() return { 'discord', 'lark' } end
   local title = prompt.build_title('sess')
-  lu.assertStrContains(title, 'discord | lark')
+  lu.assertStrContains(title, 'discord · lark')
 end
 
 function TestWindowsPrompt:testBuildTitleFallback()
@@ -230,7 +230,7 @@ function TestWindowsPrompt:testWindowTitleAddsIntegrationsPill()
   local conf = vim.api.nvim_win_get_config(prompt.get_win())
   -- four pills joined by three connectors: 3+1+3+1+3+1+3
   lu.assertEquals(15, #conf.title)
-  lu.assertStrContains(title_text(conf.title), 'discord | lark')
+  lu.assertStrContains(title_text(conf.title), 'discord · lark')
 end
 
 function TestWindowsPrompt:testWindowTitleConnectorUsesTopBorder()
@@ -271,9 +271,9 @@ end
 function TestWindowsPrompt:testBuildTitleAppendsQuotaPillLast()
   sessions.get_session_provider = function() return 'opencode_go' end
   sessions.getcwd = function() return '' end
-  quota.label = function() return '5h 30% | 7d 50%' end
+  quota.label = function() return '5h 30% · 7d 50%' end
   local title = prompt.build_title('sess')
-  lu.assertEquals('opencode_go | gpt | 5h 30% | 7d 50%', title)
+  lu.assertEquals('opencode_go | gpt | 5h 30% · 7d 50%', title)
 end
 
 function TestWindowsPrompt:testBuildTitleOmitsQuotaPillWhenUnavailable()
@@ -286,12 +286,12 @@ end
 
 function TestWindowsPrompt:testWindowTitleShowsQuotaPill()
   sessions.get_session_provider = function() return 'opencode_go' end
-  quota.label = function() return '5h 30% | 7d 50%' end
+  quota.label = function() return '5h 30% · 7d 50%' end
   prompt.open_window(self.buf, 0, 0, 80, 'sess')
   local conf = vim.api.nvim_win_get_config(prompt.get_win())
   local labels = pill_labels_of(conf.title)
   -- provider, model, cwd, quota: the quota pill is the last one
-  lu.assertEquals('5h 30% | 7d 50%', labels[#labels])
+  lu.assertEquals('5h 30% · 7d 50%', labels[#labels])
   lu.assertEquals('opencode_go', labels[1])
 end
 

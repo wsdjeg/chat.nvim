@@ -297,7 +297,9 @@ The result window uses `markdown` filetype, enabling syntax highlighting and [Re
 
 Each session has a title displayed in the title bar of the **result** window. Press `<M-t>` in the input window to rename the current session title.
 
-The input window title instead shows the session context, one pill per field, joined by the floating window's own top border: `<provider>`, `<model>`, `<reasoning effort>`, `<cwd>`, `<integration> | <integration>...` and — for providers that publish one — the subscription quota meters `<5h> | <7d>`.
+The input window title instead shows the session context, one pill per field, joined by the floating window's own top border: `<provider>`, `<model>`, `<reasoning effort>`, `<cwd>`, `<integration> · <integration>...` and — for providers that publish one — the subscription quota meters `<5h> · <7d>`.
+
+Pills that hold several values join them with a middle dot (`·`), never with a pipe: ` | ` is the separator between pills, so a pipe inside one pill would blur the boundary when the title is read as plain text.
 
 Provider, model and reasoning effort are deliberately **separate badges** rather than one `provider | model` pill: they are three independent switches, so a model change repaints only its own pill and the reasoning level gets a badge of its own instead of being squeezed out.
 
@@ -308,7 +310,7 @@ Blank pills are skipped, so a session without a reasoning effort, without a cwd 
 Subscription providers publish the state of their rolling allowance windows over HTTP. Two are read today — **OpenCode Go** and **MiniMax M Plan** — and the two short windows are shown as the **last** pill of the input window title:
 
 ```
-╭ opencode_go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% | 7d 50% ╮
+╭ opencode_go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% · 7d 50% ╮
 ```
 
 `5h` is the rolling five-hour window and `7d` the weekly one, reported as the

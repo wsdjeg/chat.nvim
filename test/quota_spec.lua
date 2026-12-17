@@ -155,7 +155,7 @@ local SPEC = {
 function TestQuota:test_format_reads_the_two_short_windows()
   lu.assertEquals(
     quota.format(SPEC, vim.json.decode(payload(30, 50))),
-    '5h 30% | 7d 50%'
+    '5h 30% · 7d 50%'
   )
 end
 
@@ -177,7 +177,7 @@ function TestQuota:test_format_clamps_percent()
     rolling = { percent = -5 },
     weekly = { percent = 130 },
   } })
-  lu.assertEquals(out, '5h 0% | 7d 100%')
+  lu.assertEquals(out, '5h 0% · 7d 100%')
 end
 
 function TestQuota:test_format_rounds_fractional_percent()
@@ -199,7 +199,7 @@ function TestQuota:test_minimax_reads_both_windows_from_percent_strings()
   -- to be stripped before the label can be built.
   self:fake_system({ code = 0, stdout = minimax_payload('8%', '19%') })
   lu.assertTrue(quota.refresh('minimax_m_plan'))
-  lu.assertEquals(quota.label('minimax_m_plan'), '5h 8% | 7d 19%')
+  lu.assertEquals(quota.label('minimax_m_plan'), '5h 8% · 7d 19%')
 end
 
 function TestQuota:test_minimax_request_uses_the_token_plan_endpoint()
@@ -227,7 +227,7 @@ function TestQuota:test_minimax_prefers_the_general_quota_pool()
   lu.assertEquals(state.calls, 1)
   -- `general` is the text pool this plugin spends; the video pool in the same
   -- list must not hijack the pill.
-  lu.assertEquals(quota.label('minimax_m_plan'), '5h 8% | 7d 19%')
+  lu.assertEquals(quota.label('minimax_m_plan'), '5h 8% · 7d 19%')
 end
 
 function TestQuota:test_minimax_falls_back_to_the_first_pool()
@@ -235,7 +235,7 @@ function TestQuota:test_minimax_falls_back_to_the_first_pool()
     model_name = 'text',
   }) })
   quota.refresh('minimax_m_plan')
-  lu.assertEquals(quota.label('minimax_m_plan'), '5h 4% | 7d 11%')
+  lu.assertEquals(quota.label('minimax_m_plan'), '5h 4% · 7d 11%')
 end
 
 function TestQuota:test_minimax_skips_the_window_that_does_not_apply()
@@ -293,7 +293,7 @@ end
 function TestQuota:test_minimax_and_go_cache_independently()
   self:fake_system({ code = 0, stdout = minimax_payload('8%', '19%') })
   quota.refresh('minimax_m_plan')
-  lu.assertEquals(quota.label('minimax_m_plan'), '5h 8% | 7d 19%')
+  lu.assertEquals(quota.label('minimax_m_plan'), '5h 8% · 7d 19%')
   lu.assertNil(quota.label('opencode_go'), 'one provider does not fill the other')
 end
 
@@ -312,7 +312,7 @@ function TestQuota:test_refresh_fetches_and_stores_label()
   local state = self:fake_system({ code = 0, stdout = payload(30, 50) })
   lu.assertTrue(quota.refresh('opencode_go'))
   lu.assertEquals(state.calls, 1)
-  lu.assertEquals(quota.label('opencode_go'), '5h 30% | 7d 50%')
+  lu.assertEquals(quota.label('opencode_go'), '5h 30% · 7d 50%')
   -- The request carries the Go key and the Go usage endpoint.
   lu.assertStrContains(state.cmds[1], 'opencode.ai/inference/go/v1/usage', false)
   lu.assertStrContains(state.cmds[1], 'Bearer go-test-key', false)
@@ -344,7 +344,7 @@ function TestQuota:test_refresh_respects_ttl()
   self.now = self.now + 30000
   lu.assertFalse(quota.refresh('opencode_go'))
   lu.assertEquals(state.calls, 1)
-  lu.assertEquals(quota.label('opencode_go'), '5h 30% | 7d 50%')
+  lu.assertEquals(quota.label('opencode_go'), '5h 30% · 7d 50%')
 
   -- Once the snapshot is older than the TTL, it is refetched.
   self.now = self.now + 30001
@@ -376,7 +376,7 @@ function TestQuota:test_refresh_guards_against_concurrent_fetch()
   lu.assertEquals(state.calls, 1)
 
   state:respond({ code = 0, stdout = payload(10, 20) })
-  lu.assertEquals(quota.label('opencode_go'), '5h 10% | 7d 20%')
+  lu.assertEquals(quota.label('opencode_go'), '5h 10% · 7d 20%')
   -- The guard is released, so a later refresh is possible again.
   lu.assertTrue(quota.refresh('opencode_go', true))
 end
@@ -384,13 +384,13 @@ end
 function TestQuota:test_refresh_keeps_previous_label_on_failure()
   local state = self:fake_system({ code = 0, stdout = payload(30, 50) })
   quota.refresh('opencode_go')
-  lu.assertEquals(quota.label('opencode_go'), '5h 30% | 7d 50%')
+  lu.assertEquals(quota.label('opencode_go'), '5h 30% · 7d 50%')
 
   -- A single transport hiccup must not make the pill flicker away.
   state = self:fake_system({ code = 7, stdout = '' })
   quota.refresh('opencode_go', true)
   lu.assertEquals(state.calls, 1)
-  lu.assertEquals(quota.label('opencode_go'), '5h 30% | 7d 50%')
+  lu.assertEquals(quota.label('opencode_go'), '5h 30% · 7d 50%')
 end
 
 function TestQuota:test_refresh_tolerates_invalid_json()

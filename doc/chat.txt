@@ -130,7 +130,7 @@ all within one unified environment, using a clean, floating window interface.
 - **Subscription Quota Meters**: For subscription providers that publish a
   usage endpoint (OpenCode Go, MiniMax M Plan), the 5-hour and weekly
   allowance meters are shown as the last pill of the prompt window title
-  (`5h 30% | 7d 50%`), refreshed in the background after every finished
+  (`5h 30% · 7d 50%`), refreshed in the background after every finished
   request
 - **Lightweight Implementation**: Pure Lua with minimal dependencies and
   comprehensive error handling
@@ -1014,7 +1014,7 @@ title instead shows the session context, one pill per field, joined by the
 floating window's own top border:
 
     <provider>  <model>  <reasoning effort>  <cwd>
-    <integration> | <integration>...  <5h quota> | <7d quota>
+    <integration> · <integration>...  <5h quota> · <7d quota>
 
 Provider, model and reasoning effort are separate badges rather than one
 `provider | model` pill: they are three independent switches, so a model
@@ -1027,7 +1027,7 @@ The quota pill is the last one, and only for subscription providers that
 publish a usage endpoint (`opencode_go`, `minimax_m_plan`). It shows the two
 short allowance windows, each as the share of its own allowance already used:
 
-    5h 30% | 7d 50%
+    5h 30% · 7d 50%
 
 `5h` is the rolling five-hour window, `7d` the weekly one.
 

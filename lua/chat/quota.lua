@@ -9,7 +9,11 @@
 -- as percent strings (`"8%"`). Both reduce to the same pill, appended after the
 -- cwd and the integration pills:
 --
---     ╭ opencode_go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% | 7d 50% ╮
+--     ╭ opencode_go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% · 7d 50% ╮
+--
+-- The two windows inside that pill are joined by a middle dot, never by a pipe:
+-- `build_title` joins whole pills with ` | `, so a pipe inside one pill would
+-- read as a pill boundary and make the plain-text title unparseable.
 --
 -- Only the 5-hour and weekly windows are shown. For Go the monthly meter is
 -- deliberately left out: the 5h window is 20% and the weekly one 50% of that
@@ -55,6 +59,18 @@ local function normalize_percent(value)
     percent = 100
   end
   return percent
+end
+
+--- Join the meter labels of one pill.
+---
+--- The separator is a middle dot, matching `chat.usage` and the rest of the
+--- plugin: ` | ` is reserved for joining the pills themselves in
+--- `chat.windows.prompt`, so using it here would blur the pill boundary in the
+--- plain-text title.
+--- @param parts string[] meter labels, e.g. { "5h 30%", "7d 50%" }
+--- @return string label e.g. "5h 30% · 7d 50%"
+local function join_meters(parts)
+  return table.concat(parts, ' · ')
 end
 
 --- Read the MiniMax M Plan / Token Plan answer.
@@ -118,7 +134,7 @@ local function read_token_plan(payload)
   if #parts == 0 then
     return nil
   end
-  return table.concat(parts, ' | ')
+  return join_meters(parts)
 end
 
 --- Endpoints we know how to read, per provider.
@@ -182,7 +198,7 @@ end
 --- degrades to a shorter pill instead of an error or an empty badge.
 --- @param spec table endpoint spec (see ENDPOINTS)
 --- @param payload any decoded JSON
---- @return string|nil label e.g. "5h 30% | 7d 50%", nil when nothing is readable
+--- @return string|nil label e.g. "5h 30% · 7d 50%", nil when nothing is readable
 function M.format(spec, payload)
   if type(payload) ~= 'table' then
     return nil
@@ -209,7 +225,7 @@ function M.format(spec, payload)
   if #parts == 0 then
     return nil
   end
-  return table.concat(parts, ' | ')
+  return join_meters(parts)
 end
 
 --- Cached pill label for a provider, or nil when there is nothing to show.

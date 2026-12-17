@@ -24,6 +24,14 @@ local prompt_win = -1
 local prompt_buf = -1
 local placeholder_ns = vim.api.nvim_create_namespace('chat.nvim.prompt')
 
+-- Separator between the pills of the plain-text title, and separator between
+-- the values inside one pill. They must differ: ` | ` marks a pill boundary
+-- (see `join_labels`), so a pill that contained a pipe would make the
+-- plain-text title unparseable. The middle dot is the value separator the rest
+-- of the plugin already uses (`chat.usage.summary`, the schedule tool).
+local PILL_SEP = ' | '
+local VALUE_SEP = ' · '
+
 --- Pick the placeholder highlight group for the current editor state.
 --- - Insert mode: plain Comment, because CursorLine is not drawn there.
 --- - Normal mode with 'cursorline': dedicated group whose foreground matches
@@ -74,9 +82,14 @@ end
 --   2. `<model>`
 --   3. `<reasoning effort>`
 --   4. `<cwd>`
---   5. `<integration> | <integration>...`
---   6. `<5h quota> | <7d quota>` (only for providers that publish a usage
+--   5. `<integration> · <integration>...`
+--   6. `<5h quota> · <7d quota>` (only for providers that publish a usage
 --      endpoint, see chat.quota)
+--
+-- Pills 5 and 6 hold several values each, joined by a middle dot. They must
+-- not use a pipe: `join_labels` joins the pills themselves with ` | `, so a
+-- pipe inside one pill would read as a pill boundary and the two readings
+-- would be indistinguishable in the plain-text title.
 --
 -- provider, model and reasoning effort used to share a single pill joined by
 -- `|`, which made a model switch repaint the provider text as well and left
@@ -117,7 +130,7 @@ local function pill_labels(session)
   end
   local integration
   if #integration_labels > 0 then
-    integration = ' ' .. table.concat(integration_labels, ' | ') .. ' '
+    integration = ' ' .. table.concat(integration_labels, VALUE_SEP) .. ' '
   end
 
   return provider,
@@ -142,7 +155,7 @@ local function join_labels(...)
       table.insert(parts, vim.trim(label))
     end
   end
-  return table.concat(parts, ' | ')
+  return table.concat(parts, PILL_SEP)
 end
 
 --- Build the plain title text, pills joined by ` | `.
