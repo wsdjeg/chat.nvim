@@ -20,6 +20,7 @@ local ALL_PROVIDERS = {
   'gemini',
   'github',
   'longcat',
+  'minimax',
   'moonshot',
   'ollama',
   'openai',
@@ -50,6 +51,7 @@ local URLS = {
   gemini = ':streamGenerateContent?',
   github = 'https://models.github.ai/inference/v1/chat/completions',
   longcat = 'https://api.longcat.chat/openai/v1/chat/completions',
+  minimax = 'https://api.minimax.cn/v1/chat/completions',
   moonshot = 'https://api.moonshot.cn/v1/chat/completions',
   ollama = '/v1/chat/completions',
   openai = 'https://api.openai.com/v1/chat/completions',
@@ -73,6 +75,7 @@ local STATIC_LIST_PROVIDERS = {
   'bigmodel_coding_plan',
   'deepseek',
   'longcat',
+  'minimax',
   'tencent',
   'volcengine',
   'volcengine_coding_plan',
@@ -274,6 +277,7 @@ function TestProviders:test_openai_compat_auth_headers()
     'cherryin',
     'github',
     'longcat',
+    'minimax',
     'moonshot',
     'openai',
     'opencode',
@@ -697,6 +701,71 @@ end
 function TestProviders:test_volcengine_default_effort_from_config()
   local _, _, body = do_request('volcengine')
   lu.assertEquals(body.reasoning_effort, 'high')
+end
+
+function TestProviders:test_minimax_flags()
+  -- MiniMax M4 / M4-Highspeed / M3.1-Flash only accept `thinking.type =
+  -- 'adaptive'` and reject `disabled`; M3 accepts `adaptive` as well, so the
+  -- single value works for every model in the list. Output ceiling comes from
+  -- the model matrix, with `max_completion_tokens` (the field MiniMax
+  -- recommends for new integrations) rather than the legacy `max_tokens`.
+  local _, j, body = do_request('minimax', nil, 'MiniMax-M4')
+  lu.assertEquals(body.thinking.type, 'adaptive')
+  lu.assertEquals(body.max_completion_tokens, 128000)
+  lu.assertNil(body.max_tokens, 'legacy field not sent alongside the new one')
+  lu.assertEquals(body.stream_options.include_usage, true)
+  local cmd_str = table.concat(j.cmd, ' ')
+  lu.assertStrContains(cmd_str, '-N', false, 'unbuffered streaming')
+  lu.assertStrContains(cmd_str, '--tcp-nodelay', false, 'tcp nodelay')
+  lu.assertStrContains(cmd_str, '--connect-timeout 10', false, 'connect timeout')
+  lu.assertStrContains(cmd_str, '--max-time 300', false, 'max time')
+
+  _, _, body = do_request('minimax', nil, 'DeepSeek-Flash')
+  lu.assertEquals(body.max_completion_tokens, 64000, 'DeepSeek-Flash caps at 64K with thinking on')
+
+  _, _, body = do_request('minimax', nil, 'mystery')
+  lu.assertEquals(body.max_completion_tokens, 4096, 'undocumented model keeps the fallback')
+end
+
+function TestProviders:test_minimax_forwards_reasoning_effort()
+  -- MiniMax takes the thinking depth in `reasoning_effort`
+  -- (low|medium|high|xhigh|max, default max), so the level is forwarded
+  -- verbatim while `thinking.type` keeps its adaptive value.
+  local _, _, body = do_request_with_effort('minimax', 'xhigh')
+  lu.assertEquals(body.reasoning_effort, 'xhigh')
+  lu.assertEquals(body.thinking.type, 'adaptive', 'thinking switch stays adaptive')
+end
+
+function TestProviders:test_minimax_omits_unset_reasoning_effort()
+  -- '' means "no level chosen": the field must be omitted, not sent as an
+  -- empty string, and the model keeps its own default depth (max).
+  local _, _, body = do_request_with_effort('minimax', '')
+  lu.assertNil(body.reasoning_effort, 'no level -> field omitted')
+  lu.assertEquals(body.thinking.type, 'adaptive')
+end
+
+function TestProviders:test_minimax_default_effort_from_config()
+  -- The shipped config default (high) is copied into a new session and
+  -- reaches the request body.
+  local _, _, body = do_request('minimax')
+  lu.assertEquals(body.reasoning_effort, 'high')
+end
+
+function TestProviders:test_minimax_no_api_key()
+  local saved = config.config.api_key.minimax
+  config.config.api_key.minimax = nil
+  tokens.reset()
+  local provider = require('chat.providers.minimax')
+  local jobid = provider.request({
+    session = self.session_id,
+    messages = { { role = 'user', content = 'x' } },
+    on_stdout = function() end,
+    on_stderr = function() end,
+    on_exit = function() end,
+  })
+  lu.assertNil(jobid, 'no key -> no request started')
+  config.config.api_key.minimax = saved
+  tokens.reset()
 end
 
 function TestProviders:test_openai_forwards_effort_to_reasoning_models()
