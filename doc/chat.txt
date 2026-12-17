@@ -128,10 +128,10 @@ all within one unified environment, using a clean, floating window interface.
 - **Token Usage Tracking**: Display real-time token consumption for each
   response
 - **Subscription Quota Meters**: For subscription providers whose module
-  declares a `usage` spec (OpenCode Go, MiniMax M Plan, or your own), the
-  5-hour and weekly allowance meters are shown as the last pill of the
-  prompt window title (`5h 30% · 7d 50%`), refreshed in the background after
-  every finished request
+  declares a `usage` spec (OpenCode Go, MiniMax M Plan, BigModel Coding
+  Plan, or your own), the 5-hour and weekly allowance meters are shown as
+  the last pill of the prompt window title (`5h 30% · 7d 50%`), refreshed
+  in the background after every finished request
 - **Lightweight Implementation**: Pure Lua with minimal dependencies and
   comprehensive error handling
 - **Customizable Configuration**: Flexible setup for API keys, allowed paths,
@@ -1024,17 +1024,18 @@ pills. The session title is left out of the prompt title because it is
 already shown in the result title and both windows are stacked vertically.
 
 The quota pill is the last one, and only for subscription providers whose
-module declares a `usage` spec (`opencode_go`, `minimax_m_plan`). It shows
-the two short allowance windows, each as the share of its own allowance
-already used:
+module declares a `usage` spec (`opencode_go`, `minimax_m_plan`,
+`bigmodel_coding_plan`). It shows the two short allowance windows, each as
+the share of its own allowance already used:
 
     5h 30% · 7d 50%
 
 `5h` is the rolling five-hour window, `7d` the weekly one.
 
-Each provider is read in its own shape, because the two payloads have
-nothing in common: OpenCode Go answers one meter per limit, MiniMax one
-entry per quota pool where the percentage arrives as a string (`"8%"`).
+Each provider is read in its own shape, because the payloads have nothing
+in common: OpenCode Go answers one meter per limit, MiniMax one entry per
+quota pool where the percentage arrives as a string (`"8%"`), BigModel one
+entry per allowance pool told apart by `type` + `unit` + `number`.
 For MiniMax the `general` pool is the text pool this plugin spends, so it
 wins over the video pool in the same list; a window whose status is 3 (not
 applicable, e.g. the 5-hour window on a Scale plan) is dropped instead of
@@ -1042,6 +1043,18 @@ being shown as `0%`; and a non-zero `base_resp.status_code`, which is how an
 invalid or unpermitted key answers, counts as a failed fetch. The
 pay-as-you-go `minimax` provider has no meter at all: its key bills the
 account balance, so the same endpoint answers `1016` / `1003` for it.
+
+For BigModel the two prompt pools are a `TOKENS_LIMIT` with `unit` 3 /
+`number` 5 (five-hour) and `unit` 6 / `number` 1 (weekly), matched on those
+fields and never on their position in `limits`, so an account that is not
+sent a weekly pool gets a one-window pill instead of a borrowed number. The
+`TIME_LIMIT` entry in the same list is the monthly MCP / tool allowance,
+not a token window, so it stays out. The monitor route takes the raw api
+key in `Authorization` - a `Bearer` prefix answers 401 - and a
+`success: false` body, which is how "not a coding plan" answers on HTTP
+200, counts as a failed fetch. Only `bigmodel_coding_plan` declares a
+meter: a standard `bigmodel` key bills the account balance and has no
+coding plan to report.
 
 For OpenCode Go the monthly meter is left out: the 5-hour window is 20% and
 the weekly one 50% of the same monthly allowance, so the ceiling is the
@@ -1075,7 +1088,17 @@ adding a subscription provider touches no shared file):
       -- or a reader for a payload that does not fit that layout, returning
       -- { label, percent } entries
       -- parse = function(payload) ... end,
+      -- and, when the endpoint does not take a bearer token, the headers to
+      -- send instead of the `Authorization: Bearer <key>` default
+      -- headers = function(api_key)
+      --   return { 'Authorization: ' .. api_key }
+      -- end,
     }
+
+`Authorization: Bearer <key>` is the default; a provider whose endpoint
+wants something else declares `headers(api_key)`, as `bigmodel_coding_plan`
+does because its monitor route answers a `Bearer` prefix with 401.
+`Content-Type: application/json` is always sent.
 
 A module without `M.usage` has no meter, and a `parse` that raises yields no
 pill instead of an error in the title builder.

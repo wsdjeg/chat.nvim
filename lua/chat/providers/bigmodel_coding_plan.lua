@@ -18,6 +18,69 @@ local function get_max_tokens(model)
   return model_max_tokens[model] or 4096
 end
 
+--- Read the Coding Plan quota answer into pill meters.
+---
+--- `GET api/monitor/usage/quota/limit` answers one entry per allowance pool
+--- under `data.limits`, each carrying a `type`, a `unit`, a `number` and the
+--- share already used as `percentage`. The windows are told apart by
+--- `type` + `unit` + `number`, never by array index: a pool that is missing
+--- from the list has to disappear from the pill rather than be filled in from
+--- the wrong entry.
+---
+--- `unit` 3 is hours and `unit` 6 is weeks, so a `TOKENS_LIMIT` with
+--- `unit = 3, number = 5` is the rolling five-hour prompt pool and
+--- `unit = 6, number = 1` the weekly one. The `TIME_LIMIT` entry is the
+--- monthly MCP/tool allowance, which is not a token window and stays out.
+---
+--- A business error answers HTTP 200 with `success = false` and a non-200
+--- `code`, so the body has to be checked as well; it counts as a failed fetch
+--- and keeps the previous pill.
+--- @param payload table decoded JSON
+--- @return table[]|nil meters { label, percent } entries
+local function read_coding_plan(payload)
+  if payload.success == false then
+    return nil
+  end
+  local data = payload.data
+  if type(data) ~= 'table' or type(data.limits) ~= 'table' then
+    return nil
+  end
+
+  local meters = {}
+  for _, limit in ipairs(data.limits) do
+    if type(limit) == 'table' and limit.type == 'TOKENS_LIMIT' then
+      local label
+      if limit.unit == 3 and limit.number == 5 then
+        label = '5h'
+      elseif limit.unit == 6 and limit.number == 1 then
+        label = '7d'
+      end
+      if label then
+        table.insert(meters, { label = label, percent = limit.percentage })
+      end
+    end
+  end
+  if #meters == 0 then
+    return nil
+  end
+  return meters
+end
+
+-- Subscription quota meters (see chat.quota). Coding-plan keys are the only
+-- class this route knows: a standard pay-as-you-go `bigmodel` key answers
+-- "no coding plan" for the account, so `bigmodel` declares no `usage` at all.
+--
+-- The monitor route is not the chat endpoint: it authenticates with the raw
+-- api key in `Authorization`, and a `Bearer` prefix makes it answer 401, so
+-- the header is declared here instead of using the bearer default.
+M.usage = {
+  url = 'https://open.bigmodel.cn/api/monitor/usage/quota/limit',
+  headers = function(api_key)
+    return { 'Authorization: ' .. api_key }
+  end,
+  parse = read_coding_plan,
+}
+
 function M.available_models()
   return {
     'glm-5.4',

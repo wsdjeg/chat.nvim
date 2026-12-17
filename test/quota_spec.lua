@@ -57,6 +57,51 @@ local function minimax_payload(interval, weekly, opt)
   })
 end
 
+--- Usage payload shaped like the BigModel `api/monitor/usage/quota/limit`
+--- answer: one entry per allowance pool, told apart by `type`/`unit`/`number`.
+--- @param interval number|nil 5-hour prompt pool used percent
+--- @param weekly number|nil weekly prompt pool used percent
+--- @param opt? table { level, success, code, omit_interval, omit_weekly }
+local function glm_payload(interval, weekly, opt)
+  opt = opt or {}
+  local limits = {}
+  if not opt.omit_interval then
+    table.insert(limits, {
+      type = 'TOKENS_LIMIT',
+      unit = 3,
+      number = 5,
+      percentage = interval or 0,
+      nextResetTime = 1778753640304,
+    })
+  end
+  if not opt.omit_weekly then
+    table.insert(limits, {
+      type = 'TOKENS_LIMIT',
+      unit = 6,
+      number = 1,
+      percentage = weekly or 0,
+      nextResetTime = 1781345721976,
+    })
+  end
+  -- The monthly MCP / tool allowance arrives in the same list.
+  table.insert(limits, {
+    type = 'TIME_LIMIT',
+    unit = 5,
+    number = 1,
+    usage = 100,
+    currentValue = 12,
+    remaining = 88,
+    percentage = 12,
+    usageDetails = { { modelCode = 'search-prime', usage = 12 } },
+  })
+  return vim.json.encode({
+    code = opt.code or 200,
+    msg = opt.success == false and 'not a coding plan' or '操作成功',
+    data = { limits = limits, level = opt.level or 'pro' },
+    success = opt.success ~= false,
+  })
+end
+
 --- Let every queued `vim.schedule` callback run.
 ---
 --- A successful fetch schedules a repaint, so callbacks pile up from one test
@@ -87,11 +132,13 @@ function TestQuota:setUp()
   self.saved_ttl = quota.TTL
   self.saved_go_key = config.config.api_key.opencode_go
   self.saved_minimax_key = config.config.api_key.minimax_m_plan
+  self.saved_glm_key = config.config.api_key.bigmodel_coding_plan
   quota._clock = function()
     return self.now
   end
   config.config.api_key.opencode_go = 'go-test-key'
   config.config.api_key.minimax_m_plan = 'mm-test-key'
+  config.config.api_key.bigmodel_coding_plan = 'glm-test-key'
   quota.reset()
 end
 
@@ -100,6 +147,7 @@ function TestQuota:tearDown()
   quota.TTL = self.saved_ttl
   config.config.api_key.opencode_go = self.saved_go_key
   config.config.api_key.minimax_m_plan = self.saved_minimax_key
+  config.config.api_key.bigmodel_coding_plan = self.saved_glm_key
   for _, name in ipairs(INJECTED) do
     package.loaded['chat.providers.' .. name] = nil
     package.preload['chat.providers.' .. name] = nil
@@ -155,12 +203,19 @@ function TestQuota:test_supported_for_minimax_m_plan()
   lu.assertTrue(quota.supported('minimax_m_plan'))
 end
 
+function TestQuota:test_supported_for_bigmodel_coding_plan()
+  lu.assertTrue(quota.supported('bigmodel_coding_plan'))
+end
+
 function TestQuota:test_unsupported_for_providers_without_usage_endpoint()
   lu.assertFalse(quota.supported('openai'))
   lu.assertFalse(quota.supported('opencode'))
   -- The pay-as-you-go MiniMax key class bills the account balance and has no
   -- allowance to report, so it stays out.
   lu.assertFalse(quota.supported('minimax'))
+  -- Likewise for BigModel: the standard key bills the account balance and the
+  -- monitor route answers "no coding plan" for it.
+  lu.assertFalse(quota.supported('bigmodel'))
   lu.assertFalse(quota.supported(''))
   lu.assertFalse(quota.supported(nil))
 end
@@ -216,13 +271,62 @@ function TestQuota:test_refresh_uses_the_url_the_provider_declares()
 end
 
 function TestQuota:test_built_in_subscription_providers_declare_usage()
-  for _, name in ipairs({ 'opencode_go', 'minimax_m_plan' }) do
+  for _, name in ipairs({ 'opencode_go', 'minimax_m_plan', 'bigmodel_coding_plan' }) do
     local mod = require('chat.providers.' .. name)
     lu.assertNotNil(mod.usage, name .. ' declares a usage spec')
     lu.assertStrContains(mod.usage.url, 'https://', false)
   end
-  -- The pay-as-you-go MiniMax key bills the account balance: no meter.
+  -- The pay-as-you-go keys bill the account balance: no meter.
   lu.assertNil(require('chat.providers.minimax').usage)
+  lu.assertNil(require('chat.providers.bigmodel').usage)
+end
+
+-- header declaration ---------------------------------------------------------
+--
+-- Bearer is the default, but an endpoint that rejects the prefix can declare
+-- its own headers. BigModel's monitor route answers a `Bearer` key with 401.
+
+function TestQuota:test_refresh_sends_bearer_by_default()
+  local state = self:fake_system({ code = 0, stdout = payload(30, 50) })
+  quota.refresh('opencode_go')
+  lu.assertStrContains(state.cmds[1], 'Authorization: Bearer go-test-key', false)
+end
+
+function TestQuota:test_declared_headers_replace_the_bearer_default()
+  local name = register_provider('quota_fake', {
+    usage = {
+      url = 'https://example.com/usage',
+      headers = function(api_key)
+        return { 'Authorization: ' .. api_key, 'X-Trace: 1' }
+      end,
+      meters = { { key = 'rolling', label = '5h' } },
+    },
+  })
+  config.config.api_key[name] = 'fake-key'
+  local state = self:fake_system({ code = 0, stdout = payload(30, 50) })
+  lu.assertTrue(quota.refresh(name))
+  lu.assertStrContains(state.cmds[1], 'Authorization: fake-key', false)
+  lu.assertStrContains(state.cmds[1], 'X-Trace: 1', false)
+  lu.assertNotStrContains(state.cmds[1], 'Bearer', false)
+  -- The JSON content type is always sent, not something a provider repeats.
+  lu.assertStrContains(state.cmds[1], 'Content-Type: application/json', false)
+end
+
+function TestQuota:test_header_declaration_that_raises_does_not_break_refresh()
+  local name = register_provider('quota_fake', {
+    usage = {
+      url = 'https://example.com/usage',
+      headers = function()
+        error('unexpected')
+      end,
+      meters = { { key = 'rolling', label = '5h' } },
+    },
+  })
+  config.config.api_key[name] = 'fake-key'
+  local state = self:fake_system({ code = 0, stdout = payload(30, 50) })
+  lu.assertTrue(quota.refresh(name))
+  lu.assertEquals(state.calls, 1)
+  lu.assertEquals(quota.label(name), '5h 30%')
 end
 
 -- format ---------------------------------------------------------------------
@@ -436,6 +540,79 @@ function TestQuota:test_minimax_and_go_cache_independently()
   quota.refresh('minimax_m_plan')
   lu.assertEquals(quota.label('minimax_m_plan'), '5h 8% · 7d 19%')
   lu.assertNil(quota.label('opencode_go'), 'one provider does not fill the other')
+end
+
+-- BigModel Coding Plan parsing -----------------------------------------------
+--
+-- The GLM monitor route answers one entry per allowance pool and tells the
+-- windows apart by `type` + `unit` + `number`, so nothing may be read by
+-- array index.
+
+function TestQuota:test_glm_reads_both_windows_by_type_unit_and_number()
+  self:fake_system({ code = 0, stdout = glm_payload(22, 41) })
+  lu.assertTrue(quota.refresh('bigmodel_coding_plan'))
+  lu.assertEquals(quota.label('bigmodel_coding_plan'), '5h 22% · 7d 41%')
+end
+
+function TestQuota:test_glm_request_uses_the_monitor_endpoint_and_raw_key()
+  -- The monitor route is not the chat endpoint: it authenticates with the raw
+  -- api key and answers a `Bearer` prefix with 401.
+  local state = self:fake_system({ code = 0, stdout = glm_payload(22, 41) })
+  quota.refresh('bigmodel_coding_plan')
+  lu.assertStrContains(
+    state.cmds[1],
+    'open.bigmodel.cn/api/monitor/usage/quota/limit',
+    false
+  )
+  lu.assertStrContains(state.cmds[1], 'Authorization: glm-test-key', false)
+  lu.assertNotStrContains(state.cmds[1], 'Bearer', false)
+end
+
+function TestQuota:test_glm_ignores_the_mcp_tool_allowance()
+  -- `TIME_LIMIT` is the monthly MCP / tool pool, not a token window: it must
+  -- not show up in the pill even though it sits in the same `limits` list.
+  self:fake_system({ code = 0, stdout = glm_payload(22, 41) })
+  quota.refresh('bigmodel_coding_plan')
+  lu.assertNotStrContains(quota.label('bigmodel_coding_plan'), '12', false)
+end
+
+function TestQuota:test_glm_drops_the_window_missing_from_the_list()
+  -- Some accounts get no weekly pool. The missing window has to disappear
+  -- instead of being filled in from the neighbouring entry.
+  self:fake_system({ code = 0, stdout = glm_payload(22, nil, { omit_weekly = true }) })
+  quota.refresh('bigmodel_coding_plan')
+  lu.assertEquals(quota.label('bigmodel_coding_plan'), '5h 22%')
+end
+
+function TestQuota:test_glm_nil_when_no_token_window_is_listed()
+  self:fake_system({
+    code = 0,
+    stdout = glm_payload(22, 41, { omit_interval = true, omit_weekly = true }),
+  })
+  quota.refresh('bigmodel_coding_plan')
+  lu.assertNil(quota.label('bigmodel_coding_plan'))
+end
+
+function TestQuota:test_glm_business_error_yields_no_pill()
+  -- "Not a coding plan" answers HTTP 200 with `success = false`, so the body
+  -- has to be checked and not just the curl exit code.
+  self:fake_system({ code = 0, stdout = glm_payload(22, 41, { success = false, code = 401 }) })
+  quota.refresh('bigmodel_coding_plan')
+  lu.assertNil(quota.label('bigmodel_coding_plan'))
+end
+
+function TestQuota:test_glm_tolerates_payload_without_limits()
+  self:fake_system({ code = 0, stdout = vim.json.encode({ code = 200, success = true }) })
+  quota.refresh('bigmodel_coding_plan')
+  lu.assertNil(quota.label('bigmodel_coding_plan'))
+end
+
+function TestQuota:test_glm_is_noop_without_api_key()
+  config.config.api_key.bigmodel_coding_plan = nil
+  local state = self:fake_system({ code = 0, stdout = glm_payload(22, 41) })
+  lu.assertFalse(quota.refresh('bigmodel_coding_plan'))
+  lu.assertEquals(state.calls, 0)
+  lu.assertNil(quota.label('bigmodel_coding_plan'))
 end
 
 -- label / refresh ------------------------------------------------------------

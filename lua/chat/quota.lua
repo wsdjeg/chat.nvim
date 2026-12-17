@@ -13,6 +13,9 @@
 --       meters = { { key = 'rolling', label = '5h' }, ... },
 --       -- or a reader returning the same list of { label, percent } entries
 --       parse = function(payload) ... end,
+--       -- and, when the endpoint does not take a bearer token, the headers
+--       -- to send instead of the `Authorization: Bearer <key>` default
+--       headers = function(api_key) return { ... } end,
 --     }
 --
 -- and this module owns only the rhythm around it: when to fetch, how long a
@@ -160,6 +163,35 @@ local function provider_spec(provider)
   return spec
 end
 
+--- Request headers for a usage endpoint.
+---
+--- Bearer is the default because it is what most subscription endpoints take.
+--- A provider whose endpoint wants something else - BigModel's monitor route
+--- answers a `Bearer` prefix with 401 and expects the raw key - declares
+--- `usage.headers(api_key)` and gets exactly what it returns. A declaration
+--- that raises leaves the request unauthenticated rather than crashing the
+--- title rebuild; the endpoint's 401 then counts as a failed fetch, which
+--- keeps the last known pill.
+--- @param spec table usage spec (see provider_spec)
+--- @param api_key string
+--- @return string[] headers
+local function build_headers(spec, api_key)
+  local headers = { 'Content-Type: application/json' }
+  if type(spec.headers) == 'function' then
+    local ok, declared = pcall(spec.headers, api_key)
+    if ok and type(declared) == 'table' then
+      for _, header in ipairs(declared) do
+        if type(header) == 'string' then
+          table.insert(headers, header)
+        end
+      end
+    end
+  else
+    table.insert(headers, 'Authorization: Bearer ' .. api_key)
+  end
+  return headers
+end
+
 --- Milliseconds a fetched snapshot is reused before another request is made.
 ---
 --- The meters move slowly (a 5-hour and a weekly window), so a minute of
@@ -285,10 +317,7 @@ function M.refresh(provider, force)
     show_error = true,
     connect_timeout = 10,
     max_time = 30,
-    headers = {
-      'Content-Type: application/json',
-      'Authorization: Bearer ' .. api_key,
-    },
+    headers = build_headers(spec, api_key),
   })
   if not ok then
     return false

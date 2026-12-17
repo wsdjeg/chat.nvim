@@ -307,7 +307,7 @@ Blank pills are skipped, so a session without a reasoning effort, without a cwd 
 
 ### Quota Meters
 
-Subscription providers publish the state of their rolling allowance windows over HTTP. Two are read today — **OpenCode Go** and **MiniMax M Plan** — and the two short windows are shown as the **last** pill of the input window title:
+Subscription providers publish the state of their rolling allowance windows over HTTP. Three are read today — **OpenCode Go**, **MiniMax M Plan** and **BigModel Coding Plan** — and the two short windows are shown as the **last** pill of the input window title:
 
 ```
 ╭ opencode_go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% · 7d 50% ╮
@@ -320,9 +320,12 @@ share of that window's own allowance already used.
   per limit (`GET https://opencode.ai/inference/go/v1/usage`, a numeric
   `percent` per meter); MiniMax M Plan answers one entry per quota pool
   (`GET https://api.minimax.cn/backend/account/token_plan/remains_percent`,
-  where the percent arrives as the string `"8%"`). Because the shapes are
-  unrelated, each provider carries its own reader instead of sharing one
-  field layout.
+  where the percent arrives as the string `"8%"`); BigModel Coding Plan
+  answers one entry per allowance pool
+  (`GET https://open.bigmodel.cn/api/monitor/usage/quota/limit`), where the
+  windows are told apart by `type` + `unit` + `number` rather than by key
+  name. Because the shapes are unrelated, each provider carries its own
+  reader instead of sharing one field layout.
 - **The declaration lives in the provider module.** A provider with a meter
   exports an `M.usage` table carrying its `url` plus either `meters` (one
   entry per meter found under `payload.usage[<key>].percent`) or a
@@ -331,20 +334,35 @@ share of that window's own allowance already used.
   and discovers providers by that field, so adding a subscription provider
   touches no shared file and no provider list has to be kept in sync. A
   module without `M.usage` contributes no pill, and a `parse` that raises
-  yields no pill instead of an error in the title builder.
+  yields no pill instead of an error in the title builder. `Authorization:
+  Bearer <key>` is the default header; a provider whose endpoint wants
+  something else declares `headers(api_key)`, as `bigmodel_coding_plan` does
+  because its monitor route answers a `Bearer` prefix with `401`.
 - **MiniMax reports two windows per pool.** The `general` pool is the text
   pool this plugin spends, so it wins over the video pool that appears in the
   same `model_remains` list. A window whose status is `3` (not applicable — a
   Scale plan has no 5-hour window) is dropped from the pill rather than shown
   as `0%`, and a non-zero `base_resp.status_code` (an invalid key, or one
   without permission) counts as a failed fetch so the last known numbers stay.
+- **BigModel reports one entry per allowance pool.** The two prompt pools are
+  a `TOKENS_LIMIT` with `unit` 3 / `number` 5 (five-hour) and `unit` 6 /
+  `number` 1 (weekly), matched on those fields rather than on their position
+  in `limits`, so an account that is not sent a weekly pool gets a one-window
+  pill instead of a borrowed number. The `TIME_LIMIT` entry in the same list
+  is the monthly MCP / tool allowance — not a token window — and stays out.
+  This route takes the raw api key in `Authorization`, and a `success: false`
+  body (how "not a coding plan" answers, on HTTP 200) counts as a failed
+  fetch so the previous numbers stay.
 - **The monthly meter is left out.** For OpenCode Go the 5-hour window is 20%
   and the weekly one 50% of a single monthly allowance, so the ceiling is a
   number already known from the plan page while the two slices are what
   actually stops a request. MiniMax publishes no monthly window at all.
 - **A pay-as-you-go key has nothing to report.** The `minimax` provider bills
   the account balance, so only `minimax_m_plan` has a meter; the same endpoint
-  answers `1016` / `1003` for a pay-as-you-go key and no pill appears.
+  answers `1016` / `1003` for a pay-as-you-go key and no pill appears. The
+  same split applies on BigModel: only `bigmodel_coding_plan` declares a
+  meter, and a standard `bigmodel` key has no coding plan for the monitor
+  route to report.
 - **The numbers are a snapshot.** They are fetched in the background when the
   title is painted, and again after every finished request (a reply has just
   spent quota, so its meters are stale by definition). A snapshot is reused

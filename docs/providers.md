@@ -572,6 +572,7 @@ api_key = {
 - `thinking.type` is always `enabled`: GLM-5.3 / GLM-5.4 reject `disabled` outright, so the depth is chosen through `reasoning_effort` instead
 - Honours `reasoning_effort`: the session's level (config `reasoning_effort`, default `high`, changed per session with `/reasoning`) is forwarded as-is. The plan accepts `low`, `high` and `max`, and any unset or unknown value falls back to the model's own default depth (`max`). `''` omits the field entirely
 - Supports streaming, tool calls and streaming tool-call arguments (`tool_stream = true`)
+- The 5-hour and weekly meters are also shown as the last pill of the input window title (`5h 22% · 7d 41%`), read from `https://open.bigmodel.cn/api/monitor/usage/quota/limit` and refreshed in the background. The windows are told apart by `type` + `unit` + `number` (`TOKENS_LIMIT` with `unit` 3 / `number` 5 is the five-hour pool, `unit` 6 / `number` 1 the weekly one), so a pool missing from the list drops out of the pill instead of being filled in from its neighbour; the `TIME_LIMIT` MCP/tool allowance in the same list is not a token window and stays out. This route takes the **raw** api key in `Authorization` — a `Bearer` prefix answers `401` — and a `success: false` body counts as a failed fetch. See [Quota Meters](./usage/#quota-meters)
 
 ### 27. MiniMax
 
@@ -839,10 +840,13 @@ M.usage = {
   -- ... or a reader for a payload that does not fit that layout, returning
   -- { label, percent } entries
   -- parse = function(payload) ... end,
+  -- ... and, when the endpoint does not take a bearer token, the headers to
+  -- send instead of the `Authorization: Bearer <key>` default
+  -- headers = function(api_key) return { 'Authorization: ' .. api_key } end,
 }
 ```
 
-The URL is fetched in the background with the first configured api key (peeked, never consumed from the rotation), cached for a minute, and repainted once the answer arrives. A provider without `usage` contributes no pill, and a `parse` that raises yields no pill instead of an error in the title builder.
+The URL is fetched in the background with the first configured api key (peeked, never consumed from the rotation), cached for a minute, and repainted once the answer arrives. `Authorization: Bearer <key>` is the default; declare `headers(api_key)` for an endpoint that wants something else, as `bigmodel_coding_plan` does — its monitor route answers a `Bearer` prefix with `401`. `Content-Type: application/json` is always sent. A provider without `usage` contributes no pill, and a `parse` that raises yields no pill instead of an error in the title builder.
 
 ### Using Custom Provider
 
