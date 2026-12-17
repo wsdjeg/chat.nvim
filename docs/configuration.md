@@ -31,7 +31,7 @@ chat.nvim provides flexible configuration options through the `require('chat').s
 | `border`          | string             | `'rounded'`                                                     | Window border style, supports all Neovim border options                    |
 | `provider`        | string             | `'deepseek'`                                                    | Default AI provider                                                        |
 | `model`           | string             | `'deepseek-v4-flash'`                                          | Default AI model                                                           |
-| `reasoning_effort`| string             | `'high'`                                                        | Reasoning effort copied into new sessions (`''` = provider default). Stored verbatim and rendered as its own pill in the input window title; change it per session with `/reasoning`. Each provider decides what to do with it: `volcengine_coding_plan`, `volcengine` and `deepseek` forward it as `reasoning_effort`, `openai` forwards it only for reasoning models (`o`-series / `gpt-5`, where the field exists), others ignore it for now |
+| `reasoning_effort`| string             | `'high'`                                                        | Reasoning effort copied into new sessions (`''` = provider default). Stored verbatim and rendered as its own pill in the input window title; change it per session with `/reasoning`. Each provider decides what to do with it: `volcengine_coding_plan`, `volcengine`, `bigmodel_coding_plan` and `deepseek` forward it as `reasoning_effort`, `openai` forwards it only for reasoning models (`o`-series / `gpt-5`, where the field exists), others ignore it for now |
 | `strftime`        | string             | `'%m-%d %H:%M:%S'`                                              | Time display format                                                        |
 | `names`            | table              | `{bot = 'Bot', user = 'You'}`                                   | Display names for the AI and user, shown before the colon in the chat window and on role badges in the HTML preview |
 | `icons`            | table              | see [Icons](#icons)                                             | Glyphs of the terminal UI (role badges, tool / status lines, cache pill). Must be single characters |
@@ -417,6 +417,7 @@ api_key = {
   tencent = 'xxxxxxxx-xxxx-xxxx',      -- Tencent Hunyuan
   baidu = 'xxxxxxxx-xxxx-xxxx',        -- Baidu Qianfan
   bigmodel = 'xxxxxxxx-xxxx-xxxx',     -- BigModel AI (Zhipu)
+  bigmodel_coding_plan = 'xxxxxxxx-xxxx-xxxx',  -- BigModel Coding Plan (GLM Coding Plan)
   volcengine = 'xxxxxxxx-xxxx-xxxx',   -- Volcengine AI (Doubao)
   volcengine_coding_plan = 'uuid-xxxxxxxx',  -- Volcengine Coding Plan (or a list of keys)
   xiaomi = 'xxxxxxxx-xxxx-xxxx',       -- Xiaomi MiMo

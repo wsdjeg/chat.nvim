@@ -143,7 +143,7 @@ Literal numbers rot silently. Grep the old number before writing the new one, an
 
 | Count | Locations |
 | --- | --- |
-| providers (25) | `README.md` ("N AI Providers"), `docs/index.md` (hero + card), `docs/providers.md` ("N built-in providers" + sections), `doc/chat.txt` (features + `*chat-built-in-providers*`) |
+| providers (26) | `README.md` ("N AI Providers"), `docs/index.md` (hero + card), `docs/providers.md` ("N built-in providers" + sections), `doc/chat.txt` (features + `*chat-built-in-providers*`) |
 | tools (49) | `README.md` ("N Built-in Tools" + "N built-in tools let AI assistants..."), `docs/index.md` (hero + card + "N local tools"), `docs/tools/index.md` ("list of N built-in tools"), `docs/usage/index.md` (twice), `doc/chat.txt` (`chat-features`, keep `N+` truthful) |
 | IM platforms (7) | `docs/index.md` (hero), `README.md` (IM bullet list), `doc/chat.txt` (`chat-features` IM bullet) |
 

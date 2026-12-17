@@ -37,7 +37,7 @@ unified environment.
 
 ## ✨ Features
 
-- **🤖 25 AI Providers** - DeepSeek, OpenAI, Anthropic, GitHub Models, Gemini, Ollama, Baidu, Xiaomi, Alibaba Cloud, Moonshot, Tencent, OpenRouter, SiliconFlow, OpenCode, and more
+- **🤖 26 AI Providers** - DeepSeek, OpenAI, Anthropic, GitHub Models, Gemini, Ollama, Baidu, Xiaomi, Alibaba Cloud, Moonshot, Tencent, OpenRouter, SiliconFlow, OpenCode, and more
 - **🧠 Three-Tier Memory** - Working, daily, and long-term memory with automatic extraction and priority-based retrieval
 - **🛠️ 49 Built-in Tools** - File operations, Git integration, web search and fetch, email, scheduling, user profiles
 - **🧩 Slash Commands** - Built-in skills (`/model`, `/provider`, `/cwd`, `/pin`, `/title`, `/retry`, `/help`, ...) plus your own via `register_skill()`

@@ -33,7 +33,7 @@ Most AI services use OpenAI-compatible APIs, so the default protocol is `openai`
 
 ## Built-in Providers
 
-chat.nvim comes with 25 built-in providers:
+chat.nvim comes with 26 built-in providers:
 
 ### 1. DeepSeek
 
@@ -525,6 +525,37 @@ api_key = {
 - Go documents a client-side profile: send typical coding-agent traffic, identify with a real user agent rather than a generic HTTP-library one, and send a stable `x-opencode-session` per conversation so routing and prompt caching can be optimised. All three are done here
 - Honours `reasoning_effort` under the same catalog gate as `opencode`
 - Keys Go does not cover (no active subscription, or a model outside the plan) return HTTP `403`; usage against the 5-hour / weekly / monthly limits is reported in `opencode.allowance` on each response
+
+### 26. BigModel Coding Plan
+
+[BigModel Coding Plan](https://bigmodel.cn/glm-coding) - GLM Coding Plan subscription endpoint (`open.bigmodel.cn/api/coding/paas/v4`)
+
+```lua
+provider = 'bigmodel_coding_plan'
+model = 'glm-5.4'
+```
+
+**Available Models:**
+
+- `glm-5.4` - Flagship model, 1M context, 128K output
+- `glm-5.3` - Previous flagship, 1M context, 128K output
+- `glm-5.3-flash` - Fast multimodal model, 1M context, 128K output
+
+**Configuration:**
+
+```lua
+api_key = {
+  bigmodel_coding_plan = 'xxxxxxxx-xxxx-xxxx',  -- or a list of keys for rotation
+}
+```
+
+**Notes:**
+
+- The coding-plan endpoint is **not** the standard one. `bigmodel` uses `open.bigmodel.cn/api/paas/v4`, which bills your account balance; the coding plan must go through `open.bigmodel.cn/api/coding/paas/v4` or the subscription quota is not used
+- Coding-plan keys are a separate class from standard API keys on the BigModel console, so this provider has its own `api_key` field — a standard `bigmodel` key does not spend coding-plan quota and vice versa
+- `thinking.type` is always `enabled`: GLM-5.3 / GLM-5.4 reject `disabled` outright, so the depth is chosen through `reasoning_effort` instead
+- Honours `reasoning_effort`: the session's level (config `reasoning_effort`, default `high`, changed per session with `/reasoning`) is forwarded as-is. The plan accepts `low`, `high` and `max`, and any unset or unknown value falls back to the model's own default depth (`max`). `''` omits the field entirely
+- Supports streaming, tool calls and streaming tool-call arguments (`tool_stream = true`)
 
 ---
 

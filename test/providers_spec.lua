@@ -15,6 +15,7 @@ local ALL_PROVIDERS = {
   'anthropic',
   'baidu',
   'bigmodel',
+  'bigmodel_coding_plan',
   'cherryin',
   'gemini',
   'github',
@@ -44,6 +45,7 @@ local URLS = {
   anthropic = 'https://api.anthropic.com/v1/messages',
   baidu = 'https://qianfan.baidubce.com/v2/chat/completions',
   bigmodel = 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+  bigmodel_coding_plan = 'https://open.bigmodel.cn/api/coding/paas/v4/chat/completions',
   cherryin = 'https://open.cherryin.ai/v1/chat/completions',
   gemini = ':streamGenerateContent?',
   github = 'https://models.github.ai/inference/v1/chat/completions',
@@ -68,6 +70,7 @@ local URLS = {
 local STATIC_LIST_PROVIDERS = {
   'anthropic',
   'bigmodel',
+  'bigmodel_coding_plan',
   'deepseek',
   'longcat',
   'tencent',
@@ -267,6 +270,7 @@ function TestProviders:test_openai_compat_auth_headers()
     'aliyuncs',
     'baidu',
     'bigmodel',
+    'bigmodel_coding_plan',
     'cherryin',
     'github',
     'longcat',
@@ -597,6 +601,63 @@ function TestProviders:test_volcengine_coding_plan_default_effort_from_config()
   lu.assertEquals(body.reasoning_effort, 'high')
 end
 
+function TestProviders:test_bigmodel_coding_plan_flags()
+  local _, j, body = do_request('bigmodel_coding_plan', nil, 'glm-5.4')
+  lu.assertEquals(body.max_tokens, 128000)
+  lu.assertEquals(body.tool_stream, true)
+  lu.assertEquals(body.stream_options.include_usage, true)
+  lu.assertEquals(body.thinking.type, 'enabled')
+  local cmd_str = table.concat(j.cmd, ' ')
+  lu.assertStrContains(cmd_str, '-N', false, 'unbuffered streaming')
+  lu.assertStrContains(cmd_str, '--tcp-nodelay', false, 'tcp nodelay')
+
+  _, _, body = do_request('bigmodel_coding_plan', nil, 'mystery')
+  lu.assertEquals(body.max_tokens, 4096)
+end
+
+function TestProviders:test_bigmodel_coding_plan_forwards_reasoning_effort()
+  -- GLM-5.3 / GLM-5.4 take the thinking depth in `reasoning_effort`
+  -- (low|high|max, default max) and reject `thinking.type = 'disabled'`, so
+  -- the level is forwarded verbatim while the switch stays on.
+  local _, _, body = do_request_with_effort('bigmodel_coding_plan', 'max')
+  lu.assertEquals(body.reasoning_effort, 'max')
+  lu.assertEquals(body.thinking.type, 'enabled', 'thinking switch stays on')
+end
+
+function TestProviders:test_bigmodel_coding_plan_omits_unset_reasoning_effort()
+  -- '' means "no level chosen": the field must be omitted, not sent as an
+  -- empty string, and the model keeps its own default depth (max).
+  local _, _, body = do_request_with_effort('bigmodel_coding_plan', '')
+  lu.assertNil(body.reasoning_effort, 'no level -> field omitted')
+  lu.assertEquals(body.thinking.type, 'enabled')
+end
+
+function TestProviders:test_bigmodel_coding_plan_default_effort_from_config()
+  -- The shipped config default (high) is copied into a new session and
+  -- reaches the request body.
+  local _, _, body = do_request('bigmodel_coding_plan')
+  lu.assertEquals(body.reasoning_effort, 'high')
+end
+
+function TestProviders:test_bigmodel_coding_plan_separate_api_key()
+  -- Coding-plan keys are a separate class from standard BigModel API keys,
+  -- so one must never be used for the other.
+  local saved_plan = config.config.api_key.bigmodel_coding_plan
+  config.config.api_key.bigmodel_coding_plan = nil
+  tokens.reset()
+  local provider = require('chat.providers.bigmodel_coding_plan')
+  local jobid = provider.request({
+    session = self.session_id,
+    messages = { { role = 'user', content = 'x' } },
+    on_stdout = function() end,
+    on_stderr = function() end,
+    on_exit = function() end,
+  })
+  lu.assertNil(jobid, 'no coding-plan key -> no request started')
+  config.config.api_key.bigmodel_coding_plan = saved_plan
+  tokens.reset()
+end
+
 function TestProviders:test_volcengine_forwards_reasoning_effort()
   -- Same Ark Chat API as the coding plan, so the level is forwarded verbatim.
   local _, _, body = do_request_with_effort('volcengine', 'xhigh')
@@ -816,6 +877,7 @@ end
 
 function TestProviders:test_thinking_type_providers()
   for _, mod in ipairs({
+    'bigmodel_coding_plan',
     'cherryin',
     'deepseek',
     'moonshot',
