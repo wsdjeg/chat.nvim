@@ -76,7 +76,7 @@ function M.nudge_if_dirty(session_id)
   sessions.reset_retry_count(session_id)
   require('chat.sessions.failover').reset(session_id)
   local protocol = require('chat.protocol')
-  local jobid = protocol.request({
+  local jobid, err = protocol.request({
     session = session_id,
     messages = sessions.get_request_messages(session_id),
   })
@@ -85,9 +85,13 @@ function M.nudge_if_dirty(session_id)
     if session_id == require('chat.windows').current_session() then
       require('chat.spinners').start()
     end
-  else
-    log.error('nudge: failed to start request')
+    return
   end
+
+  -- The nudge message is already in the history, so the turn would end in
+  -- silence: say why the request never started (e.g. no api key).
+  log.error('nudge: failed to start request: ' .. tostring(err))
+  require('chat.sessions.errors').append(session_id, err)
 end
 
 return M

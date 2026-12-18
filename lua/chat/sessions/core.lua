@@ -635,7 +635,7 @@ function M.retry(session_id)
   require('chat.sessions.failover').reset(session_id)
 
   local protocol = require('chat.protocol')
-  local jobid = protocol.request({
+  local jobid, err = protocol.request({
     session = session_id,
     messages = messages,
   })
@@ -645,9 +645,14 @@ function M.retry(session_id)
     if session_id == windows.current_session() then
       require('chat.spinners').start()
     end
+    return jobid
   end
 
-  return jobid
+  -- Nothing started: say why instead of returning a bare nil, which callers
+  -- (the /retry skill, POST /session/:id/retry) can only report as "failed".
+  log.error('retry: failed to start request: ' .. tostring(err))
+  require('chat.sessions.errors').append(session_id, err)
+  return nil
 end
 
 return M

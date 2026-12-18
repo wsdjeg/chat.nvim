@@ -99,7 +99,7 @@ function M.schedule_retry(session_id)
     -- Re-send the request with current messages
     local messages = sessions.get_request_messages(session_id)
     local protocol = require('chat.protocol')
-    local jobid = protocol.request({
+    local jobid, err = protocol.request({
       session = session_id,
       messages = messages,
     })
@@ -109,13 +109,17 @@ function M.schedule_retry(session_id)
         'Auto-retry %d/%d started, jobid: %d',
         count, max_retries, jobid
       ))
-    else
-      log.error('Auto-retry failed to start request')
-      retry_counts[session_id] = 0
-      if session_id == require('chat.windows').current_session() then
-        require('chat.spinners').stop()
-      end
+      return
     end
+
+    -- The retry never started: no job will ever report back, so the reason
+    -- has to reach the history or the turn ends in silence.
+    log.error('Auto-retry failed to start request: ' .. tostring(err))
+    retry_counts[session_id] = 0
+    if session_id == require('chat.windows').current_session() then
+      require('chat.spinners').stop()
+    end
+    require('chat.sessions.errors').append(session_id, err)
   end, retry_delay)
 
   local remaining = max_retries - count

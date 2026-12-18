@@ -1611,7 +1611,15 @@ The body is HTTP/1.1 chunked and stays open. Frames:
 | `tool_call` | `{"session":..,"index":N,"name":"..","arguments_delta":".."}` | A tool call is being streamed; `arguments_delta` accumulates like `delta` |
 | `partial` | `{"session":..,"finish_reason":"length","content_length":N,...}` | The reply was truncated by `max_tokens` and a continuation request resumes it: **keep the buffer**, more deltas follow |
 | `done` | `{"session":..,"complete":true,"content":"..",...}` | The reply finished and was **persisted**: drop the local buffer and render from the history |
-| `done` (aborted) | `{"session":..,"complete":false,"aborted":true}` | The request was stopped, the connection failed, or the job died: the partial text is discarded, **drop the local buffer** |
+| `done` (aborted) | `{"session":..,"complete":false,"aborted":true,"error":".."}` | The request was stopped, the connection failed, the job died, or the request never started (e.g. no api key): the partial text is discarded, **drop the local buffer**. `error` is present when the turn ended with a reason worth showing |
+
+A request that never starts (a missing `api_key` for the session's provider, an
+unknown provider, a failure inside the provider) still ends the turn: an error
+message lands in the session history — visible in `GET /messages` and in the
+chat window — and subscribers get a `done` frame carrying that reason in
+`error`. Without it the client would wait forever, since no reply and no `done`
+would ever arrive.
+
 
 `snapshot` entries carry `session`, `provider`, `model`, `reasoning_effort`,
 `cwd`, `content`, `reasoning_content`, `tool_calls` and `in_progress`. `content`

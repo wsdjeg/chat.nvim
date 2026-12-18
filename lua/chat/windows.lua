@@ -63,6 +63,30 @@ local function validate_api_key()
   return true
 end
 
+--- Start a request, and when it cannot start, show the reason in the chat.
+---
+--- A request that never starts used to be reported by a single log line: the
+--- session stayed empty, no reply ever arrived, and a remote client kept its
+--- in-progress indicator forever. The reason now becomes an error message in
+--- the history (visible in the result window, `GET /messages` and the IM
+--- integrations) plus a `done` frame for SSE subscribers.
+--- @param session string Session ID
+--- @param messages table Request messages
+--- @return integer|nil jobid Job id that was started, nil on failure
+local function start_request(session, messages)
+  local jobid, err = protocol.request({
+    session = session,
+    messages = messages,
+  })
+  if jobid and jobid > 0 then
+    return jobid
+  end
+
+  log.error('Failed to start request: ' .. tostring(err or 'jobid is nil'))
+  require('chat.sessions.errors').append(session, err)
+  return nil
+end
+
 -- Start background services (queue, http, integrations, mcp)
 -- Idempotent: safe to call multiple times
 local function start_services()
@@ -122,14 +146,12 @@ local function dispatch_skill(session, text, origin)
     -- Optionally trigger LLM request
     if output.request then
       sessions.reset_retry_count(session)
-      local jobid = protocol.request({
-        session = session,
-        messages = sessions.get_request_messages(session),
-      })
-      if jobid and jobid > 0 and session == current_session then
+      local jobid = start_request(
+        session,
+        sessions.get_request_messages(session)
+      )
+      if jobid and session == current_session then
         spinners.start()
-      elseif not jobid then
-        log.error('Failed to start request: jobid is nil or invalid')
       end
     end
   -- String return: append as assistant message (backward compatible)
@@ -324,16 +346,14 @@ function M.open(opt)
         require('chat.sessions.storage').write_cache(current_session)
 
         sessions.reset_retry_count(current_session)
-        local jobid = protocol.request({
-          session = current_session,
-          messages = sessions.get_request_messages(current_session),
-        })
+        local jobid = start_request(
+          current_session,
+          sessions.get_request_messages(current_session)
+        )
 
-        if jobid and jobid > 0 then
+        if jobid then
           spinners.start()
           log.debug('curl request jobid is ' .. tostring(jobid))
-        else
-          log.error('Failed to start request: jobid is nil or invalid')
         end
       end,
       retry_message_fn = function()
@@ -352,16 +372,10 @@ function M.open(opt)
           require('chat.context').strip_trailing_notice(messages)
         if #stripped > 0 and stripped[#stripped].role ~= 'assistant' then
           sessions.reset_retry_count(current_session)
-          local jobid = protocol.request({
-            session = current_session,
-            messages = messages,
-          })
-          if jobid and jobid > 0 then
+          local jobid = start_request(current_session, messages)
+          if jobid then
             spinners.start()
-          else
-            log.error('Failed to start request: jobid is nil or invalid')
           end
-          log.debug('curl request jobid is ' .. tostring(jobid))
         end
       end,
 
@@ -415,8 +429,9 @@ end
 --- @param session string Session ID
 --- @param content string Message content
 --- @param entry? ChatQueueEntry The queue entry this message came from
---- @return boolean|nil true when the message was fully handled (skill or
----   empty input), nil when an LLM request was started or nothing happened
+--- @return boolean|nil true when the message is fully handled (skill, empty
+---   input, or a request that could not start), nil when an LLM request is
+---   running or nothing happened
 function M.send_message(session, content, entry)
   if not content or not sessions.exists(session) then
     return
@@ -453,19 +468,30 @@ function M.send_message(session, content, entry)
   require('chat.sessions.storage').write_cache(session)
 
   sessions.reset_retry_count(session)
-  local jobid = protocol.request({
-    session = session,
-    messages = sessions.get_request_messages(session),
-  })
+  local jobid = start_request(session, sessions.get_request_messages(session))
 
-  if jobid and jobid > 0 and session == current_session then
-    spinners.start()
-  elseif not jobid then
-    log.error('Failed to start request: jobid is nil or invalid')
+  if jobid then
+    if session == current_session then
+      spinners.start()
+    end
+    log.debug(
+      string.format(
+        'curl request jobid is %s (origin=%s)',
+        tostring(jobid),
+        origin
+      )
+    )
+    return
   end
+
+  -- The request never started, so the turn is over: report it as handled.
+  -- Leaving it pending would keep the session listed as `in_progress` for
+  -- remote clients forever (the queue never drains) and requeue the user
+  -- message a few more times, duplicating the error on every attempt.
   log.debug(
-    string.format('curl request jobid is %s (origin=%s)', tostring(jobid), origin)
+    string.format('curl request was not started (origin=%s)', origin)
   )
+  return true
 end
 
 -- Message handling - forward to result module

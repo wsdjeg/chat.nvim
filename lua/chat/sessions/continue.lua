@@ -101,7 +101,7 @@ function M.continue(session_id)
     last_reasoning_len
   ))
 
-  local jobid = protocol.request({
+  local jobid, err = protocol.request({
     session = session_id,
     messages = messages,
   })
@@ -114,10 +114,15 @@ function M.continue(session_id)
     return jobid
   end
 
-  -- Roll back so a failed request doesn't consume the budget.
+  -- Roll back so a failed request doesn't consume the budget. The caller
+  -- turns the hint into an error message, so it carries the real reason
+  -- (`protocol.request` reports why nothing started, e.g. a missing api key)
+  -- instead of leaving the user with a truncated reply and no explanation.
   counts[session_id] = count
-  log.error('Auto-continue failed to start request')
-  return nil, 'Auto-continue failed to start request. Press r to retry.'
+  log.error('Auto-continue failed to start request: ' .. tostring(err))
+  return nil, 'Auto-continue failed to start request: '
+    .. tostring(err or 'unknown reason')
+    .. ' Press r to retry.'
 end
 
 return M

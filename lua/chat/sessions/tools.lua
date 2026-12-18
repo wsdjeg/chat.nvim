@@ -489,7 +489,7 @@ function M.send_tool_results(session_id)
     require('chat.sessions.retry').reset_retry_count(session_id)
     local protocol = require('chat.protocol')
     log.debug('send tool_call results to server.')
-    local jobid = protocol.request({
+    local jobid, err = protocol.request({
       session = session_id,
       messages = msg,
     })
@@ -499,7 +499,10 @@ function M.send_tool_results(session_id)
         require('chat.spinners').start()
       end
     else
-      log.error('Failed to start request: jobid is nil or invalid')
+      -- The tool results are in the history and no job will ever run: without
+      -- a reason the turn ends in silence for every client.
+      log.error('Failed to start request: ' .. tostring(err))
+      require('chat.sessions.errors').append(session_id, err)
     end
   end
 end

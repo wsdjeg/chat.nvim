@@ -182,7 +182,7 @@ local function start_request(session_id, reason)
   end
 
   local messages = sessions.get_request_messages(session_id)
-  local jobid = require('chat.protocol').request({
+  local jobid, err = require('chat.protocol').request({
     session = session_id,
     messages = messages,
   })
@@ -199,18 +199,21 @@ local function start_request(session_id, reason)
       'Api key failover request started, jobid: %d',
       jobid
     ))
-  else
-    -- Rotation could not start: surface the failure instead of a
-    -- silently dropped turn
-    attempts[session_id] = 0
-    local message = {
-      error = 'Api key rotation failed to start the request. Press r to retry.',
-      created = os.time(),
-    }
-    sessions.append_message(session_id, message)
-    require('chat.windows').on_message(session_id, message)
-    sessions.write_cache(session_id)
+    return
   end
+
+  -- Rotation could not start: surface the failure instead of a silently
+  -- dropped turn. `protocol.request` knows why nothing started (e.g. the
+  -- next key was never configured), so the message carries that reason and
+  -- also releases any SSE client still waiting for the turn to end.
+  attempts[session_id] = 0
+  log.error('Api key rotation failed to start the request: ' .. tostring(err))
+  require('chat.sessions.errors').append(
+    session_id,
+    'Api key rotation failed to start the request: '
+      .. tostring(err or 'unknown reason')
+      .. ' Press r to retry.'
+  )
 end
 
 --- Consume a job's rotation mark and schedule the rotated request.

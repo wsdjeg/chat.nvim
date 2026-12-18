@@ -439,6 +439,14 @@ api_key = {
 
 > Only configure keys for providers you plan to use; others can be omitted.
 
+{: .warning }
+
+> A request whose provider has no key never starts. That failure is not
+> silent: an error message is appended to the session history (`No API key
+> configured for provider '<name>'...`), so the chat window, `GET /messages`
+> and the IM integrations all show what happened, and SSE subscribers get a
+> `done` frame carrying the same reason. Set the key, then press `r` to retry.
+
 ### Multiple API Keys per Provider (Rotation)
 
 Each provider key accepts a single string (default) **or a list of strings**. With a list, requests are rotated round-robin across the keys. A key that fails with a rate limit (429), quota exhaustion or a server error (5xx) is put on cooldown and skipped automatically until it recovers:

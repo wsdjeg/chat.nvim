@@ -125,6 +125,10 @@ all within one unified environment, using a clean, floating window interface.
   (`Ctrl-C`) and retry mechanism (`r`)
 - **Auto-Retry**: Automatic retry of LLM requests on connection errors and
   timeouts with configurable retry count and delay
+- **Visible Failures**: A request that cannot start (e.g. the provider has no
+  `api_key`) appends its reason to the session as an error message and sends
+  a `done` frame to SSE subscribers, so the chat window, `GET /messages` and
+  remote clients never wait on a turn that will not happen
 - **Token Usage Tracking**: Display real-time token consumption for each
   response
 - **Subscription Quota Meters**: For subscription providers whose module
@@ -362,6 +366,13 @@ Configure API keys for the AI providers you plan to use:
 <
 
 Only configure keys for providers you plan to use; others can be omitted.
+
+A request whose provider has no key never starts, and that failure is not
+silent: an error message is appended to the session history (for example
+`No API key configured for provider 'deepseek'...`), so the chat window,
+`GET /messages` and the IM integrations all show what happened, and SSE
+subscribers receive a `done` frame carrying the same reason. Set the key,
+then press `r` to retry.
 
 ------------------------------------------------------------------------------
  4.5 File Access Control                              |chat-file-access-control*

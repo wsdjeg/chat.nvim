@@ -886,6 +886,7 @@ chat.nvim supports streaming responses from AI providers:
 - **Cancellation support**: Press `Ctrl-C` to cancel ongoing requests
 - **Retry mechanism**: Press `r` to retry the last cancelled request
 - **Auto-retry on network errors**: When LLM requests fail due to connection errors or timeouts, the system automatically retries up to 3 times (configurable via `retry` option). Error messages with retry status (e.g., `Auto-retry 1/3 (2 remaining).`) are appended to the session. When all retries are exhausted, the message includes `Press r to retry manually.` During retry delay, `Ctrl-C` can cancel the pending retry.
+- **Failed requests are visible**: when a request cannot start at all — most commonly because the session's provider has no `api_key` — the reason is appended to the session as an error message (`No API key configured for provider '...'`). The chat window, `GET /messages` and the IM integrations all show it, and SSE subscribers receive a `done` frame carrying the same reason, so the session never stays `in_progress`. Fix the configuration, then press `r` to retry.
 
 ### Token Usage Tracking
 
