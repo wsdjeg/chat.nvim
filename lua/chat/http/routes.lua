@@ -248,11 +248,16 @@ end
 
 --- GET /providers: list available providers and their models
 local function handle_list_providers(client)
+  local provider_list = require('chat.providers')
   local providers = {}
-  for _, name in ipairs(require('chat.providers').list()) do
+  for _, name in ipairs(provider_list.list()) do
     table.insert(providers, {
       name = name,
-      models = require('chat.providers').available_models(name),
+      -- Rendering only: `name` stays the value every client sends back to
+      -- PUT /session/:id/provider, so a display name can never be mistaken
+      -- for what has to be stored in a session.
+      display_name = provider_list.display_name(name),
+      models = provider_list.available_models(name),
     })
   end
   response.send_json(client, 200, providers)

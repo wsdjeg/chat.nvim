@@ -546,12 +546,15 @@ M._builtin_provider = {
 
       windows.redraw_title(ctx.session)
 
+      -- The receipt names the value next to its display name, so a user who
+      -- reads the confirmation can copy the argument `/provider` expects.
+      local label = provider_list.display_label(name) or name
       if model then
-        return M.notify(ctx, 'Provider: ' .. name .. ', Model: ' .. model)
+        return M.notify(ctx, 'Provider: ' .. label .. ', Model: ' .. model)
       end
       return M.notify(
         ctx,
-        'Provider: ' .. name
+        'Provider: ' .. label
           .. '. No models available yet, use /model to pick one.',
         'WarningMsg'
       )
@@ -579,16 +582,38 @@ M._builtin_provider = {
     end
 
     -- No args: show selection UI
-    local providers = provider_list.list()
-    if #providers == 0 then
+    local names = provider_list.list()
+    if #names == 0 then
       return M.notify(ctx, 'No providers available', 'WarningMsg')
     end
 
-    vim.ui.select(providers, {
+    -- Entries are tables, not plain names: the row reads the display name
+    -- while the value handed to `apply_provider` stays the module name, which
+    -- is what the session stores and what `api_key` is keyed by. Passing bare
+    -- names would either show the raw module name or write a display name
+    -- into the session, and the two must not mix.
+    local items = {}
+    for _, name in ipairs(names) do
+      table.insert(items, {
+        name = name,
+        label = provider_list.display_name(name) or name,
+      })
+    end
+    table.sort(items, function(a, b)
+      if a.label == b.label then
+        return a.name < b.name
+      end
+      return a.label < b.label
+    end)
+
+    vim.ui.select(items, {
       prompt = 'Select provider: ',
+      format_item = function(item)
+        return item.label
+      end,
     }, function(choice)
       if choice then
-        apply_provider(choice)
+        apply_provider(choice.name)
       end
     end)
   end,

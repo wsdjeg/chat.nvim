@@ -3,6 +3,7 @@ local M = {}
 local config = require('chat.config')
 local sessions = require('chat.sessions')
 local integrations = require('chat.integrations')
+local providers = require('chat.providers')
 local title = require('chat.windows.title')
 local complete = require('chat.windows.complete')
 local quota = require('chat.quota')
@@ -97,6 +98,12 @@ end
 -- reads as a row of independent switches and a reader can tell them apart at
 -- a glance.
 --
+-- The provider pill shows `display_name` when the module declares one, and
+-- falls back to the module name otherwise (`chat.providers.display_name`).
+-- Only the rendering changes: the session keeps storing the module name, and
+-- `quota.label` is still asked with it, because the snapshot cache is keyed
+-- by module name.
+--
 -- Blank labels are skipped by `title.build`, so a session without a cwd,
 -- without integrations or without a reasoning effort shows fewer pills
 -- instead of empty badges. The quota pill sits last and reads a cached
@@ -111,7 +118,7 @@ end
 -- @return string|nil quota pill label
 local function pill_labels(session)
   local provider_name = sessions.get_session_provider(session)
-  local provider = pill(provider_name)
+  local provider = pill(providers.display_name(provider_name))
   local model = pill(sessions.get_session_model(session))
   -- '' means "no reasoning" (or a provider without such a knob), so the pill
   -- disappears instead of advertising a level nothing is using.

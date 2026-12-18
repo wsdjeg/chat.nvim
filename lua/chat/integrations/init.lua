@@ -52,7 +52,12 @@ local function format_session_summary(session_id)
     title = vim.fn.strcharpart(title, 0, 47) .. '...'
   end
 
-  local provider = data.provider or 'default'
+  -- `default` covers the session that never picked a provider; otherwise the
+  -- display name with the module name in parentheses, because the module name
+  -- is the value `/provider` and `api_key` use.
+  local provider = require('chat.providers').display_label(data.provider)
+    or data.provider
+    or 'default'
   local model = data.model or 'default'
   local message_count = #(data.messages or {})
   -- The bound session is confirmed with the same fields `/status` reports,
@@ -514,7 +519,11 @@ local function handle_message(integration, name, callback)
       local sessions = require('chat.sessions')
       local session = resolve_session(name, message)
       if session then
-        local provider = sessions.get_session_provider(session) or 'default'
+        -- Same rendering as the binding confirmation above: display name plus
+        -- the module name in parentheses, so the reply stays copy-pasteable.
+        local provider = require('chat.providers').display_label(
+          sessions.get_session_provider(session)
+        ) or 'default'
         local model = sessions.get_session_model(session) or 'default'
         local cwd = sessions.getcwd(session) or vim.fn.getcwd()
         local in_progress = sessions.is_in_progress(session)

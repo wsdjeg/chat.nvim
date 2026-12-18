@@ -1116,6 +1116,103 @@ function TestProviders:test_request_returns_nil_without_api_key()
   tokens.reset()
 end
 
+-- display name ----------------------------------------------------------------
+-- `display_name` is a rendering-only field: it decorates the pill, the picker
+-- row, the HTTP listing and the text receipts, while the module name stays the
+-- key in sessions, `api_key`, key rotation, quota snapshots and `/provider`.
+
+local function preload_provider(name, module)
+  package.preload['chat.providers.' .. name] = function()
+    return module
+  end
+  package.loaded['chat.providers.' .. name] = nil
+end
+
+local function unload_provider(name)
+  package.preload['chat.providers.' .. name] = nil
+  package.loaded['chat.providers.' .. name] = nil
+end
+
+function TestProviders:test_display_name_prefers_the_declared_field()
+  local provider_list = require('chat.providers')
+  preload_provider('named_fake', { display_name = 'Named Fake' })
+  lu.assertEquals('Named Fake', provider_list.display_name('named_fake'))
+  unload_provider('named_fake')
+end
+
+function TestProviders:test_display_name_trims_the_declared_field()
+  local provider_list = require('chat.providers')
+  preload_provider('padded_fake', { display_name = '  Padded Fake  ' })
+  lu.assertEquals('Padded Fake', provider_list.display_name('padded_fake'))
+  unload_provider('padded_fake')
+end
+
+function TestProviders:test_display_name_falls_back_to_the_module_name()
+  local provider_list = require('chat.providers')
+  preload_provider('nameless_fake', { available_models = function() return {} end })
+  lu.assertEquals('nameless_fake', provider_list.display_name('nameless_fake'))
+  unload_provider('nameless_fake')
+end
+
+function TestProviders:test_display_name_falls_back_on_a_blank_or_broken_field()
+  local provider_list = require('chat.providers')
+  preload_provider('blank_fake', { display_name = '   ' })
+  lu.assertEquals('blank_fake', provider_list.display_name('blank_fake'))
+  unload_provider('blank_fake')
+
+  preload_provider('numeric_fake', { display_name = 42 })
+  lu.assertEquals('numeric_fake', provider_list.display_name('numeric_fake'))
+  unload_provider('numeric_fake')
+
+  -- A provider module that raises on load must not take a rendering path down.
+  package.preload['chat.providers.broken_fake'] = function()
+    error('boom')
+  end
+  package.loaded['chat.providers.broken_fake'] = nil
+  lu.assertEquals('broken_fake', provider_list.display_name('broken_fake'))
+  unload_provider('broken_fake')
+end
+
+function TestProviders:test_display_name_of_a_missing_or_blank_name()
+  local provider_list = require('chat.providers')
+  -- A module that does not exist still has a readable name: the module name
+  -- itself. A rendering path must never lose a pill to an unresolvable
+  -- provider, so only a blank or non-string input yields nil.
+  lu.assertEquals(
+    'no-such-provider-module',
+    provider_list.display_name('no-such-provider-module')
+  )
+  lu.assertNil(provider_list.display_name(''))
+  lu.assertNil(provider_list.display_name(nil))
+  lu.assertNil(provider_list.display_name(123))
+end
+
+function TestProviders:test_display_label_adds_the_module_name_in_parentheses()
+  -- The value has to survive the decoration: a receipt reading
+  -- "Named Fake (named_fake)" can be pasted straight back into `/provider`.
+  local provider_list = require('chat.providers')
+  preload_provider('named_fake', { display_name = 'Named Fake' })
+  lu.assertEquals('Named Fake (named_fake)', provider_list.display_label('named_fake'))
+  unload_provider('named_fake')
+
+  preload_provider('nameless_fake', {})
+  lu.assertEquals('nameless_fake', provider_list.display_label('nameless_fake'))
+  unload_provider('nameless_fake')
+
+  lu.assertNil(provider_list.display_label(''))
+  lu.assertNil(provider_list.display_label(nil))
+end
+
+function TestProviders:test_display_name_never_changes_the_provider_listing()
+  -- The listing stays module names: they are the values a session stores and
+  -- the arguments `/provider` validates against.
+  local provider_list = require('chat.providers')
+  for _, name in ipairs(provider_list.list()) do
+    lu.assertEquals('string', type(name))
+    lu.assertNotStrContains(name, ' ')
+  end
+end
+
 function TestProviders:test_multi_key_gemini_url_rotation()
   -- gemini puts the key in the URL; arrays must rotate there too
   local saved = config.config.api_key.gemini

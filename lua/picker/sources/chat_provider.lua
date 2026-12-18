@@ -7,9 +7,13 @@ local providers = require('chat.providers')
 
 function M.get()
   return vim.tbl_map(function(name)
+    -- `str` is what the picker renders, `value` is what the action writes into
+    -- the session. They differ when the provider module declares a
+    -- `display_name`: the row reads "MiniMax M Plan", the session still gets
+    -- "minimax_m_plan", which is the key for api_key, key rotation and quota.
     return {
       value = name,
-      str = name,
+      str = providers.display_name(name) or name,
     }
   end, providers.list())
 end
@@ -37,7 +41,7 @@ function M.default_action(item)
     sessions.set_session_model(current_session, models[1])
   else
     require('chat.log').notify(
-      'Models is loading for ' .. item.value .. ', use Picker chat_model',
+      'Models is loading for ' .. providers.display_label(item.value) .. ', use Picker chat_model',
       'WarningMsg'
     )
   end
@@ -47,6 +51,8 @@ M.preview_win = true
 
 function M.preview(item, win, buf)
   previewer.buflines = {
+    '## ' .. (providers.display_label(item.value) or item.value),
+    '',
     '## Available models',
     '',
   }

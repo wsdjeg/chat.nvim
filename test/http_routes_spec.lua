@@ -371,6 +371,41 @@ function TestHTTPRoutes:test_list_providers()
   end
 end
 
+function TestHTTPRoutes:test_list_providers_reports_display_name()
+  -- Rendering only: `name` stays the value a client sends back to
+  -- PUT /session/:id/provider, and `display_name` falls back to `name` for a
+  -- provider that does not declare one.
+  package.preload['chat.providers.routes_fake'] = function()
+    return {
+      display_name = 'Routes Fake',
+      available_models = function() return { 'rf-model' } end,
+    }
+  end
+  package.loaded['chat.providers.routes_fake'] = nil
+  local providers = require('chat.providers')
+  local real_list = providers.list
+  providers.list = function() return { 'routes_fake' } end
+
+  local _, status, body = req('GET', '/providers')
+  providers.list = real_list
+  package.preload['chat.providers.routes_fake'] = nil
+  package.loaded['chat.providers.routes_fake'] = nil
+
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals('routes_fake', data[1].name, 'name is the module name')
+  lu.assertEquals('Routes Fake', data[1].display_name)
+  lu.assertEquals({ 'rf-model' }, data[1].models)
+end
+
+function TestHTTPRoutes:test_list_providers_display_name_defaults_to_name()
+  local _, status, body = req('GET', '/providers')
+  lu.assertEquals(status, 200)
+  for _, entry in ipairs(vim.json.decode(body)) do
+    lu.assertEquals('string', type(entry.display_name), entry.name .. ' has a display_name')
+  end
+end
+
 function TestHTTPRoutes:test_list_skills()
   local _, status, body = req('GET', '/skills')
   lu.assertEquals(status, 200)

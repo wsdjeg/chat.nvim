@@ -303,6 +303,8 @@ Pills that hold several values join them with a middle dot (`·`), never with a 
 
 Provider, model and reasoning effort are deliberately **separate badges** rather than one `provider | model` pill: they are three independent switches, so a model change repaints only its own pill and the reasoning level gets a badge of its own instead of being squeezed out.
 
+The provider pill reads the provider's `display_name` when its module declares one, and the module name otherwise. The display name is decoration only: a session still stores the module name, `api_key` is keyed by it, and the quota snapshot is fetched under it — so a provider can be renamed in the UI without touching what you configured or type.
+
 Blank pills are skipped, so a session without a reasoning effort, without a cwd or without integrations shows fewer pills. The session title is intentionally omitted there because both windows are stacked vertically, so repeating it would only waste horizontal space.
 
 ### Quota Meters

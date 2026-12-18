@@ -276,6 +276,51 @@ function TestWindowsPrompt:testBuildTitleAppendsQuotaPillLast()
   lu.assertEquals('opencode_go | gpt | 5h 30% · 7d 50%', title)
 end
 
+function TestWindowsPrompt:testBuildTitleUsesProviderDisplayName()
+  -- The pill reads the provider's own `display_name`, while the session keeps
+  -- storing the module name and the quota snapshot is still keyed by it.
+  package.preload['chat.providers.display_fake'] = function()
+    return { display_name = 'Display Fake' }
+  end
+  package.loaded['chat.providers.display_fake'] = nil
+  sessions.get_session_provider = function() return 'display_fake' end
+  sessions.getcwd = function() return '' end
+  quota.label = function() return '5h 30% · 7d 50%' end
+  local title = prompt.build_title('sess')
+  lu.assertEquals('Display Fake | gpt | 5h 30% · 7d 50%', title)
+  package.preload['chat.providers.display_fake'] = nil
+  package.loaded['chat.providers.display_fake'] = nil
+end
+
+function TestWindowsPrompt:testProviderPillFallsBackToModuleName()
+  -- A provider without `display_name` (or an unknown one) keeps showing the
+  -- module name, so no pill ever disappears from the title.
+  sessions.get_session_provider = function() return 'openai' end
+  local title = prompt.build_title('sess')
+  lu.assertStrContains(title, 'openai | gpt')
+end
+
+function TestWindowsPrompt:testQuotaIsRequestedByIdModuleName()
+  -- The quota cache is keyed by the module name, never by the display name.
+  local requested = {}
+  quota.refresh = function(provider)
+    table.insert(requested, provider)
+    return false
+  end
+  package.preload['chat.providers.display_fake'] = function()
+    return {
+      display_name = 'Display Fake',
+      usage = { url = 'https://example.com/usage' },
+    }
+  end
+  package.loaded['chat.providers.display_fake'] = nil
+  sessions.get_session_provider = function() return 'display_fake' end
+  prompt.open_window(self.buf, 0, 0, 40, 'sess')
+  lu.assertEquals({ 'display_fake' }, requested, 'quota keyed by module name')
+  package.preload['chat.providers.display_fake'] = nil
+  package.loaded['chat.providers.display_fake'] = nil
+end
+
 function TestWindowsPrompt:testBuildTitleOmitsQuotaPillWhenUnavailable()
   -- No snapshot yet (or a provider without a usage endpoint): no empty badge.
   quota.label = function() return nil end

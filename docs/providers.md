@@ -826,6 +826,13 @@ A provider module must implement:
 ### Optional Fields
 
 - **`protocol`** - Specify which protocol to use (default: `openai`)
+- **`display_name`** - Readable name shown instead of the module name in the prompt window title, the picker row, the `GET /providers` listing and the `/status` reply. Rendering only: the module name stays the value stored in a session, the key in `api_key`, the argument of `/provider <name>` and the key of the quota snapshot cache. A module without it — or with a blank/non-string value — shows the module name:
+
+```lua
+-- Optional: how the provider reads in the UI
+M.display_name = 'My Provider'
+```
+
 - **`usage`** - Subscription quota meters shown as the last pill of the input window title. Declaring it makes the prompt title show the 5-hour / weekly allowance of the subscription:
 
 ```lua

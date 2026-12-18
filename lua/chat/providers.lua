@@ -13,6 +13,12 @@
 -- returns an empty table) and a provider module may be missing entirely, so
 -- callers must never see a nil or an exception - only an (possibly empty)
 -- table.
+--
+-- `display_name()` is the one place that turns a module name into something
+-- readable. Rendering only: the module name stays the key in session data,
+-- `api_key`, key rotation, quota snapshots, the `/provider <name>` argument
+-- and the protocol lookup, so a provider may decorate how it reads without
+-- changing what a user has to type or configure.
 
 local M = {}
 
@@ -74,6 +80,47 @@ function M.available_models(name)
     return {}
   end
   return models
+end
+
+--- Readable name of a provider: its optional `display_name` field, or the
+--- module name when the provider does not declare one.
+---
+--- Never raises, same contract as `available_models()`: a missing module, a
+--- non-string field and a blank string all fall back to the name, so a
+--- rendering path can never lose a pill to a half-written provider file.
+--- @param name string|nil Provider module name
+--- @return string|nil Display name, nil only for a blank/non-string input
+function M.display_name(name)
+  if type(name) ~= 'string' or name == '' then
+    return nil
+  end
+  local ok, provider = pcall(require, 'chat.providers.' .. name)
+  if ok and type(provider) == 'table' then
+    local shown = provider.display_name
+    if type(shown) == 'string' and vim.trim(shown) ~= '' then
+      return vim.trim(shown)
+    end
+  end
+  return name
+end
+
+--- Provider as written into a text message (notify, `/status` reply): the
+--- display name plus the module name in parentheses when the two differ.
+---
+--- The value has to survive the decoration: a user who reads "MiniMax M Plan
+--- (minimax_m_plan)" can immediately type `/provider minimax_m_plan`, which a
+--- bare display name would not allow.
+--- @param name string|nil Provider module name
+--- @return string|nil Text to show, nil for a blank/non-string input
+function M.display_label(name)
+  local shown = M.display_name(name)
+  if not shown then
+    return nil
+  end
+  if shown == name then
+    return name
+  end
+  return shown .. ' (' .. name .. ')'
 end
 
 return M

@@ -304,25 +304,37 @@ Get all registered providers and their available models.
 [
   {
     "name": "anthropic",
+    "display_name": "anthropic",
     "models": ["claude-3-5-sonnet-20241022", "claude-3-opus-20240229"]
   },
   {
     "name": "deepseek",
+    "display_name": "deepseek",
     "models": ["deepseek-v4-pro", "deepseek-v4-flash"]
   },
   {
     "name": "openai",
+    "display_name": "openai",
     "models": ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo"]
   }
 ]
 ```
 
+The values match only because none of the shipped providers declares a
+`display_name`; a provider that does (a custom one, say `M.display_name = 'My
+Provider'`) answers with that string instead.
+
 **Response Fields:**
 
 | Field | Type | Description |
 |---|---|---|
-| `name` | string | Provider name (e.g., `openai`, `anthropic`) |
+| `name` | string | Provider module name (e.g., `openai`, `anthropic`) — the value `PUT /session/{id}/provider` expects |
+| `display_name` | string | Readable name for rendering; falls back to `name` when the provider declares none |
 | `models` | string[] | List of available models (from `available_models()`) |
+
+`display_name` is for display only: never send it back to `PUT
+/session/{id}/provider` — that endpoint matches the module name, and a display
+name would be rejected.
 
 **Example:**
 

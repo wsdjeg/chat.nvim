@@ -8,6 +8,7 @@
 
 local lu = require('luaunit')
 local skills = require('chat.skills')
+local providers = require('chat.providers')
 local sessions = require('chat.sessions')
 local windows = require('chat.windows')
 local spinners = require('chat.spinners')
@@ -36,6 +37,14 @@ function TestSkillsBuiltinExtra:setUp()
   self.log_notify_orig = log.notify
   self.ui_select_orig = vim.ui.select
   self.ui_input_orig = vim.ui.input
+  -- `providers.list()` enumerates provider *files* on the runtime path, so a
+  -- package.preload fake never shows up in it. Tests for the argument-less
+  -- selection UI stub the listing instead of planting a file.
+  self.providers_orig = {
+    list = providers.list,
+    exists = providers.exists,
+    display_name = providers.display_name,
+  }
 
   -- Assert against the state-type channel instead of a real popup.
   self.notified = {}
@@ -59,10 +68,15 @@ function TestSkillsBuiltinExtra:tearDown()
   log.notify = self.log_notify_orig
   vim.ui.select = self.ui_select_orig
   vim.ui.input = self.ui_input_orig
+  for m, orig in pairs(self.providers_orig) do
+    providers[m] = orig
+  end
   package.preload['chat.providers.fakep'] = nil
   package.loaded['chat.providers.fakep'] = nil
   package.preload['chat.providers.emptymodels'] = nil
   package.loaded['chat.providers.emptymodels'] = nil
+  package.preload['chat.providers.fakedisplay'] = nil
+  package.loaded['chat.providers.fakedisplay'] = nil
 end
 
 --- Join everything the handler put on the notify channel.
@@ -185,6 +199,7 @@ end
 
 function TestSkillsBuiltinExtra:testProviderNoArgsSelectionFullFlow()
   stub_fake_provider('fakep', { 'fake-model-1', 'fake-model-2' })
+  providers.list = function() return { 'fakep' } end
   local provider_set, model_set, redrawn = false, nil, false
   sessions.set_session_provider = function(sid, name)
     provider_set = name
@@ -195,10 +210,20 @@ function TestSkillsBuiltinExtra:testProviderNoArgsSelectionFullFlow()
   windows.redraw_title = function()
     redrawn = true
   end
+  local seen_items
   vim.ui.select = function(items, _, on_choice)
-    on_choice('fakep')
+    seen_items = items
+    for _, item in ipairs(items) do
+      if item.name == 'fakep' then
+        on_choice(item)
+        return
+      end
+    end
   end
   lu.assertNil(skills._builtin_provider.handler('', { session = 's1' }))
+  -- The rows are entry tables: the label is what the user reads, `name` is
+  -- what the session stores. `fakep` declares no display_name, so both agree.
+  lu.assertNotNil(seen_items[1].name, 'select rows carry the module name')
   lu.assertEquals('fakep', provider_set)
   lu.assertEquals('fake-model-1', model_set)
   lu.assertTrue(redrawn)
@@ -207,20 +232,68 @@ end
 
 function TestSkillsBuiltinExtra:testProviderNoArgsNoModelsSkipsModel()
   stub_fake_provider('emptymodels', {})
+  providers.list = function() return { 'emptymodels' } end
   local model_set = false
   sessions.set_session_provider = function() end
   sessions.set_session_model = function()
     model_set = true
   end
   windows.redraw_title = function() end
-  vim.ui.select = function(_, _, on_choice)
-    on_choice('emptymodels')
+  vim.ui.select = function(items, _, on_choice)
+    for _, item in ipairs(items) do
+      if item.name == 'emptymodels' then
+        on_choice(item)
+        return
+      end
+    end
   end
   lu.assertNil(skills._builtin_provider.handler('', { session = 's1' }))
   lu.assertFalse(model_set)
 end
 
+function TestSkillsBuiltinExtra:testProviderNoArgsSelectionShowsDisplayName()
+  -- The row reads the display name, the value written into the session stays
+  -- the module name: the two must never be confused, or `api_key` and the
+  -- protocol lookup would break for a provider that declares a display_name.
+  package.preload['chat.providers.fakedisplay'] = function()
+    return {
+      display_name = 'Fake Display',
+      available_models = function() return { 'fd-model' } end,
+    }
+  end
+  providers.list = function() return { 'fakedisplay' } end
+  local provider_set
+  sessions.set_session_provider = function(_, name)
+    provider_set = name
+  end
+  sessions.set_session_model = function() end
+  windows.redraw_title = function() end
+  local shown, picked
+  vim.ui.select = function(items, opts, on_choice)
+    for _, item in ipairs(items) do
+      local label = opts.format_item(item)
+      shown = shown or label
+      if item.name == 'fakedisplay' then
+        picked = label
+        on_choice(item)
+        return
+      end
+    end
+  end
+  lu.assertNil(skills._builtin_provider.handler('', { session = 's1' }))
+  lu.assertEquals('Fake Display', picked, 'row renders the display name')
+  lu.assertNotNil(shown)
+  lu.assertEquals('fakedisplay', provider_set, 'session stores the module name')
+  lu.assertStrContains(self:notify_text(), 'Provider: Fake Display (fakedisplay)')
+  package.preload['chat.providers.fakedisplay'] = nil
+  package.loaded['chat.providers.fakedisplay'] = nil
+end
+
 function TestSkillsBuiltinExtra:testProviderNoArgsUnknownChoiceStillSets()
+  -- A provider whose module cannot be loaded has no display name to resolve,
+  -- so its row is the raw module name and the session gets exactly that: the
+  -- display layer must not invent a mapping for an unknown module.
+  providers.list = function() return { 'definitely-not-a-provider' } end
   local provider_set
   sessions.set_session_provider = function(_, name)
     provider_set = name
@@ -230,10 +303,17 @@ function TestSkillsBuiltinExtra:testProviderNoArgsUnknownChoiceStillSets()
     model_set = true
   end
   windows.redraw_title = function() end
-  vim.ui.select = function(_, _, on_choice)
-    on_choice('definitely-not-a-provider')
+  local label
+  vim.ui.select = function(items, opts, on_choice)
+    label = opts.format_item(items[1])
+    on_choice(items[1])
   end
   lu.assertNil(skills._builtin_provider.handler('', { session = 's1' }))
+  lu.assertEquals(
+    'definitely-not-a-provider',
+    label,
+    'unresolvable module falls back to the raw name'
+  )
   lu.assertEquals('definitely-not-a-provider', provider_set)
   lu.assertFalse(model_set)
 end

@@ -198,6 +198,48 @@ function TestIntegrationsInitExtra:testStatusWithSession()
   lu.assertStrContains(sent, 'Provider: openai')
 end
 
+function TestIntegrationsInitExtra:testStatusReportsProviderDisplayName()
+  -- The reply carries the display name plus the module name in parentheses:
+  -- the module name is what `/provider` and `api_key` use, so it has to stay
+  -- readable from the chat.
+  package.preload['chat.providers.status_fake'] = function()
+    return { display_name = 'Status Fake' }
+  end
+  package.loaded['chat.providers.status_fake'] = nil
+  discord.current_session = function() return 'sess-1' end
+  sessions.get_session_provider = function() return 'status_fake' end
+  local handler = capture_handler()
+  local sent
+  discord.send_message = function(c) sent = c end
+  handler({ content = '/status' })
+  lu.assertStrContains(sent, 'Provider: Status Fake (status_fake)')
+  package.preload['chat.providers.status_fake'] = nil
+  package.loaded['chat.providers.status_fake'] = nil
+end
+
+function TestIntegrationsInitExtra:testSessionSummaryReportsProviderDisplayName()
+  package.preload['chat.providers.summary_fake'] = function()
+    return { display_name = 'Summary Fake' }
+  end
+  package.loaded['chat.providers.summary_fake'] = nil
+  windows.current_session = function() return 'sess-s' end
+  stub_sessions({
+    ['sess-s'] = {
+      title = 'S',
+      messages = {},
+      provider = 'summary_fake',
+      model = 'm',
+    },
+  })
+  local handler = capture_handler()
+  local sent
+  discord.send_message = function(c) sent = c end
+  handler({ content = '/session' })
+  lu.assertStrContains(sent, 'Provider: Summary Fake (summary_fake)')
+  package.preload['chat.providers.summary_fake'] = nil
+  package.loaded['chat.providers.summary_fake'] = nil
+end
+
 function TestIntegrationsInitExtra:testClearCommandNoSession()
   discord.current_session = function() return nil end
   local handler = capture_handler()
