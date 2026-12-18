@@ -1349,7 +1349,8 @@ Examples:
 Notes:
 - `str_replace` uses literal string matching (no regex), supports multi-line
 - By default, `old_str` must match exactly once; use `replace_all=true` for all
-- `new_str` can be empty to delete the matched text
+- `new_str` is required; pass `new_str=""` to delete the matched text
+  (an omitted `new_str` is an error, not a deletion)
 - Use `validate=true` for code files to catch syntax errors (Lua, Python)
 - Use `backup=true` to create backup before modification
 

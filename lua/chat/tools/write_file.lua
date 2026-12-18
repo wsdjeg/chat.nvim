@@ -748,11 +748,33 @@ function M.write_file(action, ctx)
     if not action.old_str then
       return { error = 'old_str is required for str_replace action' }
     end
+    if type(action.old_str) ~= 'string' then
+      return { error = 'old_str must be a string' }
+    end
     if action.old_str == '' then
       return { error = 'old_str must not be empty' }
     end
-    -- new_str can be empty (deleting a string)
-    local new_str = action.new_str or ''
+    -- new_str must be passed explicitly. A missing new_str is NOT the same as
+    -- new_str == '': defaulting it to '' silently deleted the matched text, so
+    -- a forgotten parameter destroyed code instead of failing loudly. Pass
+    -- new_str="" to delete the matched text on purpose.
+    if action.new_str == nil then
+      local hint = ''
+      if action.content ~= nil then
+        hint = '\nNote: content is ignored by str_replace (it belongs to'
+          .. ' create/overwrite/append/insert/replace).'
+          .. ' Put the replacement text in new_str.'
+      end
+      return {
+        error = 'new_str is required for str_replace action.'
+          .. ' Pass new_str="" to delete the matched text.'
+          .. hint,
+      }
+    end
+    if type(action.new_str) ~= 'string' then
+      return { error = 'new_str must be a string' }
+    end
+    local new_str = action.new_str
 
     local content = table.concat(lines, '\n')
 
@@ -926,8 +948,10 @@ STR_REPLACE ACTION:
 - By default, old_str must match exactly once (safer)
 - Set replace_all=true to replace all occurrences
 - old_str cannot be empty
-- new_str can be empty (to delete a string)
+- new_str is REQUIRED: omitting it is an error, not a deletion
+- To delete the matched text, pass new_str="" explicitly
 - Uses literal string matching (no regex/patterns)
+- content is NOT used by str_replace; put the replacement in new_str
 
 CHMOD ACTION:
 - mode is an octal string: 3 or 4 digits 0-7 (e.g., "644", "755", "0755")
@@ -1004,7 +1028,7 @@ NOTES:
           },
           new_str = {
             type = 'string',
-            description = 'String to replace with (for str_replace action). Can be empty to delete the matched text.',
+            description = 'String to replace with (required for str_replace action). Pass "" (empty string) explicitly to delete the matched text; omitting new_str is an error.',
           },
           replace_all = {
             type = 'boolean',

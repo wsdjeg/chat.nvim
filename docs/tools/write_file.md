@@ -40,7 +40,7 @@ Write, modify, or delete file content.
 | `line_start`  | integer  | Starting line number, 1-indexed (for insert/delete/replace)      |
 | `line_to`     | integer  | Ending line number, 1-indexed (for delete/replace)               |
 | `old_str`     | string   | String to find (for str_replace, literal matching, no regex)     |
-| `new_str`     | string   | Replacement string (for str_replace, can be empty to delete text) |
+| `new_str`     | string   | Replacement string (**required** for str_replace; pass `""` to delete text) |
 | `replace_all` | boolean  | Replace all occurrences of old_str (default: false, requires exactly one match) |
 | `backup`      | boolean  | Create backup before modification (default: false)               |
 | `validate`    | boolean  | Validate syntax after modification for code files (default: false) |
@@ -70,7 +70,7 @@ Write, modify, or delete file content.
 > - For insert: line_start can be #lines+1 to append at end
 > - For str_replace: `old_str` uses literal string matching (no regex/patterns), supports multi-line matching
 > - For str_replace: by default, `old_str` must match exactly once; use `replace_all=true` to replace all occurrences
-> - For str_replace: `new_str` can be empty to delete the matched text
+> - For str_replace: `new_str` is **required**. Omitting it returns an error instead of silently deleting the matched text; pass `new_str=""` to delete on purpose. `content` is not used by `str_replace`
 > - For chmod: `mode` is an octal string (3 or 4 digits 0-7, e.g., `"644"`, `"755"`, `"0755"`); works on files and directories; implemented via `vim.uv.fs_chmod` (on Windows only the read-only bit is honored)
 > - Use `validate=true` for code files to catch syntax errors (supports Lua and Python)
 > - Use `backup=true` to create backup before modification (format: `<filepath>.backup.<timestamp>`)

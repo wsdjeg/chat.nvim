@@ -1008,6 +1008,71 @@ function TestWriteFile:testStrReplaceMissingOldStr()
   lu.assertStrContains(result.error, 'old_str is required')
 end
 
+function TestWriteFile:testStrReplaceMissingNewStr()
+  -- Regression: a missing new_str used to default to '' and silently delete
+  -- the matched text. It must be an error, and the file must stay untouched.
+  local test_file = self.test_dir .. '/test_str_replace_no_new.lua'
+  vim.fn.writefile({ 'local x = 1', 'local y = 2' }, test_file)
+
+  local result = tools.call('write_file', {
+    filepath = test_file,
+    action = 'str_replace',
+    old_str = 'local x = 1',
+  }, { cwd = vim.fs.normalize(vim.fn.getcwd()) })
+
+  lu.assertNotNil(result.error)
+  lu.assertStrContains(result.error, 'new_str is required')
+  local lines = vim.fn.readfile(test_file)
+  lu.assertEquals(lines[1], 'local x = 1')
+  lu.assertEquals(lines[2], 'local y = 2')
+end
+
+function TestWriteFile:testStrReplaceMissingNewStrHintsAtContentParam()
+  -- Passing content= instead of new_str is the mistake this guard catches.
+  local test_file = self.test_dir .. '/test_str_replace_content_hint.lua'
+  vim.fn.writefile({ 'local x = 1' }, test_file)
+
+  local result = tools.call('write_file', {
+    filepath = test_file,
+    action = 'str_replace',
+    old_str = 'local x = 1',
+    content = 'local x = 2',
+  }, { cwd = vim.fs.normalize(vim.fn.getcwd()) })
+
+  lu.assertNotNil(result.error)
+  lu.assertStrContains(result.error, 'new_str is required')
+  lu.assertStrContains(result.error, 'content is ignored by str_replace')
+  local lines = vim.fn.readfile(test_file)
+  lu.assertEquals(lines[1], 'local x = 1')
+end
+
+function TestWriteFile:testStrReplaceNonStringParams()
+  local test_file = self.test_dir .. '/test_str_replace_types.lua'
+  vim.fn.writefile({ 'local x = 1' }, test_file)
+
+  local result = tools.call('write_file', {
+    filepath = test_file,
+    action = 'str_replace',
+    old_str = 42,
+    new_str = 'local x = 2',
+  }, { cwd = vim.fs.normalize(vim.fn.getcwd()) })
+
+  lu.assertNotNil(result.error)
+  lu.assertStrContains(result.error, 'old_str must be a string')
+
+  result = tools.call('write_file', {
+    filepath = test_file,
+    action = 'str_replace',
+    old_str = 'local x = 1',
+    new_str = 42,
+  }, { cwd = vim.fs.normalize(vim.fn.getcwd()) })
+
+  lu.assertNotNil(result.error)
+  lu.assertStrContains(result.error, 'new_str must be a string')
+  local lines = vim.fn.readfile(test_file)
+  lu.assertEquals(lines[1], 'local x = 1')
+end
+
 function TestWriteFile:testStrReplaceNonExistentFile()
   local test_file = self.test_dir .. '/non_existent_str_replace.lua'
 
