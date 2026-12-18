@@ -320,9 +320,10 @@ Get all registered providers and their available models.
 ]
 ```
 
-The values match only because none of the shipped providers declares a
-`display_name`; a provider that does (a custom one, say `M.display_name = 'My
-Provider'`) answers with that string instead.
+The two values match for the three providers shown because they declare no
+`display_name`; a provider that does — `minimax_m_plan` answers `"MiniMax M
+Plan"`, a custom one may say `M.display_name = 'My Provider'` — answers with
+that string instead.
 
 **Response Fields:**
 

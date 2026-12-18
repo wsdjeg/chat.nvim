@@ -6,6 +6,11 @@ local sessions = require('chat.sessions')
 local tokens = require('chat.tokens')
 local util = require('chat.util')
 
+-- How the provider reads in the UI. Rendering only: the module name stays the
+-- key in `api_key`, key rotation, quota snapshots and the `/provider <name>`
+-- argument (see `chat.providers.display_name`).
+M.display_name = 'MiniMax M Plan'
+
 -- Output ceiling per model, taken from the MiniMax model matrix
 -- (https://platform.minimaxi.com/docs/guides/text-models-matrix): every
 -- MiniMax model defaults to a 128K output window, `DeepSeek-Flash` to 64K with

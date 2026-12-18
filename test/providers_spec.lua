@@ -816,6 +816,20 @@ function TestProviders:test_minimax_m_plan_no_api_key()
   tokens.reset()
 end
 
+function TestProviders:test_minimax_m_plan_declares_a_display_name()
+  -- The module name is a configuration key, not a label: the pill, picker row
+  -- and API listing read "MiniMax M Plan" while everything that looks the
+  -- provider up (`api_key`, quota, `/provider`) still uses `minimax_m_plan`.
+  local provider = require('chat.providers.minimax_m_plan')
+  local provider_list = require('chat.providers')
+  lu.assertEquals('MiniMax M Plan', provider.display_name)
+  lu.assertEquals('MiniMax M Plan', provider_list.display_name('minimax_m_plan'))
+  lu.assertEquals(
+    'MiniMax M Plan (minimax_m_plan)',
+    provider_list.display_label('minimax_m_plan')
+  )
+end
+
 function TestProviders:test_openai_forwards_effort_to_reasoning_models()
   -- `reasoning_effort` came with the reasoning line (o-series / gpt-5).
   local _, _, body = do_request_with_effort('openai', 'high', 'o3-mini')
