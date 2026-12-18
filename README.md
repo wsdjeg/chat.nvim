@@ -37,19 +37,18 @@ unified environment.
 
 ## ✨ Features
 
-- **🤖 28 AI Providers** - DeepSeek, OpenAI, Anthropic, GitHub Models, Gemini, Ollama, Baidu, Xiaomi, Alibaba Cloud, Moonshot, Tencent, OpenRouter, SiliconFlow, OpenCode, MiniMax, and more
-- **🧠 Three-Tier Memory** - Working, daily, and long-term memory with automatic extraction and priority-based retrieval
-- **🛠️ 49 Built-in Tools** - File operations, Git integration, web search and fetch, email, scheduling, user profiles
-- **🧩 Slash Commands** - Built-in skills (`/model`, `/provider`, `/cwd`, `/pin`, `/title`, `/retry`, `/help`, ...) plus your own via `register_skill()`
-- **🔍 Lazy Tool Discovery** - Only essential tools are sent with each request; the rest are activated on demand through a built-in catalog
-- **🔄 Parallel Sessions** - Multiple conversations with different models and working directories at the same time
-- **🔌 MCP Protocol** - Native Model Context Protocol support via stdio and HTTP transports
+- **🤖 28 AI Providers** - DeepSeek, OpenAI, Anthropic, Gemini, Ollama, and more
+- **🧠 Memory & User Profiles** - Three-tier memory (working, daily, long-term) plus per-user preferences
+- **🛠️ 49 Built-in Tools** - Files, Git, search, web, email, scheduling, and more
+- **🧩 Slash Commands** - Built-in skills plus your own via `register_skill()`
+- **🔍 Lazy Tool Discovery** - Only essential tools per request; the rest activate on demand
+- **🔄 Parallel Sessions** - Multiple conversations, each with its own model and cwd
+- **🔌 MCP Protocol** - Native Model Context Protocol over stdio and HTTP
 - **💬 IM Integration** - Discord, Telegram, Slack, Lark, DingTalk, WeCom, WeChat
-- **🌐 HTTP API** - Built-in server for external integration with API key authentication
-- **👤 User Profiles** - Per-user preferences and skills for personalized assistance
-- **⏰ Scheduled Tasks** - One-time or recurring tasks that persist across Neovim restarts
-- **📊 Quota Meters** - Subscription providers that publish a usage endpoint (OpenCode Go, MiniMax M Plan, BigModel Coding Plan — or your own via `M.usage`) show their 5h / 7d allowance as the last pill of the prompt window title
-- **⚡ Streaming Responses** - Real-time AI responses with cancellation, auto-continuation and token tracking
+- **🌐 HTTP API** - Built-in server with API key authentication
+- **⏰ Scheduled Tasks** - One-time or recurring, persisted across restarts
+- **📊 Quota Meters** - Subscription usage as a pill in the prompt window title
+- **⚡ Streaming Responses** - Real-time output with cancellation, continuation, and token tracking
 
 ## 🚀 Quick Start
 
