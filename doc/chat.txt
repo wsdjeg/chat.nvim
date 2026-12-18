@@ -2119,6 +2119,7 @@ configured API key (except `GET /session` HTML preview).
 | `/sessions/:id`           | GET    | Get details for a single session                    |
 | `/sessions/:id/raw`       | GET    | Get raw cache JSON for a session                    |
 | `/providers`              | GET    | Get a list of all supported AI providers and models |
+| `/quota`                  | GET    | Get the subscription quota snapshot (poll until it fills) |
 | `/messages`               | GET    | Get messages for a session (requires `session`, optional `since`) |
 | `/session/new`            | POST   | Create a new session                                |
 | `/session/:id`            | DELETE | Delete a session                                    |
@@ -2135,6 +2136,16 @@ configured API key (except `GET /session` HTML preview).
 Query Parameters for `/messages`:
 - `session` (required): Session ID
 - `since` (optional): 1-indexed message index, returns messages[index..end]
+
+GET `/quota`:
+- Returns the subscription quota snapshot of every provider that declares a
+  `usage` endpoint; the same numbers the prompt title pill shows
+- **It is a snapshot, not a live counter**: fetching is asynchronous, so the
+  first request may come back with `refreshing = true` and no `meters` - poll
+  again until `meters` appears
+- Query: `provider=<name>` for one provider, `refresh=true` to skip the TTL
+- A provider without a `usage` endpoint answers `200` with
+  `{ "supported": false }` instead of `404`
 
 GET `/sessions`:
 - **Success**: HTTP 200 OK, returns a JSON array of session objects

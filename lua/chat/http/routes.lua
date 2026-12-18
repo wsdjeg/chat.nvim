@@ -387,6 +387,54 @@ local function handle_reset_usage_stats(client)
   response.send_response(client, 204)
 end
 
+--- GET /quota: subscription quota snapshot of the usage-capable providers.
+---
+--- Query: ?provider=name  restrict the answer to one provider
+---        ?refresh=true   skip the TTL and refetch now
+---
+--- The answer is a snapshot, never a live count: `quota.refresh()` spawns the
+--- fetch through `vim.system` and returns immediately, so the very first
+--- request cannot have numbers yet. It reports `refreshing = true` without
+--- `meters`, and the client polls once more. Every provider is refreshed with
+--- the plain (non-forced) call, so the 60s TTL and the in-flight guard absorb
+--- repeated polling without hammering the upstream endpoint.
+local function handle_get_quota(client, path)
+  local quota = require('chat.quota')
+  local query = path:match('^/quota%?(.*)$')
+
+  local force = query ~= nil and query:match('refresh=true') ~= nil
+  local wanted = query and query:match('provider=([^&]+)')
+  if wanted then
+    wanted = url_decode(wanted)
+  end
+
+  local names = {}
+  if wanted then
+    names[1] = wanted
+  else
+    -- Same source as GET /providers: no second provider list to drift.
+    for _, name in ipairs(require('chat.providers').list()) do
+      if quota.supported(name) then
+        names[#names + 1] = name
+      end
+    end
+  end
+
+  local providers = {}
+  for _, name in ipairs(names) do
+    if quota.supported(name) then
+      quota.refresh(name, force)
+      providers[name] = quota.snapshot(name)
+    else
+      -- Unknown or usage-less provider: 200 with `supported = false` rather
+      -- than a 404, so a client hides the block instead of handling an error.
+      providers[name] = { supported = false }
+    end
+  end
+
+  response.send_json(client, 200, { providers = providers })
+end
+
 --- POST /session/new: create new session
 local function handle_new_session(client, body, content_length)
   -- Parse the optional body first: an unknown provider or an unknown
@@ -1556,6 +1604,8 @@ function M.handle_request(client, method, path, headers, body, content_length)
     handle_get_usage_stats(client, path)
   elseif method == 'DELETE' and path == '/usage-stats' then
     handle_reset_usage_stats(client)
+  elseif method == 'GET' and (path == '/quota' or path:match('^/quota%?')) then
+    handle_get_quota(client, path)
   elseif method == 'GET' and path == '/trash' then
     handle_list_trash(client)
   elseif method == 'POST' and path:match('^/trash/[^/]+/restore$') then

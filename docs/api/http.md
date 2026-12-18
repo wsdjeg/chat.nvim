@@ -91,6 +91,7 @@ nvim --headless -c "luafile server.lua"
 | `/logs` | DELETE | Clear the runtime log |
 | `/usage-stats` | GET | Get per provider/model request & token statistics (supports `since`, `hours`, `days` windows) |
 | `/usage-stats` | DELETE | Clear all usage statistics |
+| `/quota` | GET | Get the subscription quota snapshot per provider (supports `provider`, `refresh`) |
 | `/trash` | GET | List soft-deleted sessions that can still be restored |
 | `/trash/{target}/restore` | POST | Restore a deleted session |
 | `/trash/{target}` | DELETE | Permanently purge a deleted session |
@@ -667,6 +668,78 @@ Clear all usage statistics (the `total`, `hourly` and `daily` layers of `{storag
 
 ```bash
 curl -X DELETE http://127.0.0.1:7777/usage-stats -H "X-API-Key: your-secret-key"
+```
+
+---
+
+### GET `/quota`
+
+Get the subscription quota snapshot of the providers that declare a `usage` endpoint (the same numbers the `5h 30% · 7d 50%` pill in the prompt window title shows).
+
+> **This endpoint is a snapshot, not a live counter.** The numbers are fetched in
+> the background (`vim.system`), so the **first request cannot return meters**.
+> It answers with `refreshing: true` and no `meters` field; poll again a moment
+> later. Repeated polling is safe: a 60s TTL and an in-flight guard prevent
+> another request per provider.
+
+**Query Parameters:**
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `provider` | string | No | Restrict the answer to one provider |
+| `refresh` | boolean | No | `refresh=true` skips the TTL and refetches now; still asynchronous, so this response keeps the previous snapshot and only the next poll is faster |
+
+Without `provider`, only providers that support quota (i.e. declare a `usage` endpoint) are listed.
+
+**Response (200 OK):**
+
+```json
+{
+  "providers": {
+    "opencode_go": {
+      "supported": true,
+      "meters": [ { "label": "5h", "percent": 30 }, { "label": "7d", "percent": 50 } ],
+      "label": "5h 30% · 7d 50%",
+      "age_ms": 12400,
+      "refreshing": false,
+      "failed": false
+    },
+    "minimax_m_plan": {
+      "supported": true,
+      "refreshing": true,
+      "failed": false
+    },
+    "glm-5.3": { "supported": false }
+  }
+}
+```
+
+**Response Fields:**
+
+| Field | Type | Description |
+|---|---|---|
+| `supported` | boolean | The provider declares a `usage` endpoint. `false` means no quota is available for it - hide the block |
+| `meters` | array | Normalised `{ label, percent }` entries. **Absent** (not `null`) when no numbers have been fetched yet |
+| `label` | string | Server-rendered plain text, identical to what the Neovim title shows |
+| `age_ms` | number | Age of the snapshot in milliseconds, for a "fetched 12s ago" hint |
+| `refreshing` | boolean | A fetch is currently in flight. Absent `meters` plus `refreshing: true` means the first load is still running - poll again |
+| `failed` | boolean | The last fetch failed. `meters`, when present, is the stale value from the last success |
+
+Fields with no value are omitted rather than sent as `null`.
+
+An unknown provider name, or one without quota support, is answered with `200` and `{ "supported": false }` - not a `404` - so a client can treat "no quota to show" as one case.
+
+**Examples:**
+
+```bash
+# Quota of every usage-capable provider
+curl http://127.0.0.1:7777/quota -H "X-API-Key: your-secret-key"
+
+# Only one provider
+curl "http://127.0.0.1:7777/quota?provider=opencode_go" -H "X-API-Key: your-secret-key"
+
+# Force a refetch (still asynchronous - poll once more to see the new value)
+curl "http://127.0.0.1:7777/quota?refresh=true" -H "X-API-Key: your-secret-key"
 ```
 
 ---

@@ -41,6 +41,16 @@
 --
 -- Providers without a `usage` table are a no-op - `M.label()` returns nil and
 -- the pill is simply absent, instead of an empty badge.
+--
+-- The cache keeps the normalised meters, never the rendered label: two fields
+-- saying the same thing inevitably drift apart (one refreshed by `force`, the
+-- other not), while `render()` on the read path is two string concatenations
+-- and costs nothing on a title rebuild. The structured windows also stay
+-- visible to readers outside the title - `GET /quota` serves the same snapshot.
+--
+-- `failed` tells "never fetched" apart from "fetched and it broke": the latter
+-- keeps the previous meters around, and an HTTP client needs to know whether an
+-- empty answer means loading or a stale value.
 
 local M = {}
 
@@ -205,9 +215,10 @@ M._clock = function()
   return vim.uv.now()
 end
 
--- provider -> { at = ms, label = string|nil }
--- `label` is nil when the endpoint answered something we could not read, in
--- which case the previous label (if any) is kept and only `at` moves forward.
+-- provider -> { at = ms, meters = table[]|nil, failed = boolean }
+-- `meters` is nil before the first successful fetch; a failed fetch keeps the
+-- previous meters (if any) and only flips `failed`, so a single hiccup does not
+-- make the pill flicker away.
 local cache = {}
 
 -- provider -> true while a fetch is in flight. Guards against spawning one
@@ -221,6 +232,52 @@ function M.supported(provider)
   return provider_spec(provider) ~= nil
 end
 
+--- Normalised meter list of a decoded usage payload, or nil when nothing is
+--- readable.
+---
+--- A provider either lists `meters` (read from `payload.usage[key].percent`) or
+--- ships a `parse(payload)` returning `{ label, percent }` entries for a shape
+--- that does not fit that layout; both land here, so the percentages are
+--- normalised exactly once - the cache stores integers, never `"8%"` strings.
+--- @param spec table usage spec (see provider_spec)
+--- @param payload any decoded JSON
+--- @return table[]|nil meters list of { label = string, percent = integer }
+function M.parse_meters(spec, payload)
+  if type(spec) ~= 'table' or type(payload) ~= 'table' then
+    return nil
+  end
+
+  local raw
+  if spec.parse then
+    local ok, meters = pcall(spec.parse, payload)
+    if not ok then
+      return nil
+    end
+    raw = meters
+  elseif type(spec.meters) == 'table' then
+    raw = read_usage_meters(spec.meters, payload)
+  else
+    return nil
+  end
+  if type(raw) ~= 'table' then
+    return nil
+  end
+
+  local out = {}
+  for _, meter in ipairs(raw) do
+    if type(meter) == 'table' and type(meter.label) == 'string' then
+      local percent = normalize_percent(meter.percent)
+      if percent then
+        out[#out + 1] = { label = meter.label, percent = percent }
+      end
+    end
+  end
+  if #out == 0 then
+    return nil
+  end
+  return out
+end
+
 --- Turn a decoded usage payload into the pill label.
 ---
 --- A provider either lists `meters` (read from `payload.usage[key].percent`) or
@@ -230,26 +287,14 @@ end
 --- @param payload any decoded JSON
 --- @return string|nil label e.g. "5h 30% · 7d 50%", nil when nothing is readable
 function M.format(spec, payload)
-  if type(spec) ~= 'table' or type(payload) ~= 'table' then
-    return nil
-  end
-  if spec.parse then
-    local ok, meters = pcall(spec.parse, payload)
-    if not ok then
-      return nil
-    end
-    return render(meters)
-  end
-  if type(spec.meters) ~= 'table' then
-    return nil
-  end
-  return render(read_usage_meters(spec.meters, payload))
+  return render(M.parse_meters(spec, payload))
 end
 
 --- Cached pill label for a provider, or nil when there is nothing to show.
 ---
 --- Pure read: no fetch is started here, because this runs inside the title
---- builder, which is called on every redraw and must stay cheap.
+--- builder, which is called on every redraw and must stay cheap. The label is
+--- derived from the cached meters rather than stored beside them.
 --- @param provider string|nil Provider module name
 --- @return string|nil label text (no surrounding spaces)
 function M.label(provider)
@@ -257,7 +302,48 @@ function M.label(provider)
     return nil
   end
   local entry = cache[provider]
-  return entry and entry.label or nil
+  if not entry or not entry.meters then
+    return nil
+  end
+  return render(entry.meters)
+end
+
+--- Cached normalised meters of a provider, or nil when there are none yet.
+---
+--- Pure cache read with no side effect: the caller gets the table the cache
+--- holds and must treat it as read-only.
+--- @param provider string|nil Provider module name
+--- @return table[]|nil meters list of { label = string, percent = integer }
+function M.meters(provider)
+  if not M.supported(provider) then
+    return nil
+  end
+  local entry = cache[provider]
+  return entry and entry.meters or nil
+end
+
+--- Full view of a provider's quota for the HTTP layer.
+---
+--- The fields mirror the `GET /quota` response one to one, so the route only
+--- has to serialise: whether a client should poll again is already encoded
+--- here (`meters` absent plus `refreshing` true means "first load in flight",
+--- `failed` plus `meters` present means "stale value from the last success").
+--- @param provider string|nil Provider module name
+--- @return table snapshot { supported, meters, label, age_ms, refreshing, failed }
+function M.snapshot(provider)
+  if not M.supported(provider) then
+    return { supported = false }
+  end
+  local entry = cache[provider]
+  local meters = entry and entry.meters or nil
+  return {
+    supported = true,
+    meters = meters, -- nil = no numbers yet
+    label = meters and render(meters) or nil, -- for plain-text clients
+    age_ms = entry and (M._clock() - entry.at) or nil,
+    refreshing = inflight[provider] == true,
+    failed = entry and entry.failed or false,
+  }
 end
 
 --- Repaint the prompt title once fresh numbers have arrived.
@@ -330,7 +416,7 @@ function M.refresh(provider, force)
     -- Whatever happens below, stamp the attempt: without it a broken endpoint
     -- would be re-fetched on every single title rebuild.
     local previous = cache[provider]
-    local label = previous and previous.label or nil
+    local meters = previous and previous.meters or nil
     local failed = false
 
     if out.code ~= 0 then
@@ -346,18 +432,18 @@ function M.refresh(provider, force)
         failed = true
         log.debug('quota: ' .. provider .. ' usage payload is not JSON')
       else
-        local fresh = M.format(spec, payload)
+        local fresh = M.parse_meters(spec, payload)
         if fresh == nil then
           failed = true
           log.debug('quota: ' .. provider .. ' usage payload has no meters')
         else
-          label = fresh
+          meters = fresh
         end
       end
     end
 
-    cache[provider] = { at = M._clock(), label = label }
-    -- On failure the previous label survives (if there was one) so a single
+    cache[provider] = { at = M._clock(), meters = meters, failed = failed }
+    -- On failure the previous meters survive (if there were any) so a single
     -- hiccup does not make the pill flicker away; the redraw is skipped then,
     -- because nothing visible changed.
     if not failed then
