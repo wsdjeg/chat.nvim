@@ -408,6 +408,21 @@ provider = 'volcengine_coding_plan'
 model = 'deepseek-v4-pro'
 ```
 
+**Available Models:**
+
+- `doubao-seed-evolving` - Doubao, 1M context, upgraded weekly under one model id
+- `doubao-seed-2.1-pro` - Doubao flagship, Coding / Agent / multimodal
+- `doubao-seed-2.1-lite` - Doubao multimodal (text, vision, audio), 1M context
+- `doubao-seed-2.0-mini` - Doubao low-latency, high-concurrency, cost-first
+- `glm-5.4` - GLM flagship, MoE, long-horizon Agent and multi-file work
+- `glm-5.3` - Previous GLM flagship, 1M context
+- `glm-5.3-flash` - GLM native multimodal, lowest cost
+- `deepseek-v4.1-flash-economy` - Cost tier of V4.1 Flash: same weights, slower generation
+- `deepseek-v4.1-flash-1214` - 1214 snapshot of V4.1 Flash, 1049K context, 384K output
+- `deepseek-v4-flash` - DeepSeek fast model
+- `deepseek-v4-pro` - DeepSeek flagship, thinking and non-thinking modes, 1M context
+- `kimi-k3.1-pro` - Kimi flagship for long-horizon tasks and agentic coding
+
 **Configuration:**
 
 ```lua
@@ -422,6 +437,7 @@ api_key = {
 - Supports streaming and thinking mode
 - Honours `reasoning_effort`: the session's level (config `reasoning_effort`, default `high`, changed per session with `/reasoning`) is forwarded as `reasoning_effort`. Ark accepts `none`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`, and maps the levels a given model does not implement to the nearest equivalent. When the level is cleared the field is omitted and the model keeps its own default depth (`high` for Doubao, `medium` for the 2.0 models, `max` for GLM)
 - `thinking.type` is always `enabled`: some models (e.g. `glm-5.3-flash`) no longer accept `disabled`, so use `reasoning_effort = 'none'` to turn thinking off
+- `deepseek-v4.1-flash-economy` is the cost-optimised tier of DeepSeek V4.1 Flash: identical weights and results, slower generation, so it keeps the same 384K `max_tokens` ceiling
 - `deepseek-v4.1-flash-1214` is the 1214 snapshot of DeepSeek V4.1 Flash: 1049K context, 384K output ceiling (sent as `max_tokens`, like the other DeepSeek entries in the plan)
 
 ### 21. MiMo Token Plan

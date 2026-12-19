@@ -585,6 +585,30 @@ function TestProviders:test_volcengine_coding_plan_flags()
   lu.assertEquals(body.max_tokens, 4096)
 end
 
+function TestProviders:test_volcengine_coding_plan_model_catalog()
+  -- The console listing covers Doubao, GLM, DeepSeek and Kimi only: MiniMax
+  -- dropped out of the plan, so it must not stay selectable.
+  local provider = require('chat.providers.volcengine_coding_plan')
+  local models = provider.available_models()
+  lu.assertFalse(vim.tbl_contains(models, 'minimax-m3'), 'MiniMax left the plan')
+  for _, name in ipairs({
+    'kimi-k3.1-pro',
+    'deepseek-v4.1-flash-economy',
+    'glm-5.4',
+  }) do
+    lu.assertTrue(vim.tbl_contains(models, name), name .. ' is selectable')
+  end
+
+  local _, _, body = do_request('volcengine_coding_plan', nil, 'glm-5.4')
+  lu.assertEquals(body.max_tokens, 128000)
+
+  _, _, body = do_request('volcengine_coding_plan', nil, 'deepseek-v4.1-flash-economy')
+  lu.assertEquals(body.max_tokens, 384 * 1024)
+
+  _, _, body = do_request('volcengine_coding_plan', nil, 'kimi-k3.1-pro')
+  lu.assertEquals(body.max_tokens, 32 * 1024)
+end
+
 function TestProviders:test_volcengine_coding_plan_deepseek_v41_flash_1214()
   -- The 1214 snapshot of DeepSeek V4.1 Flash is a separate model id on the
   -- plan: 1049K context, 384K output, listed next to the unsuffixed id.

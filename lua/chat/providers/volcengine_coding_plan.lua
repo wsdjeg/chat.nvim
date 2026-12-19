@@ -9,15 +9,17 @@ local sessions = require('chat.sessions')
 local tokens = require('chat.tokens')
 local util = require('chat.util')
 
+-- Output ceiling per model. Models missing here (all the Doubao entries) fall
+-- back to the conservative default below.
 local model_max_tokens = {
   ['deepseek-v4-flash'] = 384 * 1024,
   ['deepseek-v4-pro'] = 384 * 1024,
-  ['deepseek-v4.1-flash'] = 384 * 1024,
   ['deepseek-v4.1-flash-1214'] = 384 * 1024,
-  ['minimax-m3'] = 128 * 1024,
-  ['kimi-k2.7-code'] = 32 * 1024,
-  ['kimi-k2.8-preview'] = 32 * 1024,
-  ['kimi-k3'] = 32 * 1024,
+  -- The economy tier runs the same weights as the standard V4.1 Flash and is
+  -- only slower to generate, so it keeps the same output ceiling.
+  ['deepseek-v4.1-flash-economy'] = 384 * 1024,
+  ['kimi-k3.1-pro'] = 32 * 1024,
+  ['glm-5.4'] = 128000,
   ['glm-5.3'] = 128000,
   ['glm-5.3-flash'] = 128000,
 }
@@ -28,20 +30,22 @@ end
 
 function M.available_models()
   return {
+    -- Doubao
     'doubao-seed-evolving',
     'doubao-seed-2.1-pro',
     'doubao-seed-2.1-lite',
     'doubao-seed-2.0-mini',
-    'minimax-m3',
+    -- GLM
+    'glm-5.4',
     'glm-5.3',
     'glm-5.3-flash',
-    'deepseek-v4.1-flash',
+    -- DeepSeek
+    'deepseek-v4.1-flash-economy',
     'deepseek-v4.1-flash-1214',
     'deepseek-v4-flash',
     'deepseek-v4-pro',
-    'kimi-k2.7-code',
-    'kimi-k2.8-preview',
-    'kimi-k3',
+    -- Kimi
+    'kimi-k3.1-pro',
   }
 end
 
