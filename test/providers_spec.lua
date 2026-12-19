@@ -606,7 +606,21 @@ function TestProviders:test_volcengine_coding_plan_model_catalog()
   lu.assertEquals(body.max_tokens, 384 * 1024)
 
   _, _, body = do_request('volcengine_coding_plan', nil, 'kimi-k3.1-pro')
-  lu.assertEquals(body.max_tokens, 32 * 1024)
+  lu.assertEquals(body.max_tokens, 1024 * 1024, 'Kimi k3.1 pro allows 1024K output')
+
+  -- Every Doubao id publishes its own output ceiling: the Seed 2.1 entries and
+  -- the evolving model allow 256K, the 2.0 mini 128K.
+  for _, name in ipairs({
+    'doubao-seed-evolving',
+    'doubao-seed-2.1-pro',
+    'doubao-seed-2.1-lite',
+  }) do
+    _, _, body = do_request('volcengine_coding_plan', nil, name)
+    lu.assertEquals(body.max_tokens, 256 * 1024, name .. ' output ceiling')
+  end
+
+  _, _, body = do_request('volcengine_coding_plan', nil, 'doubao-seed-2.0-mini')
+  lu.assertEquals(body.max_tokens, 128 * 1024, 'doubao-seed-2.0-mini output ceiling')
 end
 
 function TestProviders:test_volcengine_coding_plan_deepseek_v41_flash_1214()

@@ -9,19 +9,28 @@ local sessions = require('chat.sessions')
 local tokens = require('chat.tokens')
 local util = require('chat.util')
 
--- Output ceiling per model. Models missing here (all the Doubao entries) fall
--- back to the conservative default below.
+-- Output ceiling per model, taken from the plan's model listing (each entry
+-- publishes its own max output). Every selectable id is listed here, so the
+-- fallback below only covers ids the plan adds later.
 local model_max_tokens = {
+  -- Doubao
+  ['doubao-seed-evolving'] = 256 * 1024,
+  ['doubao-seed-2.1-pro'] = 256 * 1024,
+  ['doubao-seed-2.1-lite'] = 256 * 1024,
+  ['doubao-seed-2.0-mini'] = 128 * 1024,
+  -- GLM
+  ['glm-5.4'] = 128000,
+  ['glm-5.3'] = 128000,
+  ['glm-5.3-flash'] = 128000,
+  -- DeepSeek
   ['deepseek-v4-flash'] = 384 * 1024,
   ['deepseek-v4-pro'] = 384 * 1024,
   ['deepseek-v4.1-flash-1214'] = 384 * 1024,
   -- The economy tier runs the same weights as the standard V4.1 Flash and is
   -- only slower to generate, so it keeps the same output ceiling.
   ['deepseek-v4.1-flash-economy'] = 384 * 1024,
-  ['kimi-k3.1-pro'] = 32 * 1024,
-  ['glm-5.4'] = 128000,
-  ['glm-5.3'] = 128000,
-  ['glm-5.3-flash'] = 128000,
+  -- Kimi
+  ['kimi-k3.1-pro'] = 1024 * 1024,
 }
 
 local function get_max_tokens(model)

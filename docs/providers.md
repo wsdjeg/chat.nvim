@@ -410,18 +410,18 @@ model = 'deepseek-v4-pro'
 
 **Available Models:**
 
-- `doubao-seed-evolving` - Doubao, 1M context, upgraded weekly under one model id
-- `doubao-seed-2.1-pro` - Doubao flagship, Coding / Agent / multimodal
-- `doubao-seed-2.1-lite` - Doubao multimodal (text, vision, audio), 1M context
-- `doubao-seed-2.0-mini` - Doubao low-latency, high-concurrency, cost-first
-- `glm-5.4` - GLM flagship, MoE, long-horizon Agent and multi-file work
-- `glm-5.3` - Previous GLM flagship, 1M context
-- `glm-5.3-flash` - GLM native multimodal, lowest cost
-- `deepseek-v4.1-flash-economy` - Cost tier of V4.1 Flash: same weights, slower generation
-- `deepseek-v4.1-flash-1214` - 1214 snapshot of V4.1 Flash, 1049K context, 384K output
-- `deepseek-v4-flash` - DeepSeek fast model
-- `deepseek-v4-pro` - DeepSeek flagship, thinking and non-thinking modes, 1M context
-- `kimi-k3.1-pro` - Kimi flagship for long-horizon tasks and agentic coding
+- `doubao-seed-evolving` - Doubao, 1049K context, 256K output, image / video / audio input, upgraded weekly under one model id
+- `doubao-seed-2.1-pro` - Doubao flagship, Coding / Agent, 1049K context, 256K output, image / video input
+- `doubao-seed-2.1-lite` - Doubao multimodal (text, vision, audio), 1049K context, 256K output
+- `doubao-seed-2.0-mini` - Doubao low-latency, high-concurrency, cost-first, 262K context, 128K output, image / video / audio input
+- `glm-5.4` - GLM flagship, MoE, long-horizon Agent and multi-file work, 1049K context, 128K output, image / video input
+- `glm-5.3` - Previous GLM flagship, 1049K context, 128K output
+- `glm-5.3-flash` - GLM native multimodal, lowest cost, 1049K context, 128K output, image / video input
+- `deepseek-v4.1-flash-economy` - Cost tier of V4.1 Flash: same weights, slower generation, 1049K context, 384K output, image / video input
+- `deepseek-v4.1-flash-1214` - 1214 snapshot of V4.1 Flash, 1049K context, 384K output, image / video input
+- `deepseek-v4-flash` - DeepSeek fast model, 1049K context, 384K output
+- `deepseek-v4-pro` - DeepSeek flagship, thinking and non-thinking modes, 1049K context, 384K output
+- `kimi-k3.1-pro` - Kimi flagship for long-horizon tasks and agentic coding, 1049K context, 1024K output, image / video input
 
 **Configuration:**
 
@@ -439,6 +439,7 @@ api_key = {
 - `thinking.type` is always `enabled`: some models (e.g. `glm-5.3-flash`) no longer accept `disabled`, so use `reasoning_effort = 'none'` to turn thinking off
 - `deepseek-v4.1-flash-economy` is the cost-optimised tier of DeepSeek V4.1 Flash: identical weights and results, slower generation, so it keeps the same 384K `max_tokens` ceiling
 - `deepseek-v4.1-flash-1214` is the 1214 snapshot of DeepSeek V4.1 Flash: 1049K context, 384K output ceiling (sent as `max_tokens`, like the other DeepSeek entries in the plan)
+- Every selectable id sends its own `max_tokens` ceiling taken from the plan's model listing: 1024K for `kimi-k3.1-pro`, 384K for the four DeepSeek entries, 256K for the Doubao Seed 2.1 models and `doubao-seed-evolving`, 128K for `doubao-seed-2.0-mini` and the three GLM models. Ids the plan adds later fall back to 4096
 
 ### 21. MiMo Token Plan
 
