@@ -422,6 +422,7 @@ api_key = {
 - Supports streaming and thinking mode
 - Honours `reasoning_effort`: the session's level (config `reasoning_effort`, default `high`, changed per session with `/reasoning`) is forwarded as `reasoning_effort`. Ark accepts `none`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`, and maps the levels a given model does not implement to the nearest equivalent. When the level is cleared the field is omitted and the model keeps its own default depth (`high` for Doubao, `medium` for the 2.0 models, `max` for GLM)
 - `thinking.type` is always `enabled`: some models (e.g. `glm-5.3-flash`) no longer accept `disabled`, so use `reasoning_effort = 'none'` to turn thinking off
+- `deepseek-v4.1-flash-1214` is the 1214 snapshot of DeepSeek V4.1 Flash: 1049K context, 384K output ceiling (sent as `max_tokens`, like the other DeepSeek entries in the plan)
 
 ### 21. MiMo Token Plan
 

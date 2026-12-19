@@ -585,6 +585,26 @@ function TestProviders:test_volcengine_coding_plan_flags()
   lu.assertEquals(body.max_tokens, 4096)
 end
 
+function TestProviders:test_volcengine_coding_plan_deepseek_v41_flash_1214()
+  -- The 1214 snapshot of DeepSeek V4.1 Flash is a separate model id on the
+  -- plan: 1049K context, 384K output, listed next to the unsuffixed id.
+  local provider = require('chat.providers.volcengine_coding_plan')
+  local models = provider.available_models()
+  local found = false
+  for _, name in ipairs(models) do
+    if name == 'deepseek-v4.1-flash-1214' then
+      found = true
+      break
+    end
+  end
+  lu.assertTrue(found, 'deepseek-v4.1-flash-1214 is selectable')
+
+  local _, _, body = do_request('volcengine_coding_plan', nil, 'deepseek-v4.1-flash-1214')
+  lu.assertEquals(body.model, 'deepseek-v4.1-flash-1214')
+  lu.assertEquals(body.max_tokens, 384 * 1024)
+  lu.assertEquals(body.thinking.type, 'enabled')
+end
+
 function TestProviders:test_volcengine_coding_plan_forwards_reasoning_effort()
   -- Ark's Chat API takes the thinking depth in `reasoning_effort`. The level
   -- is stored verbatim (Ark maps the levels a model does not implement), so a
