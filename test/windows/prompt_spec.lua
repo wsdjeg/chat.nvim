@@ -21,6 +21,8 @@ function TestWindowsPrompt:setUp()
     winhighlight = '',
   })
   sessions.get_session_title = function() return 't' end
+  -- `openai` declares `display_name = 'OpenAI'`, so the provider pill reads
+  -- the readable name while the session keeps the module name.
   sessions.get_session_provider = function() return 'openai' end
   sessions.get_session_model = function() return 'gpt' end
   sessions.get_session_reasoning_effort = function() return '' end
@@ -107,6 +109,11 @@ end
 --
 -- Since the pills are separate chunks joined by a border connector, tests
 -- flatten them back into one string to assert on the words.
+--
+-- Every built-in provider declares a `display_name`, so the provider pill
+-- shows the readable name (`openai` renders as `OpenAI`, `opencode_go` as
+-- `OpenCode Go`). The fallback to the module name is covered separately with
+-- a fake module that declares none.
 
 --- Concatenate all title chunk texts into a single readable string.
 --- @param chunks table[] window title chunks
@@ -135,20 +142,20 @@ end
 
 function TestWindowsPrompt:testBuildTitleSeparatesProviderAndModel()
   local title = prompt.build_title('sess')
-  lu.assertStrContains(title, 'openai | gpt')
+  lu.assertStrContains(title, 'OpenAI | gpt')
 end
 
 function TestWindowsPrompt:testBuildTitleIncludesReasoningEffort()
   sessions.get_session_reasoning_effort = function() return 'high' end
   local title = prompt.build_title('sess')
-  lu.assertStrContains(title, 'openai | gpt | high')
+  lu.assertStrContains(title, 'OpenAI | gpt | high')
 end
 
 function TestWindowsPrompt:testBuildTitleOmitsEmptyReasoningEffort()
   sessions.get_session_reasoning_effort = function() return '' end
   local title = prompt.build_title('sess')
   lu.assertNotStrContains(title, 'gpt |  ')
-  lu.assertStrContains(title, 'openai | gpt')
+  lu.assertStrContains(title, 'OpenAI | gpt')
 end
 
 function TestWindowsPrompt:testWindowTitleSeparatesProviderModelEffort()
@@ -158,7 +165,7 @@ function TestWindowsPrompt:testWindowTitleSeparatesProviderModelEffort()
   -- provider, model, effort and cwd: four pills, three connectors
   lu.assertEquals(15, #conf.title)
   local labels = pill_labels_of(conf.title)
-  lu.assertEquals('openai', labels[1])
+  lu.assertEquals('OpenAI', labels[1])
   lu.assertEquals('gpt', labels[2])
   lu.assertEquals('medium', labels[3])
   lu.assertEquals(vim.fn.getcwd(), labels[4])
@@ -170,7 +177,7 @@ function TestWindowsPrompt:testWindowTitleOmitsEffortPillWhenUnset()
   local conf = vim.api.nvim_win_get_config(prompt.get_win())
   local labels = pill_labels_of(conf.title)
   lu.assertEquals(3, #labels)
-  lu.assertEquals('openai', labels[1])
+  lu.assertEquals('OpenAI', labels[1])
   lu.assertEquals('gpt', labels[2])
 end
 
@@ -183,7 +190,7 @@ function TestWindowsPrompt:testBuildTitleOmitsSessionTitle()
   sessions.get_session_title = function() return 'My Session' end
   local title = prompt.build_title('sess')
   lu.assertNotStrContains(title, 'My Session')
-  lu.assertStrContains(title, 'openai | gpt')
+  lu.assertStrContains(title, 'OpenAI | gpt')
 end
 
 function TestWindowsPrompt:testBuildTitleWithIntegrations()
@@ -204,7 +211,7 @@ function TestWindowsPrompt:testWindowTitleUsesBuildTitle()
   prompt.open_window(self.buf, 0, 0, 40, 'sess')
   local conf = vim.api.nvim_win_get_config(prompt.get_win())
   local labels = pill_labels_of(conf.title)
-  lu.assertEquals('openai', labels[1])
+  lu.assertEquals('OpenAI', labels[1])
   lu.assertEquals('gpt', labels[2])
   lu.assertNotStrContains(title_text(conf.title), 'Input')
 end
@@ -273,7 +280,7 @@ function TestWindowsPrompt:testBuildTitleAppendsQuotaPillLast()
   sessions.getcwd = function() return '' end
   quota.label = function() return '5h 30% · 7d 50%' end
   local title = prompt.build_title('sess')
-  lu.assertEquals('opencode_go | gpt | 5h 30% · 7d 50%', title)
+  lu.assertEquals('OpenCode Go | gpt | 5h 30% · 7d 50%', title)
 end
 
 function TestWindowsPrompt:testBuildTitleUsesProviderDisplayName()
@@ -295,9 +302,15 @@ end
 function TestWindowsPrompt:testProviderPillFallsBackToModuleName()
   -- A provider without `display_name` (or an unknown one) keeps showing the
   -- module name, so no pill ever disappears from the title.
-  sessions.get_session_provider = function() return 'openai' end
+  package.preload['chat.providers.nameless_fake'] = function()
+    return {}
+  end
+  package.loaded['chat.providers.nameless_fake'] = nil
+  sessions.get_session_provider = function() return 'nameless_fake' end
   local title = prompt.build_title('sess')
-  lu.assertStrContains(title, 'openai | gpt')
+  lu.assertStrContains(title, 'nameless_fake | gpt')
+  package.preload['chat.providers.nameless_fake'] = nil
+  package.loaded['chat.providers.nameless_fake'] = nil
 end
 
 function TestWindowsPrompt:testQuotaIsRequestedByIdModuleName()
@@ -337,7 +350,7 @@ function TestWindowsPrompt:testWindowTitleShowsQuotaPill()
   local labels = pill_labels_of(conf.title)
   -- provider, model, cwd, quota: the quota pill is the last one
   lu.assertEquals('5h 30% · 7d 50%', labels[#labels])
-  lu.assertEquals('opencode_go', labels[1])
+  lu.assertEquals('OpenCode Go', labels[1])
 end
 
 function TestWindowsPrompt:testOpenWindowRequestsQuotaSnapshot()

@@ -639,7 +639,7 @@ api_key = {
 - `MiniMax-M4-Highspeed` is deliberately absent: it is pay-as-you-go only and an M Plan subscription key fails on it
 - Request body, `thinking.type`, `reasoning_effort` forwarding and the `max_completion_tokens` ceilings are identical to `minimax` — only the `api_key` field and the model list differ
 - Pick the provider that matches the key you own: `minimax` for a pay-as-you-go key, `minimax_m_plan` for an M Plan subscription key
-- Declares `display_name = 'MiniMax M Plan'`, so the prompt window title, the picker row, the `GET /providers` listing and the `/status` reply read the readable name while sessions, `api_key`, key rotation and the quota snapshot keep using `minimax_m_plan`
+- Declares `display_name = 'MiniMax M Plan'` (like every built-in provider), so the prompt window title, the picker row, the `GET /providers` listing and the `/status` reply read the readable name while sessions, `api_key`, key rotation and the quota snapshot keep using `minimax_m_plan`
 - The 5-hour and weekly meters are also shown as the last pill of the input window title (`5h 8% · 7d 19%`), read from `https://api.minimax.cn/backend/account/token_plan/remains_percent` with the subscription key and refreshed in the background. The `general` pool is used, a window reported as not applicable (`status` 3, e.g. the 5-hour window on a Scale plan) is dropped from the pill, and a `base_resp.status_code` of `1016` / `1003` keeps the previous numbers. See [Quota Meters](./usage/#quota-meters)
 - The pay-as-you-go `minimax` provider has no quota pill: its key bills the account balance, and the same endpoint answers `1016` / `1003` for it
 
@@ -827,7 +827,7 @@ A provider module must implement:
 ### Optional Fields
 
 - **`protocol`** - Specify which protocol to use (default: `openai`)
-- **`display_name`** - Readable name shown instead of the module name in the prompt window title, the picker row, the `GET /providers` listing and the `/status` reply. Rendering only: the module name stays the value stored in a session, the key in `api_key`, the argument of `/provider <name>` and the key of the quota snapshot cache. A module without it — or with a blank/non-string value — shows the module name:
+- **`display_name`** - Readable name shown instead of the module name in the prompt window title, the picker row, the `GET /providers` listing and the `/status` reply. Every built-in provider declares one (`openai` → `OpenAI`, `opencode_go` → `OpenCode Go`, `aliyuncs_coding_plan_anthropic` → `Bailian Coding Plan (Anthropic)`), so the pill never falls back to a module name you did not write yourself. Rendering only: the module name stays the value stored in a session, the key in `api_key`, the argument of `/provider <name>` and the key of the quota snapshot cache. A module without it — or with a blank/non-string value — shows the module name:
 
 ```lua
 -- Optional: how the provider reads in the UI

@@ -1,5 +1,8 @@
 local M = {}
 
+-- Display name only: see `chat.providers.display_name`.
+M.display_name = 'Volcengine'
+
 local job = require('job')
 local curl = require('chat.curl')
 local sessions = require('chat.sessions')

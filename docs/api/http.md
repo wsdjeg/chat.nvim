@@ -304,26 +304,27 @@ Get all registered providers and their available models.
 [
   {
     "name": "anthropic",
-    "display_name": "anthropic",
+    "display_name": "Claude",
     "models": ["claude-3-5-sonnet-20241022", "claude-3-opus-20240229"]
   },
   {
     "name": "deepseek",
-    "display_name": "deepseek",
+    "display_name": "DeepSeek",
     "models": ["deepseek-v4-pro", "deepseek-v4-flash"]
   },
   {
     "name": "openai",
-    "display_name": "openai",
+    "display_name": "OpenAI",
     "models": ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo"]
   }
 ]
 ```
 
-The two values match for the three providers shown because they declare no
-`display_name`; a provider that does — `minimax_m_plan` answers `"MiniMax M
-Plan"`, a custom one may say `M.display_name = 'My Provider'` — answers with
-that string instead.
+Every built-in provider declares a `display_name`, so the two fields differ:
+`name` stays the module name (`aliyuncs_coding_plan_anthropic`), `display_name`
+is what a human reads (`Bailian Coding Plan (Anthropic)`). A custom provider
+that declares none — or with a blank/non-string value — answers with `name` in
+both fields.
 
 **Response Fields:**
 

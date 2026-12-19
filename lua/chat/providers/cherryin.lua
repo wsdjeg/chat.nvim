@@ -1,5 +1,8 @@
 local M = {}
 
+-- Display name only: see `chat.providers.display_name`.
+M.display_name = 'CherryIN'
+
 local available_models = {}
 
 local systemObj

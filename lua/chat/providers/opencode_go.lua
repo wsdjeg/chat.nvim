@@ -11,6 +11,9 @@
 -- is sent with the catalog fetch too.
 local M = {}
 
+-- Display name only: see `chat.providers.display_name`.
+M.display_name = 'OpenCode Go'
+
 local PROVIDER = 'opencode_go'
 local BASE = 'https://opencode.ai/inference/go'
 

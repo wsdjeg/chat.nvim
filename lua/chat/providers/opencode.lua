@@ -12,6 +12,9 @@
 -- Go is the same gateway on a different base URL; see opencode_go.lua.
 local M = {}
 
+-- Display name only: see `chat.providers.display_name`.
+M.display_name = 'OpenCode'
+
 local PROVIDER = 'opencode'
 local BASE = 'https://opencode.ai/inference'
 

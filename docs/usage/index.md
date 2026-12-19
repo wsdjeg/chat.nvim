@@ -303,7 +303,7 @@ Pills that hold several values join them with a middle dot (`·`), never with a 
 
 Provider, model and reasoning effort are deliberately **separate badges** rather than one `provider | model` pill: they are three independent switches, so a model change repaints only its own pill and the reasoning level gets a badge of its own instead of being squeezed out.
 
-The provider pill reads the provider's `display_name` when its module declares one, and the module name otherwise. The display name is decoration only: a session still stores the module name, `api_key` is keyed by it, and the quota snapshot is fetched under it — so a provider can be renamed in the UI without touching what you configured or type.
+The provider pill reads the provider's `display_name` when its module declares one, and the module name otherwise. Every built-in provider declares one — `openai` reads as `OpenAI`, `opencode_go` as `OpenCode Go`, `aliyuncs_coding_plan_anthropic` as `Bailian Coding Plan (Anthropic)` — so the pill never shows a module name you did not write yourself. The display name is decoration only: a session still stores the module name, `api_key` is keyed by it, and the quota snapshot is fetched under it — so a provider can be renamed in the UI without touching what you configured or type.
 
 Blank pills are skipped, so a session without a reasoning effort, without a cwd or without integrations shows fewer pills. The session title is intentionally omitted there because both windows are stacked vertically, so repeating it would only waste horizontal space.
 
@@ -312,7 +312,7 @@ Blank pills are skipped, so a session without a reasoning effort, without a cwd 
 Subscription providers publish the state of their rolling allowance windows over HTTP. Three are read today — **OpenCode Go**, **MiniMax M Plan** and **BigModel Coding Plan** — and the two short windows are shown as the **last** pill of the input window title:
 
 ```
-╭ opencode_go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% · 7d 50% ╮
+╭ OpenCode Go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% · 7d 50% ╮
 ```
 
 `5h` is the rolling five-hour window and `7d` the weekly one, reported as the

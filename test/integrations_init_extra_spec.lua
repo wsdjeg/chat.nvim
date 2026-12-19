@@ -195,7 +195,9 @@ function TestIntegrationsInitExtra:testStatusWithSession()
   local sent
   discord.send_message = function(c) sent = c end
   handler({ content = '/status' })
-  lu.assertStrContains(sent, 'Provider: openai')
+  -- `openai` declares `display_name = 'OpenAI'`, so the receipt reads
+  -- "OpenAI (openai)": readable name first, module name in parentheses.
+  lu.assertStrContains(sent, 'Provider: OpenAI (openai)')
 end
 
 function TestIntegrationsInitExtra:testStatusReportsProviderDisplayName()

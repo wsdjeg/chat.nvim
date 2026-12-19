@@ -1,5 +1,8 @@
 local M = {}
 
+-- Display name only: see `chat.providers.display_name`.
+M.display_name = 'Qwen'
+
 local available_models = {}
 
 local page_size = 200
