@@ -297,7 +297,7 @@ The result window uses `markdown` filetype, enabling syntax highlighting and [Re
 
 Each session has a title displayed in the title bar of the **result** window. Press `<M-t>` in the input window to rename the current session title.
 
-The input window title instead shows the session context, one pill per field, joined by the floating window's own top border: `<provider>`, `<model>`, `<reasoning effort>`, `<cwd>`, `<integration> · <integration>...` and — for providers that publish one — the subscription quota meters `<5h> · <7d>`.
+The input window title instead shows the session context, one pill per field, joined by the floating window's own top border: `<provider>`, `<model>`, `<reasoning effort>`, `<cwd>`, `<integration> · <integration>...` and — for providers that publish one — the account meters, either the subscription windows `<5h> · <7d>` or the account balance `¥110.00`.
 
 Pills that hold several values join them with a middle dot (`·`), never with a pipe: ` | ` is the separator between pills, so a pipe inside one pill would blur the boundary when the title is read as plain text.
 
@@ -309,14 +309,23 @@ Blank pills are skipped, so a session without a reasoning effort, without a cwd 
 
 ### Quota Meters
 
-Subscription providers publish the state of their rolling allowance windows over HTTP. Three are read today — **OpenCode Go**, **MiniMax M Plan** and **BigModel Coding Plan** — and the two short windows are shown as the **last** pill of the input window title:
+A provider can publish its account state over HTTP, and whatever it publishes is shown as the **last** pill of the input window title. Two kinds of meter exist, and a provider may declare one, the other, or both:
 
-```
-╭ OpenCode Go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% · 7d 50% ╮
-```
+- **Usage windows** — the share of a rolling allowance already spent. Three providers declare one today: **OpenCode Go**, **MiniMax M Plan** and **BigModel Coding Plan**.
 
-`5h` is the rolling five-hour window and `7d` the weekly one, reported as the
-share of that window's own allowance already used.
+  ```
+  ╭ OpenCode Go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% · 7d 50% ╮
+  ```
+
+  `5h` is the rolling five-hour window and `7d` the weekly one, reported as the share of that window's own allowance already used.
+
+- **Account balance** — what is left to spend, which is what a pay-as-you-go key has instead of a window. **DeepSeek** declares one (`GET https://api.deepseek.com/user/balance`).
+
+  ```
+  ╭ DeepSeek ╮──╭ deepseek-v4-pro ╮──╭ ~/project ╮──╭ ¥110.00 ╮
+  ```
+
+  The amount is printed exactly as the endpoint wrote it — `"110.00"` keeps its trailing zeros — with the currency glyph (`¥`, `$`, `€`, `£`) or the ISO code (`HKD 55.00`) for a currency without one. An account whose calls are refused (`is_available: false`, DeepSeek's 402 state) still shows its amount; the flag travels as its own field so a client can colour it instead of parsing text.
 
 - **Each provider is read in its own shape.** OpenCode Go answers one meter
   per limit (`GET https://opencode.ai/inference/go/v1/usage`, a numeric
@@ -328,18 +337,23 @@ share of that window's own allowance already used.
   windows are told apart by `type` + `unit` + `number` rather than by key
   name. Because the shapes are unrelated, each provider carries its own
   reader instead of sharing one field layout.
-- **The declaration lives in the provider module.** A provider with a meter
-  exports an `M.usage` table carrying its `url` plus either `meters` (one
-  entry per meter found under `payload.usage[<key>].percent`) or a
-  `parse(payload)` returning `{ label, percent }` entries. `chat.quota` keeps
-  only the snapshot rhythm — TTL, one request at a time, repaint on arrival —
-  and discovers providers by that field, so adding a subscription provider
-  touches no shared file and no provider list has to be kept in sync. A
-  module without `M.usage` contributes no pill, and a `parse` that raises
-  yields no pill instead of an error in the title builder. `Authorization:
-  Bearer <key>` is the default header; a provider whose endpoint wants
-  something else declares `headers(api_key)`, as `bigmodel_coding_plan` does
-  because its monitor route answers a `Bearer` prefix with `401`.
+- **The declaration lives in the provider module.** A provider declaring usage
+  windows exports an `M.usage` table carrying its `url` plus either `meters`
+  (one entry per meter found under `payload.usage[<key>].percent`) or a
+  `parse(payload)` returning `{ label, percent }` entries; a provider
+  declaring a balance exports an `M.balance` table carrying its `url` and a
+  `parse(payload)` returning `{ available, currency, total, granted,
+  topped_up }`. `chat.quota` keeps only the snapshot rhythm — TTL, one
+  request at a time, repaint on arrival — and discovers providers by those
+  fields, so adding a provider touches no shared file and no provider list has
+  to be kept in sync. Declaring both is legitimate and gets two independent
+  caches; the windows win the pill then, because they are what actually stops
+  a request while the balance is only what is left to pay with. A module
+  without either field contributes no pill, and a `parse` that raises yields
+  no pill instead of an error in the title builder. `Authorization: Bearer
+  <key>` is the default header; a provider whose endpoint wants something else
+  declares `headers(api_key)`, as `bigmodel_coding_plan` does because its
+  monitor route answers a `Bearer` prefix with `401`.
 - **MiniMax reports two windows per pool.** The `general` pool is the text
   pool this plugin spends, so it wins over the video pool that appears in the
   same `model_remains` list. A window whose status is `3` (not applicable — a
@@ -359,28 +373,30 @@ share of that window's own allowance already used.
   and the weekly one 50% of a single monthly allowance, so the ceiling is a
   number already known from the plan page while the two slices are what
   actually stops a request. MiniMax publishes no monthly window at all.
-- **A pay-as-you-go key has nothing to report.** The `minimax` provider bills
-  the account balance, so only `minimax_m_plan` has a meter; the same endpoint
-  answers `1016` / `1003` for a pay-as-you-go key and no pill appears. The
-  same split applies on BigModel: only `bigmodel_coding_plan` declares a
-  meter, and a standard `bigmodel` key has no coding plan for the monitor
-  route to report.
+- **A pay-as-you-go key has no window to report.** The `minimax` provider
+  bills the account balance, so only `minimax_m_plan` has a meter; the same
+  endpoint answers `1016` / `1003` for a pay-as-you-go key and no pill
+  appears. The same split applies on BigModel: only `bigmodel_coding_plan`
+  declares a meter, and a standard `bigmodel` key has no coding plan for the
+  monitor route to report. Neither key class declares a balance, so both stay
+  without a pill; DeepSeek is the one that does.
 - **The numbers are a snapshot.** They are fetched in the background when the
   title is painted, and again after every finished request (a reply has just
   spent quota, so its meters are stale by definition). A snapshot is reused
   for a minute, so a provider / model / cwd switch does not spawn a new
   request each time.
 - **Fetching never blocks the editor.** The request runs asynchronously; the
-  pill is simply absent until the first answer arrives, and a provider without
-  a usage endpoint contributes no pill at all rather than an empty badge.
+  pill is simply absent until the first answer arrives, and a provider
+  declaring neither kind of meter contributes no pill at all rather than an
+  empty badge.
 - **One failed fetch does not hide the numbers.** The last known value stays
   on screen, and the next attempt is a minute away.
 - **The key is only read, never spent.** The first configured api key is used
-  without advancing the rotation cursor, so displaying the quota cannot change
-  which key the next real request picks.
+  without advancing the rotation cursor, so displaying the account state
+  cannot change which key the next real request picks.
 
-Providers without a usage endpoint are unaffected: no request is made, and the
-title ends at the integration pill.
+Providers declaring neither a `usage` nor a `balance` endpoint are unaffected:
+no request is made, and the title ends at the integration pill.
 
 ---
 

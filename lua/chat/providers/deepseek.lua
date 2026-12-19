@@ -27,6 +27,44 @@ function M.available_models()
   }
 end
 
+-- Account balance, read by `chat.quota` and served by `GET /quota`. DeepSeek
+-- bills pay-as-you-go keys against a prepaid balance, so there are no rolling
+-- allowance windows to report - only what is left to spend.
+M.balance = {
+  url = 'https://api.deepseek.com/user/balance',
+  --- Normalise the `/user/balance` answer to one balance object.
+  ---
+  --- The endpoint answers `balance_infos` as a list, one entry per currency.
+  --- Only the first is forwarded: the plugin sends no currency preference, so
+  --- picking one here keeps the decision on the server side instead of asking
+  --- every client to choose, and DeepSeek bills a key in a single currency.
+  ---
+  --- `is_available` is passed through untouched rather than being derived from
+  --- the amount: DeepSeek uses it to say "calls are refused with 402", which is
+  --- a state worth showing even while a topped-up amount is still printed.
+  --- The three amounts stay the strings the endpoint wrote - parsing them to
+  --- floats here would drop the trailing zeros the client renders verbatim.
+  --- @param payload table decoded JSON
+  --- @return table|nil balance { available, currency, total, granted, topped_up }
+  parse = function(payload)
+    local infos = payload.balance_infos
+    if type(infos) ~= 'table' then
+      return nil
+    end
+    local first = infos[1]
+    if type(first) ~= 'table' then
+      return nil
+    end
+    return {
+      available = payload.is_available ~= false,
+      currency = first.currency,
+      total = first.total_balance,
+      granted = first.granted_balance,
+      topped_up = first.topped_up_balance,
+    }
+  end,
+}
+
 function M.request(opt)
   local api_key, key_index = tokens.next('deepseek')
   if not api_key then

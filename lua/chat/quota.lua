@@ -1,12 +1,11 @@
 -- lua/chat/quota.lua
--- Subscription quota meters shown at the end of the prompt window title.
+-- Account meters shown at the end of the prompt window title.
 --
--- Some subscription providers publish the state of their rolling allowance
--- windows over HTTP. Which URL that is, and how the answer has to be read, is
--- the provider's own business: a provider module that has a meter exports a
--- `usage` table
+-- A provider's account state is read from an HTTP endpoint the provider module
+-- declares itself. Two kinds of meter exist, and a module may declare one, the
+-- other, or both:
 --
---     M.usage = {
+--     M.usage = {                     -- subscription allowance windows
 --       url = 'https://example.com/usage',
 --       -- either the declarative shape, one entry per meter found under
 --       -- `payload.usage[<key>].percent`
@@ -18,16 +17,35 @@
 --       headers = function(api_key) return { ... } end,
 --     }
 --
--- and this module owns only the rhythm around it: when to fetch, how long a
--- snapshot stays valid, one request at a time per provider, and the repaint
--- once fresh numbers arrive. Adding a subscription provider is therefore one
--- `usage` table in its own file - nothing here changes, and no provider list
--- is kept in this module to drift out of date.
+--     M.balance = {                   -- pay-as-you-go account balance
+--       url = 'https://example.com/user/balance',
+--       -- a reader returning { available, currency, total,
+--       -- granted, topped_up }; amounts stay the strings the endpoint wrote
+--       parse = function(payload) ... end,
+--       headers = function(api_key) return { ... } end,
+--     }
 --
--- Either shape reduces to the same pill, appended after the cwd and the
--- integration pills:
+-- and this module owns only the rhythm around both: when to fetch, how long a
+-- snapshot stays valid, one request at a time per provider and kind, and the
+-- repaint once fresh numbers arrive. Adding a provider is therefore one table
+-- in its own file - nothing here changes, and no provider list is kept in this
+-- module to drift out of date.
+--
+-- The two kinds are separate because they answer different questions and never
+-- share a payload: a subscription publishes the state of its rolling windows
+-- (a percentage that has no unit of its own), a pay-as-you-go key publishes
+-- what is left on the account (an amount in a currency, possibly negative, or
+-- several currencies at once). Neither is a projection of the other. They do
+-- share everything around the request, so the fetch lives once - the kind is a
+-- parameter, never a second copy of the TTL, in-flight guard and failure
+-- handling. A provider declaring both is legitimate and gets two independent
+-- caches and two independent in-flight guards.
+--
+-- Whichever shape is declared reduces to one pill, appended after the cwd and
+-- the integration pills:
 --
 --     ╭ opencode_go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% · 7d 50% ╮
+--     ╭ deepseek ╮──╭ deepseek-v4-pro ╮──╭ ~/project ╮──╭ ¥110.00 ╮
 --
 -- The windows inside that pill are joined by a middle dot, never by a pipe:
 -- `build_title` joins whole pills with ` | `, so a pipe inside one pill would
@@ -39,17 +57,17 @@
 -- purpose: the title is built on the main loop, where a blocking curl would
 -- freeze the editor.
 --
--- Providers without a `usage` table are a no-op - `M.label()` returns nil and
--- the pill is simply absent, instead of an empty badge.
+-- Providers without either table are a no-op - `M.label()` returns nil and the
+-- pill is simply absent, instead of an empty badge.
 --
--- The cache keeps the normalised meters, never the rendered label: two fields
+-- The cache keeps the normalised value, never the rendered label: two fields
 -- saying the same thing inevitably drift apart (one refreshed by `force`, the
 -- other not), while `render()` on the read path is two string concatenations
--- and costs nothing on a title rebuild. The structured windows also stay
+-- and costs nothing on a title rebuild. The structured values also stay
 -- visible to readers outside the title - `GET /quota` serves the same snapshot.
 --
 -- `failed` tells "never fetched" apart from "fetched and it broke": the latter
--- keeps the previous meters around, and an HTTP client needs to know whether an
+-- keeps the previous value around, and an HTTP client needs to know whether an
 -- empty answer means loading or a stale value.
 
 local M = {}
@@ -150,15 +168,76 @@ local function read_usage_meters(meters, payload)
   return out
 end
 
---- The `usage` spec a provider module declares, or nil when it has none.
+--- Currency symbols for the currencies an account is usually billed in.
+---
+--- The symbol is decoration only: a currency outside this table keeps its ISO
+--- code in front of the amount (`HKD 110.00`) instead of a glyph nobody
+--- drew, so a new billing currency degrades to a readable pill rather than to
+--- an empty one.
+local CURRENCY_SYMBOL = {
+  CNY = '¥',
+  USD = '$',
+  EUR = '€',
+  GBP = '£',
+  JPY = '¥',
+}
+
+--- Amount as the text to display, or nil when unreadable.
+---
+--- Amounts stay strings on purpose: the endpoint writes `"110.00"` and
+--- `"100.00"`, and the client renders them verbatim. Turning them into a Lua
+--- float here would drop the trailing zeros - `110.00` would reach the client
+--- as `110` and the column would wobble as the value changes. A number is
+--- still accepted, since a provider reader may well compute one.
+--- @param value any string or number
+--- @return string|nil text e.g. "110.00", "-3.50"
+local function amount_text(value)
+  if type(value) == 'number' then
+    return string.format('%.2f', value)
+  end
+  if type(value) ~= 'string' then
+    return nil
+  end
+  local text = vim.trim(value)
+  if not text:match('^-?%d+%.?%d*$') then
+    return nil
+  end
+  return text
+end
+
+--- Label of a balance, e.g. `¥110.00`, or nil when unreadable.
+---
+--- `available` is deliberately absent from the rendering: a balance the
+--- upstream refuses to spend is still an amount, and the state travels as its
+--- own field (`available`) so a client can colour it instead of parsing text.
+--- @param balance table|nil { available, currency, total, granted, topped_up }
+--- @return string|nil label
+local function balance_label(balance)
+  if type(balance) ~= 'table' then
+    return nil
+  end
+  local total = amount_text(balance.total)
+  local currency = balance.currency
+  if not total or type(currency) ~= 'string' or currency == '' then
+    return nil
+  end
+  local symbol = CURRENCY_SYMBOL[currency]
+  if symbol then
+    return symbol .. total
+  end
+  return currency .. ' ' .. total
+end
+
+--- The `usage` or `balance` spec a provider module declares, or nil.
 ---
 --- The module is loaded on demand and never trusted: a missing provider, a
---- module without a `usage` field or one that raises on load all collapse to
---- nil, which is what makes the pill disappear instead of erroring out of a
---- title rebuild.
+--- module without the field or one that raises on load all collapse to nil,
+--- which is what makes the pill disappear instead of erroring out of a title
+--- rebuild.
 --- @param provider string|nil Provider module name
---- @return table|nil spec { url = string, meters = ... | parse = function }
-local function provider_spec(provider)
+--- @param field string 'usage' or 'balance'
+--- @return table|nil spec { url = string, parse|meters = ... }
+local function provider_spec(provider, field)
   if type(provider) ~= 'string' or provider == '' then
     return nil
   end
@@ -166,23 +245,23 @@ local function provider_spec(provider)
   if not ok or type(mod) ~= 'table' then
     return nil
   end
-  local spec = mod.usage
+  local spec = mod[field]
   if type(spec) ~= 'table' or type(spec.url) ~= 'string' then
     return nil
   end
   return spec
 end
 
---- Request headers for a usage endpoint.
+--- Request headers for a meter endpoint.
 ---
---- Bearer is the default because it is what most subscription endpoints take.
---- A provider whose endpoint wants something else - BigModel's monitor route
---- answers a `Bearer` prefix with 401 and expects the raw key - declares
---- `usage.headers(api_key)` and gets exactly what it returns. A declaration
---- that raises leaves the request unauthenticated rather than crashing the
---- title rebuild; the endpoint's 401 then counts as a failed fetch, which
---- keeps the last known pill.
---- @param spec table usage spec (see provider_spec)
+--- Bearer is the default because it is what most endpoints take. A provider
+--- whose endpoint wants something else - BigModel's monitor route answers a
+--- `Bearer` prefix with 401 and expects the raw key - declares
+--- `headers(api_key)` and gets exactly what it returns. A declaration that
+--- raises leaves the request unauthenticated rather than crashing the title
+--- rebuild; the endpoint's 401 then counts as a failed fetch, which keeps the
+--- last known value.
+--- @param spec table usage or balance spec
 --- @param api_key string
 --- @return string[] headers
 local function build_headers(spec, api_key)
@@ -204,9 +283,10 @@ end
 
 --- Milliseconds a fetched snapshot is reused before another request is made.
 ---
---- The meters move slowly (a 5-hour and a weekly window), so a minute of
---- staleness costs nothing while it keeps a title rebuild - which happens on
---- every provider / model / cwd change - from spawning a curl each time.
+--- The values move slowly (a 5-hour and a weekly window, a prepaid balance),
+--- so a minute of staleness costs nothing while it keeps a title rebuild -
+--- which happens on every provider / model / cwd change - from spawning a curl
+--- each time.
 M.TTL = 60 * 1000
 
 --- Injectable monotonic clock (milliseconds), so tests can age the cache
@@ -215,21 +295,22 @@ M._clock = function()
   return vim.uv.now()
 end
 
--- provider -> { at = ms, meters = table[]|nil, failed = boolean }
--- `meters` is nil before the first successful fetch; a failed fetch keeps the
--- previous meters (if any) and only flips `failed`, so a single hiccup does not
+-- kind -> provider -> { at = ms, value = table|nil, failed = boolean }
+-- `value` is nil before the first successful fetch; a failed fetch keeps the
+-- previous value (if any) and only flips `failed`, so a single hiccup does not
 -- make the pill flicker away.
-local cache = {}
+local caches = { usage = {}, balance = {} }
 
--- provider -> true while a fetch is in flight. Guards against spawning one
--- curl per title rebuild before the first answer has arrived.
-local inflight = {}
+-- kind -> provider -> true while a fetch is in flight. Guards against spawning
+-- one curl per title rebuild before the first answer has arrived.
+local inflights = { usage = {}, balance = {} }
 
---- True when the provider declares a usage endpoint we can read.
+--- True when the provider declares a meter endpoint we can read.
 --- @param provider string|nil Provider module name
 --- @return boolean
 function M.supported(provider)
-  return provider_spec(provider) ~= nil
+  return provider_spec(provider, 'usage') ~= nil
+    or provider_spec(provider, 'balance') ~= nil
 end
 
 --- Normalised meter list of a decoded usage payload, or nil when nothing is
@@ -278,6 +359,56 @@ function M.parse_meters(spec, payload)
   return out
 end
 
+--- Normalised balance of a decoded payload, or nil when nothing is readable.
+---
+--- A balance has no declarative shape: no two endpoints agree on where the
+--- amount sits, so the provider always brings a `parse(payload)` returning
+--- `{ available, currency, total, granted, topped_up }`. Validation and
+--- normalisation happen here, once, so the cache and both readers (the title
+--- pill and `GET /quota`) never see a half-formed object.
+---
+--- `available` is forwarded, never inferred from the amount: DeepSeek uses it
+--- to say "calls are refused with 402", which is a state a client has to show
+--- even when a topped-up amount is still printed. Absent means available, so
+--- a reader that does not report the flag is not read as "broke".
+--- @param spec table balance spec (see provider_spec)
+--- @param payload any decoded JSON
+--- @return table|nil balance { available, currency, total, granted?, topped_up? }
+function M.parse_balance(spec, payload)
+  if type(spec) ~= 'table' or type(payload) ~= 'table' then
+    return nil
+  end
+  if type(spec.parse) ~= 'function' then
+    return nil
+  end
+  local ok, raw = pcall(spec.parse, payload)
+  if not ok or type(raw) ~= 'table' then
+    return nil
+  end
+  local currency = raw.currency
+  local total = amount_text(raw.total)
+  if type(currency) ~= 'string' or currency == '' or not total then
+    return nil
+  end
+
+  local balance = {
+    available = raw.available ~= false,
+    currency = currency,
+    total = total,
+  }
+  -- The two components are optional: an endpoint that reports only a total
+  -- leaves them out instead of sending zeros the client would print.
+  local granted = amount_text(raw.granted)
+  if granted then
+    balance.granted = granted
+  end
+  local topped_up = amount_text(raw.topped_up)
+  if topped_up then
+    balance.topped_up = topped_up
+  end
+  return balance
+end
+
 --- Turn a decoded usage payload into the pill label.
 ---
 --- A provider either lists `meters` (read from `payload.usage[key].percent`) or
@@ -294,18 +425,27 @@ end
 ---
 --- Pure read: no fetch is started here, because this runs inside the title
 --- builder, which is called on every redraw and must stay cheap. The label is
---- derived from the cached meters rather than stored beside them.
+--- derived from the cached value rather than stored beside it.
+---
+--- The windows win when a provider somehow has both: they are what actually
+--- stops a request, while the balance is only what is left to pay with. A
+--- provider with no windows degrades to the balance text.
 --- @param provider string|nil Provider module name
 --- @return string|nil label text (no surrounding spaces)
 function M.label(provider)
   if not M.supported(provider) then
     return nil
   end
-  local entry = cache[provider]
-  if not entry or not entry.meters then
-    return nil
+  local usage = caches.usage[provider]
+  local meters = usage and usage.value or nil
+  if meters then
+    local text = render(meters)
+    if text then
+      return text
+    end
   end
-  return render(entry.meters)
+  local entry = caches.balance[provider]
+  return balance_label(entry and entry.value)
 end
 
 --- Cached normalised meters of a provider, or nil when there are none yet.
@@ -315,34 +455,79 @@ end
 --- @param provider string|nil Provider module name
 --- @return table[]|nil meters list of { label = string, percent = integer }
 function M.meters(provider)
-  if not M.supported(provider) then
+  if not provider_spec(provider, 'usage') then
     return nil
   end
-  local entry = cache[provider]
-  return entry and entry.meters or nil
+  local entry = caches.usage[provider]
+  return entry and entry.value or nil
 end
 
---- Full view of a provider's quota for the HTTP layer.
+--- Cached normalised balance of a provider, or nil when there is none yet.
+---
+--- Pure cache read like `M.meters`: the returned table belongs to the cache and
+--- must not be modified.
+--- @param provider string|nil Provider module name
+--- @return table|nil balance { available, currency, total, granted?, topped_up? }
+function M.balance(provider)
+  if not provider_spec(provider, 'balance') then
+    return nil
+  end
+  local entry = caches.balance[provider]
+  return entry and entry.value or nil
+end
+
+--- Full view of a provider's account meters for the HTTP layer.
 ---
 --- The fields mirror the `GET /quota` response one to one, so the route only
 --- has to serialise: whether a client should poll again is already encoded
---- here (`meters` absent plus `refreshing` true means "first load in flight",
---- `failed` plus `meters` present means "stale value from the last success").
+--- here (`meters`/`balance` absent plus `refreshing` true means "first load in
+--- flight", `failed` plus a value present means "stale value from the last
+--- success").
+---
+--- `age_ms`, `refreshing` and `failed` are the provider's, not the kind's: the
+--- two kinds of one provider are fetched together, so their ages differ by
+--- milliseconds at most and a client waiting on "anything still loading" is
+--- better served by one answer than by two. `refreshing` is true while either
+--- fetch is in flight, `failed` while either kind's last attempt failed (each
+--- keeps its own previous value).
 --- @param provider string|nil Provider module name
---- @return table snapshot { supported, meters, label, age_ms, refreshing, failed }
+--- @return table snapshot { supported, meters, balance, label, age_ms, refreshing, failed }
 function M.snapshot(provider)
-  if not M.supported(provider) then
+  local usage_spec = provider_spec(provider, 'usage')
+  local balance_spec = provider_spec(provider, 'balance')
+  if not usage_spec and not balance_spec then
     return { supported = false }
   end
-  local entry = cache[provider]
-  local meters = entry and entry.meters or nil
+
+  local usage = caches.usage[provider]
+  local bal = caches.balance[provider]
+  local meters = usage and usage.value or nil
+  local balance = bal and bal.value or nil
+  -- The plain-text label is the same one the title pill shows, so a client
+  -- that has no renderer for either shape can still print something.
+  local label = meters and render(meters) or nil
+  if not label then
+    label = balance_label(balance)
+  end
+
+  local primary = usage or bal
+  local failed = false
+  if usage_spec and usage and usage.failed then
+    failed = true
+  end
+  if balance_spec and bal and bal.failed then
+    failed = true
+  end
+
   return {
     supported = true,
     meters = meters, -- nil = no numbers yet
-    label = meters and render(meters) or nil, -- for plain-text clients
-    age_ms = entry and (M._clock() - entry.at) or nil,
-    refreshing = inflight[provider] == true,
-    failed = entry and entry.failed or false,
+    balance = balance, -- nil = no amount yet
+    label = label, -- for plain-text clients
+    age_ms = primary and (M._clock() - primary.at) or nil,
+    refreshing = inflights.usage[provider] == true
+      or inflights.balance[provider] == true,
+    failed = failed,
   }
 end
 
@@ -361,28 +546,32 @@ local function repaint()
   end)
 end
 
---- Fetch the quota snapshot of a provider in the background.
+--- Fetch one kind of meter for a provider in the background.
 ---
---- No-op for a provider without a usage endpoint, while a fetch is already in
---- flight, while the cached snapshot is younger than `M.TTL`, and when the
---- provider has no api key configured. Safe to call from any redraw path.
+--- No-op for a provider that declares no such spec, while a fetch of the same
+--- kind is already in flight, while the cached snapshot is younger than
+--- `M.TTL`, and when the provider has no api key configured. Safe to call from
+--- any redraw path.
 ---
 --- `force` skips the TTL check but never the in-flight guard: a finished
---- request has just spent quota, so its numbers must be re-read even inside the
---- TTL window, while a second concurrent curl for the same provider is still
---- pointless.
+--- request has just spent allowance, so its numbers must be re-read even
+--- inside the TTL window, while a second concurrent curl for the same provider
+--- is still pointless.
+--- @param kind string 'usage' or 'balance'
 --- @param provider string|nil Provider module name
+--- @param spec table|nil the declared spec of that kind
 --- @param force? boolean Ignore the TTL and refetch a fresh snapshot
 --- @return boolean started True when a request was actually spawned
-function M.refresh(provider, force)
-  local spec = provider_spec(provider)
+local function fetch(kind, provider, spec, force)
   if not spec then
     return false
   end
+  local inflight = inflights[kind]
   if inflight[provider] then
     return false
   end
 
+  local cache = caches[kind]
   local entry = cache[provider]
   if not force and entry and M._clock() - entry.at < M.TTL then
     return false
@@ -390,8 +579,8 @@ function M.refresh(provider, force)
 
   -- Peek at the first key instead of consuming a rotation slot: reading the
   -- quota must never be what makes the next real request pick a different key.
-  -- The meters are per subscription, so with several keys of one account the
-  -- first one answers for all of them.
+  -- The meters are per account, so with several keys of one account the first
+  -- one answers for all of them.
   local api_key = tokens.get_token(provider, 1)
   if not api_key then
     return false
@@ -409,6 +598,8 @@ function M.refresh(provider, force)
     return false
   end
 
+  local parse = kind == 'usage' and M.parse_meters or M.parse_balance
+
   inflight[provider] = true
   vim.system(cmd, { text = true }, function(out)
     inflight[provider] = nil
@@ -416,34 +607,35 @@ function M.refresh(provider, force)
     -- Whatever happens below, stamp the attempt: without it a broken endpoint
     -- would be re-fetched on every single title rebuild.
     local previous = cache[provider]
-    local meters = previous and previous.meters or nil
+    local value = previous and previous.value or nil
     local failed = false
 
     if out.code ~= 0 then
       failed = true
       log.debug(string.format(
-        'quota: %s usage endpoint failed (curl exit %d)',
+        'quota: %s %s endpoint failed (curl exit %d)',
         provider,
+        kind,
         out.code
       ))
     else
       local decoded_ok, payload = pcall(vim.json.decode, out.stdout)
       if not decoded_ok then
         failed = true
-        log.debug('quota: ' .. provider .. ' usage payload is not JSON')
+        log.debug('quota: ' .. provider .. ' ' .. kind .. ' payload is not JSON')
       else
-        local fresh = M.parse_meters(spec, payload)
+        local fresh = parse(spec, payload)
         if fresh == nil then
           failed = true
-          log.debug('quota: ' .. provider .. ' usage payload has no meters')
+          log.debug('quota: ' .. provider .. ' ' .. kind .. ' payload has nothing readable')
         else
-          meters = fresh
+          value = fresh
         end
       end
     end
 
-    cache[provider] = { at = M._clock(), meters = meters, failed = failed }
-    -- On failure the previous meters survive (if there were any) so a single
+    cache[provider] = { at = M._clock(), value = value, failed = failed }
+    -- On failure the previous value survives (if there was one) so a single
     -- hiccup does not make the pill flicker away; the redraw is skipped then,
     -- because nothing visible changed.
     if not failed then
@@ -454,10 +646,25 @@ function M.refresh(provider, force)
   return true
 end
 
+--- Refresh every meter a provider declares, in the background.
+---
+--- One entry point for both kinds: the title repaint and `GET /quota` ask for
+--- "this provider's numbers" and neither should have to know which kind it
+--- declares. A provider declaring both spawns two independent requests, each
+--- with its own TTL and in-flight guard.
+--- @param provider string|nil Provider module name
+--- @param force? boolean Ignore the TTL and refetch fresh snapshots
+--- @return boolean started True when at least one request was spawned
+function M.refresh(provider, force)
+  local usage_started = fetch('usage', provider, provider_spec(provider, 'usage'), force)
+  local balance_started = fetch('balance', provider, provider_spec(provider, 'balance'), force)
+  return usage_started or balance_started
+end
+
 --- Drop every cached snapshot and in-flight mark (used by tests).
 function M.reset()
-  cache = {}
-  inflight = {}
+  caches = { usage = {}, balance = {} }
+  inflights = { usage = {}, balance = {} }
 end
 
 return M

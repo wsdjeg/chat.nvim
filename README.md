@@ -47,7 +47,7 @@ unified environment.
 - **💬 IM Integration** - Discord, Telegram, Slack, Lark, DingTalk, WeCom, WeChat
 - **🌐 HTTP API** - Built-in server with API key authentication
 - **⏰ Scheduled Tasks** - One-time or recurring, persisted across restarts
-- **📊 Quota Meters** - Subscription usage as a pill in the prompt window title
+- **📊 Account Meters** - Subscription usage windows or account balance as a pill in the prompt window title
 - **⚡ Streaming Responses** - Real-time output with cancellation, continuation, and token tracking
 
 ## 🚀 Quick Start

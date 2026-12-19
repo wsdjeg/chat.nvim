@@ -25,6 +25,27 @@ local function payload(rolling, weekly)
   })
 end
 
+--- Balance payload shaped like the DeepSeek `/user/balance` answer.
+--- @param total string|nil total balance, e.g. "110.00"
+--- @param opt? table { currency, granted, topped_up, is_available }
+local function balance_payload(total, opt)
+  opt = opt or {}
+  local info = {
+    currency = opt.currency or 'CNY',
+    total_balance = total or '110.00',
+  }
+  if opt.granted ~= false then
+    info.granted_balance = opt.granted or '10.00'
+  end
+  if opt.topped_up ~= false then
+    info.topped_up_balance = opt.topped_up or '100.00'
+  end
+  return vim.json.encode({
+    is_available = opt.is_available ~= false,
+    balance_infos = { info },
+  })
+end
+
 --- A fake uv client recording everything written to it.
 local function make_client()
   return {
@@ -92,7 +113,7 @@ function TestQuotaSnapshot:tearDown()
   config.config.api_key.minimax_m_plan = self.saved_minimax_key
   config.config.api_key.bigmodel_coding_plan = self.saved_glm_key
   config.config.http = self.saved_http
-  for _, name in ipairs({ 'quota_fake', 'quota_pending' }) do
+  for _, name in ipairs({ 'quota_fake', 'quota_pending', 'quota_balance', 'quota_both' }) do
     package.loaded['chat.providers.' .. name] = nil
     config.config.api_key[name] = nil
   end
@@ -105,6 +126,58 @@ function TestQuotaSnapshot:fake_system(out)
   local state = { calls = 0 }
   vim.system = function(_, _, cb)
     state.calls = state.calls + 1
+    if cb then
+      cb(out)
+      return {}
+    end
+    return {
+      wait = function()
+        return out
+      end,
+    }
+  end
+  return state
+end
+
+--- Install a fake vim.system that answers immediately and records the URLs.
+--- @return table state { calls = number, cmds = string[] }
+function TestQuotaSnapshot:recording_system(out)
+  local state = { calls = 0, cmds = {} }
+  vim.system = function(cmd, _, cb)
+    state.calls = state.calls + 1
+    table.insert(state.cmds, table.concat(cmd, ' '))
+    if cb then
+      cb(out)
+      return {}
+    end
+    return {
+      wait = function()
+        return out
+      end,
+    }
+  end
+  return state
+end
+
+--- Install a fake vim.system answering per endpoint.
+---
+--- A provider may declare both kinds of meter, and the two endpoints answer
+--- different payloads, so the answer is chosen by the URL the command carries.
+--- @param by_url table<string, table> url fragment -> curl result
+--- @return table state { calls = number, cmds = string[] }
+function TestQuotaSnapshot:routed_system(by_url)
+  local state = { calls = 0, cmds = {} }
+  vim.system = function(cmd, _, cb)
+    state.calls = state.calls + 1
+    local text = table.concat(cmd, ' ')
+    table.insert(state.cmds, text)
+    local out = { code = 0, stdout = '' }
+    for fragment, answer in pairs(by_url) do
+      if text:find(fragment, 1, true) then
+        out = answer
+        break
+      end
+    end
     if cb then
       cb(out)
       return {}
@@ -301,6 +374,204 @@ function TestQuotaSnapshot:test_snapshot_failed_without_any_previous_value()
   lu.assertNil(snap.label)
 end
 
+-- balance --------------------------------------------------------------------
+--
+-- A pay-as-you-go key publishes what is left on the account instead of a
+-- rolling window: an amount in a currency, with no denominator at all.
+
+--- Balance declaration in the shape the DeepSeek module uses.
+local BALANCE = {
+  url = 'https://example.com/user/balance',
+  parse = function(payload)
+    local infos = payload.balance_infos
+    if type(infos) ~= 'table' or type(infos[1]) ~= 'table' then
+      return nil
+    end
+    return {
+      available = payload.is_available ~= false,
+      currency = infos[1].currency,
+      total = infos[1].total_balance,
+      granted = infos[1].granted_balance,
+      topped_up = infos[1].topped_up_balance,
+    }
+  end,
+}
+
+function TestQuotaSnapshot:test_parse_balance_normalises_the_endpoint_shape()
+  local balance = quota.parse_balance(BALANCE, vim.json.decode(balance_payload()))
+  lu.assertEquals(balance, {
+    available = true,
+    currency = 'CNY',
+    total = '110.00',
+    granted = '10.00',
+    topped_up = '100.00',
+  })
+end
+
+function TestQuotaSnapshot:test_parse_balance_keeps_the_amounts_as_strings()
+  -- The client renders the amount verbatim, so "110.00" must stay "110.00"
+  -- and not become 110. A zero / negative amount is an amount, never nil.
+  local balance = quota.parse_balance(BALANCE, vim.json.decode(balance_payload('-3.50')))
+  lu.assertEquals(balance.total, '-3.50')
+  lu.assertEquals(type(balance.total), 'string')
+  lu.assertEquals(quota.parse_balance(BALANCE, vim.json.decode(balance_payload('0.00'))).total, '0.00')
+end
+
+function TestQuotaSnapshot:test_parse_balance_forwards_available_false()
+  -- `is_available = false` means the key is refused with 402 even while a
+  -- topped-up amount is still printed, so the flag travels untouched.
+  local p = vim.json.decode(balance_payload('100.00', { is_available = false }))
+  lu.assertFalse(quota.parse_balance(BALANCE, p).available)
+end
+
+function TestQuotaSnapshot:test_parse_balance_drops_absent_components()
+  local p = vim.json.decode(balance_payload('0.00', { granted = false, topped_up = false }))
+  local balance = quota.parse_balance(BALANCE, p)
+  lu.assertNil(balance.granted, 'an absent component is omitted, not reported as 0')
+  lu.assertNil(balance.topped_up)
+  lu.assertEquals(balance.total, '0.00')
+end
+
+function TestQuotaSnapshot:test_parse_balance_nil_when_nothing_readable()
+  lu.assertNil(quota.parse_balance(BALANCE, {}))
+  lu.assertNil(quota.parse_balance(BALANCE, { balance_infos = {} }))
+  lu.assertNil(quota.parse_balance(BALANCE, 'not a table'))
+  lu.assertNil(quota.parse_balance(BALANCE, nil))
+  -- A balance has no declarative shape: a spec without a reader declares none.
+  lu.assertNil(quota.parse_balance({ url = 'https://example.com/user/balance' }, {}))
+  -- A currency-less or amount-less answer cannot be rendered.
+  lu.assertNil(quota.parse_balance(BALANCE, { balance_infos = { { currency = 'CNY' } } }))
+  lu.assertNil(quota.parse_balance(BALANCE, { balance_infos = { { total_balance = '1.00' } } }))
+end
+
+function TestQuotaSnapshot:test_balance_reader_that_raises_yields_nothing()
+  local spec = {
+    url = 'https://example.com/user/balance',
+    parse = function()
+      error('unexpected shape')
+    end,
+  }
+  lu.assertNil(quota.parse_balance(spec, { balance_infos = {} }))
+end
+
+function TestQuotaSnapshot:test_balance_nil_before_the_first_fetch()
+  local name = register_provider('quota_balance', { balance = BALANCE })
+  config.config.api_key[name] = 'bal-key'
+  lu.assertNil(quota.balance(name))
+  lu.assertNil(quota.label(name))
+end
+
+function TestQuotaSnapshot:test_balance_only_provider_stores_the_balance()
+  local name = register_provider('quota_balance', { balance = BALANCE })
+  config.config.api_key[name] = 'bal-key'
+  local state = self:recording_system({ code = 0, stdout = balance_payload() })
+  lu.assertTrue(quota.refresh(name))
+  lu.assertEquals(state.calls, 1)
+  lu.assertEquals(quota.balance(name), {
+    available = true,
+    currency = 'CNY',
+    total = '110.00',
+    granted = '10.00',
+    topped_up = '100.00',
+  })
+  -- No window exists, so `meters` stays nil and the pill degrades to the
+  -- balance text moved into a single pill.
+  lu.assertNil(quota.meters(name))
+  lu.assertEquals(quota.label(name), '¥110.00')
+end
+
+function TestQuotaSnapshot:test_balance_label_falls_back_to_the_iso_code()
+  -- A currency nobody drew a glyph for keeps its code in front of the amount
+  -- instead of losing the whole pill.
+  local name = register_provider('quota_balance', { balance = BALANCE })
+  config.config.api_key[name] = 'bal-key'
+  self:recording_system({ code = 0, stdout = balance_payload('55.00', { currency = 'HKD' }) })
+  quota.refresh(name)
+  lu.assertEquals(quota.label(name), 'HKD 55.00')
+end
+
+function TestQuotaSnapshot:test_balance_uses_the_declared_url_and_bearer_key()
+  local name = register_provider('quota_balance', { balance = BALANCE })
+  config.config.api_key[name] = 'bal-key'
+  local state = self:recording_system({ code = 0, stdout = balance_payload() })
+  quota.refresh(name)
+  lu.assertStrContains(state.cmds[1], 'example.com/user/balance', false)
+  lu.assertStrContains(state.cmds[1], 'Authorization: Bearer bal-key', false)
+end
+
+function TestQuotaSnapshot:test_balance_refresh_is_noop_without_api_key()
+  local name = register_provider('quota_balance', { balance = BALANCE })
+  local state = self:recording_system({ code = 0, stdout = balance_payload() })
+  lu.assertFalse(quota.refresh(name))
+  lu.assertEquals(state.calls, 0)
+  lu.assertNil(quota.label(name))
+end
+
+function TestQuotaSnapshot:test_balance_snapshot_carries_the_amount()
+  local name = register_provider('quota_balance', { balance = BALANCE })
+  config.config.api_key[name] = 'bal-key'
+  self:recording_system({ code = 0, stdout = balance_payload() })
+  quota.refresh(name)
+
+  local snap = quota.snapshot(name)
+  lu.assertTrue(snap.supported)
+  lu.assertNil(snap.meters)
+  lu.assertEquals(snap.balance.total, '110.00')
+  lu.assertEquals(snap.balance.currency, 'CNY')
+  lu.assertEquals(snap.label, '¥110.00')
+  lu.assertFalse(snap.failed)
+end
+
+function TestQuotaSnapshot:test_balance_failure_keeps_the_previous_amount()
+  local name = register_provider('quota_balance', { balance = BALANCE })
+  config.config.api_key[name] = 'bal-key'
+  self:recording_system({ code = 0, stdout = balance_payload() })
+  quota.refresh(name)
+
+  self:recording_system({ code = 22, stdout = '' })
+  quota.refresh(name, true)
+
+  local snap = quota.snapshot(name)
+  lu.assertTrue(snap.failed)
+  lu.assertEquals(snap.balance.total, '110.00', 'the stale amount survives one hiccup')
+  lu.assertEquals(snap.label, '¥110.00')
+end
+
+function TestQuotaSnapshot:test_provider_declaring_both_kinds_spawns_two_requests()
+  local name = register_provider('quota_both', {
+    usage = {
+      url = 'https://example.com/usage',
+      meters = { { key = 'rolling', label = '5h' } },
+    },
+    balance = BALANCE,
+  })
+  config.config.api_key[name] = 'both-key'
+  local state = self:routed_system({
+    ['example.com/usage'] = { code = 0, stdout = payload(30, 50) },
+    ['example.com/user/balance'] = { code = 0, stdout = balance_payload() },
+  })
+  lu.assertTrue(quota.refresh(name))
+  lu.assertEquals(state.calls, 2, 'one request per declared kind')
+  -- The windows answer "how much of this allowance is left", which is what
+  -- stops a request, so they win the pill while both are present.
+  lu.assertEquals(quota.label(name), '5h 30%')
+end
+
+function TestQuotaSnapshot:test_built_in_deepseek_declares_balance()
+  local mod = require('chat.providers.deepseek')
+  lu.assertNotNil(mod.balance, 'deepseek declares a balance spec')
+  lu.assertStrContains(mod.balance.url, 'https://api.deepseek.com', false)
+  -- It is a pay-as-you-go provider: no rolling window to report.
+  lu.assertNil(mod.usage)
+  -- The other balance-only key class stays without either declaration.
+  lu.assertNil(require('chat.providers.minimax').balance)
+end
+
+function TestQuotaSnapshot:test_supported_is_true_for_a_balance_only_provider()
+  local name = register_provider('quota_balance', { balance = BALANCE })
+  lu.assertTrue(quota.supported(name))
+end
+
 -- GET /quota ----------------------------------------------------------------
 
 function TestQuotaSnapshot:test_get_quota_lists_the_supported_providers()
@@ -331,6 +602,21 @@ function TestQuotaSnapshot:test_get_quota_serves_the_cached_meters()
   })
   lu.assertEquals(snap.label, '5h 30% · 7d 50%')
   lu.assertFalse(snap.failed)
+end
+
+function TestQuotaSnapshot:test_get_quota_lists_a_balance_only_provider()
+  local name = register_provider('quota_balance', { balance = BALANCE })
+  config.config.api_key[name] = 'bal-key'
+  self:recording_system({ code = 0, stdout = balance_payload() })
+  quota.refresh(name)
+
+  local status, data = req('GET', '/quota?provider=' .. name)
+  lu.assertEquals(status, 200)
+  local snap = data.providers[name]
+  lu.assertTrue(snap.supported)
+  lu.assertNil(snap.meters)
+  lu.assertEquals(snap.balance.total, '110.00')
+  lu.assertEquals(snap.label, '¥110.00')
 end
 
 function TestQuotaSnapshot:test_get_quota_single_provider()

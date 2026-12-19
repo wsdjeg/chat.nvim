@@ -131,11 +131,13 @@ all within one unified environment, using a clean, floating window interface.
   remote clients never wait on a turn that will not happen
 - **Token Usage Tracking**: Display real-time token consumption for each
   response
-- **Subscription Quota Meters**: For subscription providers whose module
-  declares a `usage` spec (OpenCode Go, MiniMax M Plan, BigModel Coding
-  Plan, or your own), the 5-hour and weekly allowance meters are shown as
-  the last pill of the prompt window title (`5h 30% · 7d 50%`), refreshed
-  in the background after every finished request
+- **Account Meters**: For providers whose module declares a meter spec, the
+  account state is shown as the last pill of the prompt window title,
+  refreshed in the background after every finished request. A `usage` spec
+  publishes the rolling allowance windows (OpenCode Go, MiniMax M Plan,
+  BigModel Coding Plan, or your own) and reads as `5h 30% · 7d 50%`; a
+  `balance` spec publishes what is left to spend (DeepSeek, or your own)
+  and reads as `¥110.00`
 - **Lightweight Implementation**: Pure Lua with minimal dependencies and
   comprehensive error handling
 - **Customizable Configuration**: Flexible setup for API keys, allowed paths,
@@ -1046,14 +1048,33 @@ name is used by the picker row, the `GET /providers` listing
 (`display_name`), and the `/status` reply, which prints the module name in
 parentheses next to it.
 
-The quota pill is the last one, and only for subscription providers whose
-module declares a `usage` spec (`opencode_go`, `minimax_m_plan`,
-`bigmodel_coding_plan`). It shows the two short allowance windows, each as
-the share of its own allowance already used:
+The meter pill is the last one, and only for providers whose module declares
+a meter spec. Two kinds exist and a provider may declare one, the other, or
+both:
 
-    5h 30% · 7d 50%
+- A `usage` spec publishes the rolling allowance windows
+  (`opencode_go`, `minimax_m_plan`, `bigmodel_coding_plan`). It shows the
+  two short windows, each as the share of its own allowance already used:
 
-`5h` is the rolling five-hour window, `7d` the weekly one.
+      5h 30% · 7d 50%
+
+  `5h` is the rolling five-hour window, `7d` the weekly one.
+
+- A `balance` spec publishes what is left to spend, which is what a
+  pay-as-you-go key has instead of a window (`deepseek`):
+
+      ¥110.00
+
+  The amount is printed exactly as the endpoint wrote it - `"110.00"` keeps
+  its trailing zeros - with the currency glyph (`¥`, `$`, `€`, `£`) or the
+  ISO code (`HKD 55.00`) for a currency without one. An account whose calls
+  are refused (`is_available: false`, DeepSeek's 402 state) still shows its
+  amount: the flag travels as its own field so a client can colour it
+  instead of parsing text.
+
+When a provider declares both, the windows win the pill: they are what
+actually stops a request, while the balance is only what is left to pay
+with. The two are cached and fetched independently.
 
 Each provider is read in its own shape, because the payloads have nothing
 in common: OpenCode Go answers one meter per limit, MiniMax one entry per
@@ -1064,8 +1085,10 @@ wins over the video pool in the same list; a window whose status is 3 (not
 applicable, e.g. the 5-hour window on a Scale plan) is dropped instead of
 being shown as `0%`; and a non-zero `base_resp.status_code`, which is how an
 invalid or unpermitted key answers, counts as a failed fetch. The
-pay-as-you-go `minimax` provider has no meter at all: its key bills the
-account balance, so the same endpoint answers `1016` / `1003` for it.
+pay-as-you-go `minimax` provider declares no usage windows: its key bills
+the account balance, so the same endpoint answers `1016` / `1003` for it.
+Neither `minimax` key class declares a `balance` spec, so neither shows a
+meter.
 
 For BigModel the two prompt pools are a `TOKENS_LIMIT` with `unit` 3 /
 `number` 5 (five-hour) and `unit` 6 / `number` 1 (weekly), matched on those
@@ -1094,12 +1117,12 @@ first answer arrives. One failed fetch does not hide the numbers either:
 the last known value stays on screen and the next attempt is a minute
 away.
 
-Providers without a usage endpoint are unaffected: no request is made and
+Providers without a meter endpoint are unaffected: no request is made and
 the title ends at the integration pill.
 
-The endpoint and the reading live in the provider module itself, as an
-optional `M.usage` table (`chat.quota` keeps only the snapshot rhythm, so
-adding a subscription provider touches no shared file):
+The endpoints and the readings live in the provider module itself, as
+optional `M.usage` and `M.balance` tables (`chat.quota` keeps only the
+snapshot rhythm, so adding a provider touches no shared file):
 
     M.usage = {
       url = 'https://example.com/usage',
@@ -1118,13 +1141,32 @@ adding a subscription provider touches no shared file):
       -- end,
     }
 
+    M.balance = {
+      url = 'https://example.com/user/balance',
+      -- a reader normalising the payload to one balance object; amounts stay
+      -- the strings the endpoint wrote and `available = false` is the
+      -- provider's own "calls are refused" state, forwarded not derived
+      parse = function(payload)
+        return {
+          available = payload.is_available ~= false,
+          currency = payload.currency,
+          total = payload.total_balance,
+          granted = payload.granted_balance,     -- optional
+          topped_up = payload.topped_up_balance, -- optional
+        }
+      end,
+      -- headers = function(api_key) ... end,  -- same as in `usage`
+    }
+
 `Authorization: Bearer <key>` is the default; a provider whose endpoint
 wants something else declares `headers(api_key)`, as `bigmodel_coding_plan`
 does because its monitor route answers a `Bearer` prefix with 401.
 `Content-Type: application/json` is always sent.
 
-A module without `M.usage` has no meter, and a `parse` that raises yields no
-pill instead of an error in the title builder.
+A module declaring neither field has no meter, and a `parse` that raises
+yields no pill instead of an error in the title builder. Declaring both is
+legitimate: each kind gets its own cache, TTL and in-flight guard, and the
+windows win the pill.
 
 ==============================================================================
  6. PROVIDERS                                                 *chat-providers*
@@ -1203,8 +1245,8 @@ A provider module must implement:
 
   A module without it - or with a blank or non-string value - shows the
   module name.
-- **`usage`** - Subscription quota meters shown as the last pill of the
-  input window title (see |chat-window-title|):
+- **`usage`** - Usage windows shown as the last pill of the input window
+  title (see |chat-window-title|):
 
       M.usage = {
         url = 'https://api.example.com/usage',
@@ -1219,7 +1261,29 @@ A provider module must implement:
 
   The URL is fetched in the background with the first configured api key,
   cached for a minute, and repainted once the answer arrives. A provider
-  without `usage` contributes no pill.
+  declaring neither `usage` nor `balance` contributes no pill.
+- **`balance`** - Account balance, shown as the last pill of the input
+  window title instead of the windows (see |chat-window-title|):
+
+      M.balance = {
+        url = 'https://api.example.com/user/balance',
+        -- normalise the payload to one balance object; amounts stay the
+        -- strings the endpoint wrote, and `available = false` is the
+        -- provider's own "calls are refused" state, forwarded not derived
+        parse = function(payload)
+          return {
+            available = payload.is_available ~= false,
+            currency = payload.currency,
+            total = payload.total_balance,
+            granted = payload.granted_balance,     -- optional
+            topped_up = payload.topped_up_balance, -- optional
+          }
+        end,
+      }
+
+  The curl, TTL, in-flight guard, key handling and repaint are the ones
+  `usage` uses. Declaring both is legitimate: each kind gets its own cache
+  and the windows win the pill.
 
 **Example custom provider:**
 >
@@ -2145,7 +2209,7 @@ configured API key (except `GET /session` HTML preview).
 | `/sessions/:id`           | GET    | Get details for a single session                    |
 | `/sessions/:id/raw`       | GET    | Get raw cache JSON for a session                    |
 | `/providers`              | GET    | Get a list of all supported AI providers and models |
-| `/quota`                  | GET    | Get the subscription quota snapshot (poll until it fills) |
+| `/quota`                  | GET    | Get the account meters snapshot (poll until it fills) |
 | `/messages`               | GET    | Get messages for a session (requires `session`, optional `since`) |
 | `/session/new`            | POST   | Create a new session                                |
 | `/session/:id`            | DELETE | Delete a session                                    |
@@ -2164,13 +2228,18 @@ Query Parameters for `/messages`:
 - `since` (optional): 1-indexed message index, returns messages[index..end]
 
 GET `/quota`:
-- Returns the subscription quota snapshot of every provider that declares a
-  `usage` endpoint; the same numbers the prompt title pill shows
+- Returns the account meters snapshot of every provider that declares one -
+  a `usage` endpoint (the rolling allowance windows) or a `balance` endpoint
+  (what is left to spend); the same numbers the prompt title pill shows
+- One endpoint serves both kinds because they share the request rhythm; the
+  fields stay separate (`meters` / `balance`) so a client picks a bar or an
+  amount per provider without guessing. A provider declaring both spawns two
+  requests and the windows win `label`
 - **It is a snapshot, not a live counter**: fetching is asynchronous, so the
-  first request may come back with `refreshing = true` and no `meters` - poll
-  again until `meters` appears
+  first request may come back with `refreshing = true` and no `meters` or
+  `balance` - poll again until one appears
 - Query: `provider=<name>` for one provider, `refresh=true` to skip the TTL
-- A provider without a `usage` endpoint answers `200` with
+- A provider declaring neither endpoint answers `200` with
   `{ "supported": false }` instead of `404`
 
 GET `/sessions`:

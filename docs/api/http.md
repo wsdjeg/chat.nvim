@@ -91,7 +91,7 @@ nvim --headless -c "luafile server.lua"
 | `/logs` | DELETE | Clear the runtime log |
 | `/usage-stats` | GET | Get per provider/model request & token statistics (supports `since`, `hours`, `days` windows) |
 | `/usage-stats` | DELETE | Clear all usage statistics |
-| `/quota` | GET | Get the subscription quota snapshot per provider (supports `provider`, `refresh`) |
+| `/quota` | GET | Get the account meters snapshot per provider — usage windows or balance (supports `provider`, `refresh`) |
 | `/trash` | GET | List soft-deleted sessions that can still be restored |
 | `/trash/{target}/restore` | POST | Restore a deleted session |
 | `/trash/{target}` | DELETE | Permanently purge a deleted session |
@@ -688,7 +688,7 @@ curl -X DELETE http://127.0.0.1:7777/usage-stats -H "X-API-Key: your-secret-key"
 
 ### GET `/quota`
 
-Get the subscription quota snapshot of the providers that declare a `usage` endpoint (the same numbers the `5h 30% · 7d 50%` pill in the prompt window title shows).
+Get the account meters snapshot of the providers that declare one — either a `usage` endpoint (the `5h 30% · 7d 50%` pill in the prompt window title) or a `balance` endpoint (the `¥110.00` pill). One endpoint serves both because they share the request rhythm; the two fields stay separate so a client picks a bar or an amount per provider without guessing.
 
 > **This endpoint is a snapshot, not a live counter.** The numbers are fetched in
 > the background (`vim.system`), so the **first request cannot return meters**.
@@ -703,7 +703,7 @@ Get the subscription quota snapshot of the providers that declare a `usage` endp
 | `provider` | string | No | Restrict the answer to one provider |
 | `refresh` | boolean | No | `refresh=true` skips the TTL and refetches now; still asynchronous, so this response keeps the previous snapshot and only the next poll is faster |
 
-Without `provider`, only providers that support quota (i.e. declare a `usage` endpoint) are listed.
+Without `provider`, only providers that declare a meter (a `usage` or a `balance` endpoint) are listed.
 
 **Response (200 OK):**
 
@@ -715,6 +715,20 @@ Without `provider`, only providers that support quota (i.e. declare a `usage` en
       "meters": [ { "label": "5h", "percent": 30 }, { "label": "7d", "percent": 50 } ],
       "label": "5h 30% · 7d 50%",
       "age_ms": 12400,
+      "refreshing": false,
+      "failed": false
+    },
+    "deepseek": {
+      "supported": true,
+      "balance": {
+        "available": true,
+        "currency": "CNY",
+        "total": "110.00",
+        "granted": "10.00",
+        "topped_up": "100.00"
+      },
+      "label": "¥110.00",
+      "age_ms": 8000,
       "refreshing": false,
       "failed": false
     },
@@ -732,21 +746,24 @@ Without `provider`, only providers that support quota (i.e. declare a `usage` en
 
 | Field | Type | Description |
 |---|---|---|
-| `supported` | boolean | The provider declares a `usage` endpoint. `false` means no quota is available for it - hide the block |
+| `supported` | boolean | The provider declares a `usage` or a `balance` endpoint. `false` means no meter is available for it - hide the block |
 | `meters` | array | Normalised `{ label, percent }` entries. **Absent** (not `null`) when no numbers have been fetched yet |
-| `label` | string | Server-rendered plain text, identical to what the Neovim title shows |
+| `balance` | object | Normalised `{ available, currency, total, granted?, topped_up? }` of a pay-as-you-go account. **Absent** when no amount has been fetched yet. Amounts stay the strings the endpoint wrote (`"110.00"`), and `available: false` is the provider's own "calls are refused" state, forwarded rather than derived from the amount |
+| `label` | string | Server-rendered plain text, identical to what the Neovim title shows. The windows win over the balance when a provider declares both |
 | `age_ms` | number | Age of the snapshot in milliseconds, for a "fetched 12s ago" hint |
-| `refreshing` | boolean | A fetch is currently in flight. Absent `meters` plus `refreshing: true` means the first load is still running - poll again |
-| `failed` | boolean | The last fetch failed. `meters`, when present, is the stale value from the last success |
+| `refreshing` | boolean | A fetch is currently in flight. Absent `meters` and `balance` plus `refreshing: true` means the first load is still running - poll again |
+| `failed` | boolean | The last fetch failed. `meters` / `balance`, when present, is the stale value from the last success |
 
 Fields with no value are omitted rather than sent as `null`.
 
-An unknown provider name, or one without quota support, is answered with `200` and `{ "supported": false }` - not a `404` - so a client can treat "no quota to show" as one case.
+A provider declaring both kinds answers two independent requests (one per endpoint), so both fields can arrive, and the two caches age separately even though `age_ms` reports the provider's.
+
+An unknown provider name, or one without a meter, is answered with `200` and `{ "supported": false }` - not a `404` - so a client can treat "nothing to show" as one case.
 
 **Examples:**
 
 ```bash
-# Quota of every usage-capable provider
+# Account state of every provider that declares a meter
 curl http://127.0.0.1:7777/quota -H "X-API-Key: your-secret-key"
 
 # Only one provider

@@ -46,7 +46,7 @@ chat.nvim offers HTTP API for external applications to interact with your chat s
 | `/logs` | DELETE | Clear the runtime log |
 | `/usage-stats` | GET | Get request & token statistics |
 | `/usage-stats` | DELETE | Clear usage statistics |
-| `/quota` | GET | Get subscription quota snapshot |
+| `/quota` | GET | Get account meters snapshot (usage windows or balance) |
 | `/trash` | GET | List soft-deleted sessions |
 | `/trash/{target}/restore` | POST | Restore a deleted session |
 | `/trash/{target}` | DELETE | Permanently purge a deleted session |

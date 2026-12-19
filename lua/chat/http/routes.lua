@@ -392,17 +392,26 @@ local function handle_reset_usage_stats(client)
   response.send_response(client, 204)
 end
 
---- GET /quota: subscription quota snapshot of the usage-capable providers.
+--- GET /quota: account meters snapshot of the providers that declare one.
 ---
 --- Query: ?provider=name  restrict the answer to one provider
 ---        ?refresh=true   skip the TTL and refetch now
 ---
+--- A meter is either a usage window (`M.usage`, a percentage per rolling
+--- allowance) or an account balance (`M.balance`, what is left to spend). One
+--- endpoint serves both because they share the whole request rhythm - one TTL,
+--- one in-flight guard, one snapshot shape - and because a client showing
+--- "quota" for a provider shows whichever of the two that provider publishes.
+--- The two fields stay separate (`meters` / `balance`) so a client picks a bar
+--- or an amount per provider without guessing.
+---
 --- The answer is a snapshot, never a live count: `quota.refresh()` spawns the
 --- fetch through `vim.system` and returns immediately, so the very first
 --- request cannot have numbers yet. It reports `refreshing = true` without
---- `meters`, and the client polls once more. Every provider is refreshed with
---- the plain (non-forced) call, so the 60s TTL and the in-flight guard absorb
---- repeated polling without hammering the upstream endpoint.
+--- `meters`/`balance`, and the client polls once more. Every provider is
+--- refreshed with the plain (non-forced) call, so the 60s TTL and the
+--- in-flight guard absorb repeated polling without hammering the upstream
+--- endpoint.
 local function handle_get_quota(client, path)
   local quota = require('chat.quota')
   local query = path:match('^/quota%?(.*)$')
@@ -431,8 +440,9 @@ local function handle_get_quota(client, path)
       quota.refresh(name, force)
       providers[name] = quota.snapshot(name)
     else
-      -- Unknown or usage-less provider: 200 with `supported = false` rather
-      -- than a 404, so a client hides the block instead of handling an error.
+      -- Unknown provider, or one declaring neither kind of meter: 200 with
+      -- `supported = false` rather than a 404, so a client hides the block
+      -- instead of handling an error.
       providers[name] = { supported = false }
     end
   end

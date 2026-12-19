@@ -58,6 +58,7 @@ model = 'deepseek-v4-pro'  -- or 'deepseek-v4-flash'
 - Supports streaming, function calling and thinking mode (`thinking.type = 'enabled'`)
 - Honours `reasoning_effort`: the session's level (config `reasoning_effort`, default `high`, changed per session with `/reasoning`) is forwarded as-is. DeepSeek accepts `none` (thinking off), `low`, `high` and `max`, and maps `minimal` to `low` plus `medium` / `xhigh` to `high`. `thinking.type` still decides on/off, so the two fields never conflict
 - When the level is cleared (`''`) the field is omitted and the model keeps its own default depth (`high`)
+- Declares a `balance` meter, so the account balance is shown as the last pill of the input window title (`¥110.00`), read from `https://api.deepseek.com/user/balance` and refreshed in the background. DeepSeek bills a prepaid balance, so there are no rolling allowance windows and no `usage` declaration; the amount is printed exactly as the endpoint wrote it, `is_available: false` (the 402 "calls are refused" state) travels as its own field instead of hiding the amount, and only the first entry of `balance_infos` is used. See [Quota Meters](./usage/#quota-meters)
 
 ### 2. GitHub
 
@@ -660,7 +661,7 @@ api_key = {
 - Pick the provider that matches the key you own: `minimax` for a pay-as-you-go key, `minimax_m_plan` for an M Plan subscription key
 - Declares `display_name = 'MiniMax M Plan'` (like every built-in provider), so the prompt window title, the picker row, the `GET /providers` listing and the `/status` reply read the readable name while sessions, `api_key`, key rotation and the quota snapshot keep using `minimax_m_plan`
 - The 5-hour and weekly meters are also shown as the last pill of the input window title (`5h 8% · 7d 19%`), read from `https://api.minimax.cn/backend/account/token_plan/remains_percent` with the subscription key and refreshed in the background. The `general` pool is used, a window reported as not applicable (`status` 3, e.g. the 5-hour window on a Scale plan) is dropped from the pill, and a `base_resp.status_code` of `1016` / `1003` keeps the previous numbers. See [Quota Meters](./usage/#quota-meters)
-- The pay-as-you-go `minimax` provider has no quota pill: its key bills the account balance, and the same endpoint answers `1016` / `1003` for it
+- The pay-as-you-go `minimax` provider shows no pill: its key bills the account balance, so the same endpoint answers `1016` / `1003` for it, and neither `minimax` key class declares a `balance` spec
 
 ---
 
@@ -853,7 +854,7 @@ A provider module must implement:
 M.display_name = 'My Provider'
 ```
 
-- **`usage`** - Subscription quota meters shown as the last pill of the input window title. Declaring it makes the prompt title show the 5-hour / weekly allowance of the subscription:
+- **`usage`** - Usage windows shown as the last pill of the input window title. Declaring it makes the prompt title show the 5-hour / weekly allowance of the subscription:
 
 ```lua
 -- Optional: subscription quota meters (see Usage → Quota Meters)
@@ -873,7 +874,31 @@ M.usage = {
 }
 ```
 
-The URL is fetched in the background with the first configured api key (peeked, never consumed from the rotation), cached for a minute, and repainted once the answer arrives. `Authorization: Bearer <key>` is the default; declare `headers(api_key)` for an endpoint that wants something else, as `bigmodel_coding_plan` does — its monitor route answers a `Bearer` prefix with `401`. `Content-Type: application/json` is always sent. A provider without `usage` contributes no pill, and a `parse` that raises yields no pill instead of an error in the title builder.
+The URL is fetched in the background with the first configured api key (peeked, never consumed from the rotation), cached for a minute, and repainted once the answer arrives. `Authorization: Bearer <key>` is the default; declare `headers(api_key)` for an endpoint that wants something else, as `bigmodel_coding_plan` does — its monitor route answers a `Bearer` prefix with `401`. `Content-Type: application/json` is always sent. A provider declaring neither this nor `balance` contributes no pill, and a `parse` that raises yields no pill instead of an error in the title builder.
+
+- **`balance`** - Account balance, shown as the last pill of the input window title instead of the windows. This is what a pay-as-you-go key publishes; declaring both `usage` and `balance` is legitimate and gets two independent caches, with the windows winning the pill:
+
+```lua
+-- Optional: account balance meter (see Usage → Quota Meters)
+M.balance = {
+  url = 'https://api.example.com/user/balance',
+  -- Normalise the payload to one balance object. Amounts stay the strings
+  -- the endpoint wrote; `available = false` is the provider's own
+  -- "calls are refused" state and is forwarded, not derived.
+  parse = function(payload)
+    return {
+      available = payload.is_available ~= false,
+      currency = payload.currency,
+      total = payload.total_balance,
+      granted = payload.granted_balance,     -- optional
+      topped_up = payload.topped_up_balance, -- optional
+    }
+  end,
+  -- headers = function(api_key) return { ... } end,  -- same as in `usage`
+}
+```
+
+The amount renders as `¥110.00` when the currency has a glyph (`CNY`, `USD`, `EUR`, `GBP`, `JPY`) and as `HKD 55.00` when it does not; the curl, TTL, in-flight guard, key handling and repaint are the ones `usage` uses.
 
 ### Using Custom Provider
 
