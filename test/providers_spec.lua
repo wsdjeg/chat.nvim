@@ -593,6 +593,7 @@ function TestProviders:test_volcengine_coding_plan_model_catalog()
   lu.assertFalse(vim.tbl_contains(models, 'minimax-m3'), 'MiniMax left the plan')
   for _, name in ipairs({
     'kimi-k3.1-pro',
+    'deepseek-v4.1-flash',
     'deepseek-v4.1-flash-economy',
     'glm-5.4',
   }) do
@@ -601,6 +602,9 @@ function TestProviders:test_volcengine_coding_plan_model_catalog()
 
   local _, _, body = do_request('volcengine_coding_plan', nil, 'glm-5.4')
   lu.assertEquals(body.max_tokens, 128000)
+
+  _, _, body = do_request('volcengine_coding_plan', nil, 'deepseek-v4.1-flash')
+  lu.assertEquals(body.max_tokens, 384 * 1024, 'V4.1 Flash output ceiling')
 
   _, _, body = do_request('volcengine_coding_plan', nil, 'deepseek-v4.1-flash-economy')
   lu.assertEquals(body.max_tokens, 384 * 1024)

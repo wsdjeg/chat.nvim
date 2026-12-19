@@ -25,6 +25,7 @@ local model_max_tokens = {
   -- DeepSeek
   ['deepseek-v4-flash'] = 384 * 1024,
   ['deepseek-v4-pro'] = 384 * 1024,
+  ['deepseek-v4.1-flash'] = 384 * 1024,
   ['deepseek-v4.1-flash-1214'] = 384 * 1024,
   -- The economy tier runs the same weights as the standard V4.1 Flash and is
   -- only slower to generate, so it keeps the same output ceiling.
@@ -49,6 +50,7 @@ function M.available_models()
     'glm-5.3',
     'glm-5.3-flash',
     -- DeepSeek
+    'deepseek-v4.1-flash',
     'deepseek-v4.1-flash-economy',
     'deepseek-v4.1-flash-1214',
     'deepseek-v4-flash',
