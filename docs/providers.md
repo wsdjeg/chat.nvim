@@ -33,7 +33,7 @@ Most AI services use OpenAI-compatible APIs, so the default protocol is `openai`
 
 ## Built-in Providers
 
-chat.nvim comes with 28 built-in providers:
+chat.nvim comes with 28 built-in providers. Every section is titled with the provider's `display_name` — the same string the prompt window title, the picker row, the `GET /providers` listing and the `/status` reply show — while the `provider = '...'` line inside gives the module name used by sessions, `api_key`, `/provider <name>` and key rotation:
 
 ### 1. DeepSeek
 
@@ -59,7 +59,7 @@ model = 'deepseek-v4-pro'  -- or 'deepseek-v4-flash'
 - Honours `reasoning_effort`: the session's level (config `reasoning_effort`, default `high`, changed per session with `/reasoning`) is forwarded as-is. DeepSeek accepts `none` (thinking off), `low`, `high` and `max`, and maps `minimal` to `low` plus `medium` / `xhigh` to `high`. `thinking.type` still decides on/off, so the two fields never conflict
 - When the level is cleared (`''`) the field is omitted and the model keeps its own default depth (`high`)
 
-### 2. GitHub AI
+### 2. GitHub
 
 [GitHub AI](https://github.com/features/ai)
 
@@ -108,7 +108,7 @@ api_key = {
 }
 ```
 
-### 5. Qwen (Alibaba Cloud)
+### 5. Qwen
 
 [Alibaba Cloud Qwen](https://www.aliyun.com/product/bailian)
 
@@ -140,7 +140,7 @@ api_key = {
 }
 ```
 
-### 7. Tencent Hunyuan
+### 7. Hunyuan
 
 [Tencent Hunyuan](https://cloud.tencent.com/document/product/1729)
 
@@ -229,7 +229,7 @@ model = 'gpt-4o'  -- or 'gpt-4-turbo', 'gpt-3.5-turbo'
 - Supports streaming and thinking mode (`enable_thinking`)
 - Honours `reasoning_effort` only for reasoning models (`o`-series and `gpt-5`), where the field exists. Other models (e.g. `gpt-4o`) reject unknown arguments with a 400, so the level is not forwarded to them and the request stays valid. `''` omits the field entirely
 
-### 11. Anthropic Claude
+### 11. Claude
 
 [Anthropic Claude](https://www.anthropic.com/)
 
@@ -248,7 +248,7 @@ model = 'claude-3-5-sonnet-20241022'
 
 > Anthropic uses a different protocol (`anthropic`) instead of the default OpenAI protocol.
 
-### 12. Google Gemini
+### 12. Gemini
 
 [Google Gemini](https://ai.google.dev/)
 
@@ -324,7 +324,7 @@ provider = 'yuanjing'
 model = 'yuanjing-chat'
 ```
 
-### 17. Baidu Qianfan
+### 17. Qianfan
 
 [Baidu Qianfan](https://qianfan.baidubce.com/)
 
@@ -346,7 +346,7 @@ api_key = {
 - Available models are dynamically fetched from the Baidu Qianfan API
 - Supports streaming and thinking mode (`enable_thinking`)
 
-### 18. Xiaomi MiMo
+### 18. MiMo
 
 [Xiaomi MiMo](https://www.xiaomimimo.com/)
 
@@ -376,7 +376,7 @@ api_key = {
 
 - Supports thinking mode (`thinking.type = 'enabled'`)
 
-### 19. Alibaba Cloud (Bailian/DashScope)
+### 19. Bailian
 
 [Alibaba Cloud Bailian](https://www.aliyun.com/product/bailian)
 
@@ -423,7 +423,7 @@ api_key = {
 - Honours `reasoning_effort`: the session's level (config `reasoning_effort`, default `high`, changed per session with `/reasoning`) is forwarded as `reasoning_effort`. Ark accepts `none`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`, and maps the levels a given model does not implement to the nearest equivalent. When the level is cleared the field is omitted and the model keeps its own default depth (`high` for Doubao, `medium` for the 2.0 models, `max` for GLM)
 - `thinking.type` is always `enabled`: some models (e.g. `glm-5.3-flash`) no longer accept `disabled`, so use `reasoning_effort = 'none'` to turn thinking off
 
-### 21. Xiaomi Token Plan
+### 21. MiMo Token Plan
 
 [Xiaomi MiMo](https://www.xiaomimimo.com/) - token-plan subscription endpoint
 
@@ -445,7 +445,7 @@ api_key = {
 - Available models: `mimo-v2.5-pro`, `mimo-v2.5`, `mimo-v2-pro`, `mimo-v2`
 - Supports thinking mode (`thinking.type = 'enabled'`)
 
-### 22. Alibaba Cloud Coding Plan
+### 22. Bailian Coding Plan
 
 [Alibaba Cloud Coding Plan](https://www.aliyun.com/product/bailian) - subscription-based coding endpoint (`coding.dashscope.aliyuncs.com`)
 
@@ -468,7 +468,7 @@ api_key = {
 }
 ```
 
-### 23. Alibaba Cloud Coding Plan (Anthropic Protocol)
+### 23. Bailian Coding Plan (Anthropic)
 
 Same service as `aliyuncs_coding_plan` above, but speaks the Anthropic protocol.
 
@@ -491,7 +491,7 @@ api_key = {
 
 > This provider uses the `anthropic` protocol instead of the default OpenAI protocol.
 
-### 24. OpenCode Console
+### 24. OpenCode
 
 [OpenCode Console](https://opencode.ai/docs/console/models/) - pay-as-you-go gateway with OpenCode's curated model list
 
@@ -708,7 +708,7 @@ Most AI services use OpenAI-compatible API format. This is the default protocol 
 
 ### Anthropic Protocol
 
-Used by Anthropic Claude. The `anthropic` provider automatically uses this protocol.
+Used by Claude. The `anthropic` provider automatically uses this protocol.
 
 **Response Format:**
 
@@ -725,7 +725,7 @@ Used by Anthropic Claude. The `anthropic` provider automatically uses this proto
 
 ### Gemini Protocol
 
-Used by Google Gemini. The `gemini` provider automatically uses this protocol.
+Used by Gemini. The `gemini` provider automatically uses this protocol.
 
 **Response Format:**
 
@@ -1077,14 +1077,14 @@ This will show all available models for the current provider.
 - **API Base**: `https://api.openai.com`
 - **Supports**: Streaming, function calling, vision
 
-### Anthropic
+### Claude
 
 - **Default model**: `claude-3-5-sonnet-20241022`
 - **API Base**: `https://www.anthropic.com`
 - **Protocol**: Uses `anthropic` protocol (not OpenAI-compatible)
 - **Supports**: Streaming, function calling
 
-### Google Gemini
+### Gemini
 
 - **Default model**: `gemini-1.5-flash`
 - **API Base**: `https://generativelanguage.googleapis.com`

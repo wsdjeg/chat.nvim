@@ -5,6 +5,10 @@
 -- the `/status` reply never fall back to the module name. The module name
 -- stays the key in sessions, `api_key`, key rotation, quota snapshots and the
 -- `/provider <name>` argument (see chat.providers.display_name).
+--
+-- `docs/providers.md` is checked too: its `### N. <name>` headings are what a
+-- reader sees in the table of contents, so a heading that disagrees with the
+-- field the UI prints is the same drift, one layer up.
 local lu = require('luaunit')
 
 TestProviderDisplayNames = {}
@@ -21,6 +25,43 @@ local function built_in_providers()
       module = ok and type(module) == 'table' and module or nil,
     })
   end
+  return entries
+end
+
+--- Read the `### N. <title>` headings of the "Built-in Providers" section of
+--- docs/providers.md together with the module each section configures.
+---
+--- The heading carries the display name, the `provider = '<module>'` line
+--- inside the section carries the module name, so the pairing has to come from
+--- the document itself: the sections are not in `provider_list.list()` order.
+---
+--- @return table[]|nil { number = integer, title = string, name = string } —
+---   nil when the docs are not present (a packaged install ships no docs/)
+local function documented_providers()
+  local path = 'docs/providers.md'
+  if vim.fn.filereadable(path) == 0 then
+    return nil
+  end
+
+  local lines = vim.fn.readfile(path)
+  local entries = {}
+  local inside, current = false, nil
+
+  for _, line in ipairs(lines) do
+    if line:match('^## ') then
+      inside = line:match('^## Built%-in Providers') ~= nil
+      current = nil
+    elseif inside then
+      local number, title = line:match('^### (%d+)%. (.+)$')
+      if number then
+        current = { number = tonumber(number), title = vim.trim(title) }
+        table.insert(entries, current)
+      elseif current and not current.name then
+        current.name = line:match("^provider = '([%w_]+)'")
+      end
+    end
+  end
+
   return entries
 end
 
@@ -76,6 +117,46 @@ function TestProviderDisplayNames:test_display_name_stays_within_the_title_bar_b
         )
       )
     end
+  end
+end
+
+function TestProviderDisplayNames:test_docs_heading_matches_the_display_name()
+  -- The docs section title is the first place a user meets a provider, so it
+  -- has to read exactly like the pill, the picker row and `GET /providers`.
+  local documented = documented_providers()
+  if not documented then
+    return
+  end
+
+  local provider_list = require('chat.providers')
+  lu.assertEquals(
+    #documented,
+    #built_in_providers(),
+    'docs/providers.md should have one section per built-in provider'
+  )
+
+  for _, entry in ipairs(documented) do
+    lu.assertNotNil(entry.name, entry.title .. ' should configure a provider')
+    lu.assertEquals(
+      provider_list.display_name(entry.name),
+      entry.title,
+      string.format(
+        'docs/providers.md section %d (%s) is titled %q',
+        entry.number,
+        entry.name,
+        entry.title
+      )
+    )
+  end
+end
+
+function TestProviderDisplayNames:test_docs_sections_are_numbered_in_order()
+  local documented = documented_providers()
+  if not documented then
+    return
+  end
+  for index, entry in ipairs(documented) do
+    lu.assertEquals(index, entry.number, entry.title .. ' is numbered out of order')
   end
 end
 
