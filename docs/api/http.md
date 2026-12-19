@@ -736,8 +736,7 @@ Without `provider`, only providers that declare a meter (a `usage` or a `balance
       "supported": true,
       "refreshing": true,
       "failed": false
-    },
-    "glm-5.3": { "supported": false }
+    }
   }
 }
 ```

@@ -212,7 +212,7 @@ Subcommands:
 
 Built-in slash commands, typed in the prompt window:
 
-`/model` `/provider` `/cwd` `/pin` `/title` `/retry` `/restart` `/new` `/delete` `/clear` `/toggle-force-push` `/help`
+`/clear` `/new` `/delete` `/trash` `/restore` `/model` `/provider` `/reasoning` `/cwd` `/pin` `/title` `/retry` `/restart` `/toggle-force-push` `/nvim-messages` `/setup-nvim-plugin-test` `/help`
 
 Register your own with `require('chat').register_skill({ name, description, handler })`.
 

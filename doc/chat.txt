@@ -90,7 +90,7 @@ all within one unified environment, using a clean, floating window interface.
   BigModel, Volcengine, OpenAI, Anthropic Claude, Google Gemini, Ollama,
   LongCat, CherryIN, Yuanjing, Baidu, Xiaomi, Alibaba Cloud, OpenCode,
   MiniMax, MiniMax M Plan, and custom providers
-- **Tool Call Integration**: 41+ built-in tools for file operations
+- **Tool Call Integration**: 49 built-in tools for file operations
   (`@read_file`, `@write_file`, `@find_files`, `@search_text`, `@copy_file`,
   `@move_file`, `@create_directory`, `@list_directory`, `@file_info`),
   version control (`@git_diff`, `@git_log`, `@git_status`, `@git_show`,
@@ -99,9 +99,11 @@ all within one unified environment, using a clean, floating window interface.
   profiles (`@user_profile`), and more
 - **Skills (Slash Commands)**: Type `/name [args]` in the prompt window to
   invoke built-in and custom commands without LLM round-trips. Built-in skills
-  include `/clear`, `/new`, `/model`, `/provider`, `/cwd`, `/pin`, `/title`,
-  `/retry`, `/restart`, and `/help`. Custom skills can be registered via configuration,
-  Lua API, or file-based auto-load
+  include `/clear`, `/new`, `/delete`, `/trash`, `/restore`, `/model`,
+  `/provider`, `/reasoning`, `/cwd`, `/pin`, `/title`, `/retry`, `/restart`,
+  `/toggle-force-push`, `/nvim-messages`, `/setup-nvim-plugin-test`, and
+  `/help`. Custom skills can be registered via configuration, Lua API, or
+  file-based auto-load
 - **User Profiles (人物画像)**: Store user preferences, skills, and background
   as markdown files for personalized AI assistance
 - **Zettelkasten Integration**: Note-taking support via `@zettelkasten_create`
@@ -797,11 +799,18 @@ Configure instant messaging platform integrations:
 | `:Chat load <path>` | Load session from file path or URL                  |
 | `:Chat share`       | Share current session via pastebin                  |
 | `:Chat preview`     | Open HTML preview of current session in browser     |
-| `:Chat bridge`      | Bind current session to external platform (Discord) |
-| `:Chat unbridge [im]` | Unbind integration (all or specific platform)     |
+| `:Chat bridge <platform>` | Bind current session to external platform    |
+| `:Chat bridge <platform> <chat_id>` | Bind current session to one conversation of that platform |
+| `:Chat unbridge [platform...]` | Unbind integrations (no argument unbinds all) |
 | `:Chat mcp stop`    | Stop all MCP servers                                |
 | `:Chat mcp start`   | Start all MCP servers                               |
 | `:Chat mcp restart` | Restart all MCP servers                             |
+| `:Chat lark auth`   | Authorize the Lark app as yourself (user token)     |
+| `:Chat lark status` | Show whether a Lark user authorization is stored    |
+| `:Chat lark logout` | Forget the stored Lark user authorization           |
+| `:Chat weixin login` | Sign in to personal WeChat by scanning a QR code   |
+| `:Chat weixin status` | Show WeChat login, polling state and credential file |
+| `:Chat weixin logout` | Log out and clear stored WeChat credentials        |
 
 ------------------------------------------------------------------------------
  5.2 MCP Commands                                            *chat-mcp-commands*
@@ -859,15 +868,25 @@ window to invoke commands without sending a message to the LLM.
 | ------------------ | ---------------------------------------------------- |
 | `/clear`           | Clear all messages in current session                |
 | `/new`             | Create a new session                                 |
-| `/delete`          | Delete current session                               |
+| `/delete`          | Delete current session (moved to the trash)          |
+| `/trash`           | List deleted sessions that can still be restored     |
+| `/restore [id]`    | Restore a deleted session (shows selection UI if no id given) |
 | `/model [name]`    | Switch model (shows selection UI if no name given)   |
 | `/provider [name]` | Switch provider (shows selection UI if no name given)|
+| `/reasoning [level]` | Set reasoning effort (`low`, `medium`, `high`, or `off`); shown as its own pill in the prompt title |
 | `/cwd <path>`      | Change working directory                             |
 | `/pin`             | Toggle pin status of current session                 |
 | `/title [text]`    | Set session title (shows input UI if no text given)  |
 | `/retry`           | Retry last request                                   |
 | `/restart`         | Restart Neovim via `:restart` (Neovim 0.12+); refused only while a request is in flight |
+| `/toggle-force-push` | Toggle force push protection for current session   |
+| `/nvim-messages`   | Capture `:messages` output and ask the LLM to fix errors |
+| `/setup-nvim-plugin-test` | Scaffold a Neovim plugin test system for the current project |
 | `/help`            | Show all available skills                            |
+
+`/toggle-force-push`, `/nvim-messages` and `/setup-nvim-plugin-test` are bundled
+runtime skills loaded from `lua/chat/skills/*.lua`; user skills in the same
+directory are auto-loaded the same way.
 
 **Usage:**
 >
@@ -1463,6 +1482,23 @@ Usage:
     @create_directory path="./src/utils"
 <
 
+**delete_directory**                                *chat-tool-delete_directory*
+
+Delete a directory (recursive).
+
+Usage:
+>
+    @delete_directory path="./old_build"
+    @delete_directory path="./temp/cache"
+<
+
+Notes:
+- Equivalent to `rm -rf`: deletes the directory and everything inside it
+- Cannot delete the working directory (cwd) itself
+- Path must be within cwd and `allowed_path`
+- If the path does not exist the tool returns an error
+- To delete a single file use `write_file` with `action="remove"` instead
+
 **file_info**                                              *chat-tool-file_info*
 
 Get file or directory metadata (type, size, modification time, permissions,
@@ -1526,6 +1562,30 @@ Parameters:
 - `whole_word` - Whether to match whole words only (default: false)
 - `file_types` - File type filter, e.g., `["*.py", "*.md"]`
 - `exclude_patterns` - Exclude file patterns, e.g., `["*.log", "node_modules/*"]`
+
+**find_tool**                                              *chat-tool-find_tool*
+
+Search and discover tools by name or keyword, and enable them for the current
+turn.
+
+With lazy tool loading (default) only essential tools are sent with each
+request, so the model looks up what it needs on demand; the catalog of every
+available tool (name and one-line introduction) is embedded in this tool's
+description.
+
+Usage:
+>
+    @find_tool query="git_log"
+    @find_tool query="git log"
+    @find_tool query=["git_add", "git_commit"]
+<
+
+Notes:
+- Spaces are normalised, so `git log` resolves to `git_log`
+- A keyword lists the names of the matching tools
+- A fuzzy (subsequence) abbreviation such as `gcm` resolves to `git_commit`
+- The array form enables several tools in one round trip; duplicated entries
+  are activated once and reported once
 
 **extract_memory**                                      *chat-tool-extract_memory*
 
@@ -1596,6 +1656,33 @@ Usage:
     @web_search query="latest news" engine="serpapi" serpapi_engine="bing"
 <
 
+**mastodon**                                                *chat-tool-mastodon*
+
+Read-only Mastodon access: fetch toots and whole threads, search
+statuses/accounts/hashtags, and read public or hashtag timelines. Uses the
+public REST API with GET requests only - it never posts, boosts, or favourites
+anything.
+
+Actions: `fetch`, `search`, `timeline`.
+
+Usage:
+>
+    @mastodon action="fetch" url="https://mastodon.social/@gargron/109307870061423362"
+    @mastodon action="fetch" url="<toot URL>" context=true
+    @mastodon action="fetch" id="123456" instance="https://fosstodon.org"
+    @mastodon action="search" query="neovim" type="statuses"
+    @mastodon action="timeline" timeline="public" [local=true] [limit=20]
+    @mastodon action="timeline" timeline="tag:neovim" limit=40
+<
+
+Notes:
+- `fetch` reads one toot, or the whole thread when `context=true` (ancestors
+  plus replies); the instance is taken from the URL, or from `instance` when
+  fetching by `id`
+- `search` takes `type` = `statuses`, `accounts` or `hashtags`
+- `timeline` reads `public` or `tag:<hashtag>`; `local=true` restricts the
+  public timeline to the instance's own users
+
 **get_time**                                                *chat-tool-get_time*
 
 Get current time and date information.
@@ -1660,6 +1747,27 @@ Usage:
 <
 
 View Modes: `text`, `annotated`, `outline`, `stats`, `issues`, `html`.
+
+**ffmpeg**                                                    *chat-tool-ffmpeg*
+
+Convert images to WebP format using ffmpeg.
+
+Usage:
+>
+    @ffmpeg input="photo.png"
+    @ffmpeg input="photo.png" quality=60
+    @ffmpeg input="images/big.jpg" output="compressed.webp"
+<
+
+Parameters:
+- `input` - Source image file path (required, relative to cwd or absolute)
+- `output` - Output webp path (default: same name with `.webp` extension)
+- `quality` - WebP quality 0-100, higher = better quality (default: 80)
+
+Supported input formats: PNG, JPG, JPEG, BMP, GIF, TIFF, TGA, WebP.
+
+Notes:
+- Requires ffmpeg to be installed with the libwebp encoder
 
 **git_diff**                                                *chat-tool-git_diff*
 
@@ -1993,6 +2101,126 @@ Parameters:
 - `repeat_count` - Max repetitions for periodic (nil = unlimited)
 - `skip_if_busy` - Skip if session in progress (periodic only, default: false)
 
+**send_email**                                            *chat-tool-send_email*
+
+Send an email using the system `mail` command. The body is piped to stdin,
+equivalent to:
+>
+    echo "body" | mail -s "subject" user@example.com
+<
+
+Usage:
+>
+    @send_email to="user@example.com" subject="Hello" body="Hi there"
+    @send_email to="a@x.com,b@x.com" subject="Report" body="..."
+    @send_email to="user@example.com" subject="FYI" body="..." cc="boss@example.com"
+    @send_email to="user@example.com" subject="FYI" body="..." bcc="audit@example.com"
+<
+
+Parameters:
+- `to` - Recipient address(es), comma-separated (required)
+- `subject` - Email subject (required)
+- `body` - Email body text sent via stdin (default: empty)
+- `cc` - Cc address(es), comma-separated
+- `bcc` - Bcc address(es), comma-separated
+
+**bitable**                                                  *chat-tool-bitable*
+
+Read and write Feishu/Lark Bitable (多维表格) records and fields.
+
+Actions: `list_tables` (default), `list_fields`, `create_field`,
+`update_field`, `delete_field`, `search`, `get`, `create`, `update`, `delete`,
+`batch_create`, `batch_update`.
+
+Usage:
+>
+    @bitable action="list_tables" app_token="bascnXXXXXXXX"
+    @bitable action="list_fields" app_token="bascnXXXXXXXX" table_id="tblXXXX"
+    @bitable action="search" app_token="bascnXXXXXXXX" table_id="tblXXXX"
+    @bitable action="create" app_token="bascnXXXXXXXX" table_id="tblXXXX" fields={...}
+<
+
+Parameters:
+- `action` - One of the actions above (default: `list_tables`)
+- `identity` - Who the request speaks as: `tenant` (default) or `user`
+- `app_token` - Bitable app token, the `bascn...` segment of the base URL
+- `table_id` - Table id (`tbl...`), required for every action except `list_tables`
+- `record_id` - Record id (`rec...`), required for `get` / `update` / `delete`
+- `field_id` - Field id (`fld...`), for `update_field` / `delete_field`
+- `field` - Field definition `{ field_name, type, property }`
+- `fields` - Record fields keyed by field name or field id
+- `records` - Array of `{ fields = {...} }` objects (`batch_*`)
+- `body` - Raw search body: `filter` / `sort` / `field_names`
+- `page_size` - Page size, maximum 500
+- `page_token` - Pagination cursor from a previous page
+
+Notes:
+- Needs the `bitable:app` app scope; the bot must be a collaborator of the
+  base unless `identity="user"` is used after `:Chat lark auth`
+- Credentials come from `integrations.lark.app_id` / `app_secret`
+
+**lark_sheets**                                          *chat-tool-lark_sheets*
+
+Read and write Feishu/Lark Sheets (电子表格) cell values.
+
+Actions: `list_sheets`, `read`, `write`, `append`.
+
+Usage:
+>
+    @lark_sheets action="list_sheets" spreadsheet_token="shtcnXXXXXXXX"
+    @lark_sheets action="read" spreadsheet_token="shtcnXXXXXXXX" range="Sheet1!A1:D10"
+    @lark_sheets action="write" spreadsheet_token="shtcnXXXXXXXX" range="Sheet1!A1:B2" values={...}
+    @lark_sheets action="append" spreadsheet_token="shtcnXXXXXXXX" range="Sheet1!A1" values={...}
+<
+
+Parameters:
+- `action` - One of the actions above
+- `spreadsheet_token` - Spreadsheet token (`shtcn...`), or pass `url` instead
+- `url` - Spreadsheet link, alternative to the token
+- `range` - A1 range such as `Sheet1!A1:D10`, required for `read` / `write` / `append`
+- `values` - 2D array of values, required for `write` / `append`
+
+Notes:
+- Needs the `sheets:spreadsheet` app scope; the bot must be a collaborator of
+  the spreadsheet
+- `write` overwrites the range, `append` adds rows after the last used row
+
+**lark_docx**                                                *chat-tool-lark_docx*
+
+Read and write Feishu/Lark Docs (云文档, `docx`).
+
+Actions: `read` (default), `get`, `append`, `update_block`, `delete_block`,
+`create`.
+
+Usage:
+>
+    @lark_docx action="read" document_id="doxcnXXXXXXXX"
+    @lark_docx action="read" url="https://xxx.feishu.cn/docx/doxcnXXXXXXXX"
+    @lark_docx action="append" document_id="doxcnXXXXXXXX" text="New paragraph"
+    @lark_docx action="update_block" document_id="doxcnXXXXXXXX" block_id="blkXXXX" block={...}
+    @lark_docx action="create" title="Meeting notes"
+<
+
+Parameters:
+- `action` - One of the actions above (default: `read`)
+- `document_id` - Document id, the `doxcn...` segment of the doc URL
+- `url` - Document link (a wiki link holding one works too), alternative to the id
+- `block_id` - Block for `update_block` / `delete_block`; for `append` it selects the parent block (default: the document root)
+- `text` - Plain text to append, converted to blocks locally
+- `blocks` - Raw docx block objects to append (advanced)
+- `block` - Replacement block object (`update_block`)
+- `index` - Insertion position among the parent's children (default: `0` = end)
+- `page_size` - Blocks per page for `read`, max 500 (default: 500)
+- `page_token` - Pagination cursor from a previous `read`
+- `title` - Title of the document to create (`create`, required)
+- `folder_token` - Folder to create the document in (`create`, optional)
+
+Notes:
+- `read` flattens the document into markdown
+- Needs the `docx:document` app scope (plus `drive:drive` for `create` in a
+  folder); the bot must be a collaborator of the document
+- Credentials are shared with the `bitable` and `lark_sheets` tools
+
 ------------------------------------------------------------------------------
  7.3 Third-party Tools                                |chat-third-party-tools*
 
@@ -2202,26 +2430,68 @@ is set to a non-empty value:
 **Authentication**: All requests require the `X-API-Key` header containing your
 configured API key (except `GET /session` HTML preview).
 
-| Endpoint                  | Method | Description                                         |
-| ------------------------- | ------ | --------------------------------------------------- |
-| `/`                       | POST   | Send messages to a specified chat session           |
-| `/sessions`               | GET    | Get a list of all sessions with details             |
-| `/sessions/:id`           | GET    | Get details for a single session                    |
-| `/sessions/:id/raw`       | GET    | Get raw cache JSON for a session                    |
-| `/providers`              | GET    | Get a list of all supported AI providers and models |
-| `/quota`                  | GET    | Get the account meters snapshot (poll until it fills) |
-| `/messages`               | GET    | Get messages for a session (requires `session`, optional `since`) |
-| `/session/new`            | POST   | Create a new session                                |
-| `/session/:id`            | DELETE | Delete a session                                    |
-| `/session/:id/stop`       | POST   | Stop generation for a session                       |
-| `/session/:id/clear`      | POST   | Clear all messages in a session                     |
-| `/session/:id/retry`      | POST   | Retry the last message in a session                 |
-| `/session/:id/provider`   | PUT    | Set provider for a session                          |
-| `/session/:id/model`      | PUT    | Set model for a session                             |
-| `/session/:id/cwd`        | PUT    | Set working directory for a session                 |
-| `/session/:id/pin`        | PUT    | Set pin status for a session                        |
-| `/session/:id/title`      | PUT    | Set title for a session                             |
-| `/session`                | GET    | Get HTML preview of a session (no auth required)    |
+| Endpoint                         | Method | Description                                    |
+| -------------------------------- | ------ | ---------------------------------------------- |
+| `/`                              | POST   | Send messages to a specified chat session      |
+| `/sessions`                      | GET    | Get a list of all sessions with details        |
+| `/sessions/:id`                  | GET    | Get details for a single session               |
+| `/sessions/:id/raw`              | GET    | Get raw cache JSON for a session               |
+| `/sessions/:id/stream`           | GET    | SSE stream scoped to one session               |
+| `/providers`                     | GET    | List all providers and their models            |
+| `/skills`                        | GET    | List all registered skills (slash skills)      |
+| `/messages`                      | GET    | Get messages for a session                     |
+| `/session/:id/search`            | GET    | Search a session's messages (`q`)              |
+| `/logs`                          | GET    | Get runtime log lines                          |
+| `/logs`                          | DELETE | Clear the runtime log                          |
+| `/usage-stats`                   | GET    | Get per provider/model usage statistics        |
+| `/usage-stats`                   | DELETE | Clear all usage statistics                     |
+| `/quota`                         | GET    | Get the account meters snapshot                |
+| `/trash`                         | GET    | List soft-deleted sessions                     |
+| `/trash/:target/restore`         | POST   | Restore a deleted session                      |
+| `/trash/:target`                 | DELETE | Permanently purge a deleted session            |
+| `/session/new`                   | POST   | Create a new session                           |
+| `/session/:id`                   | DELETE | Delete a session                               |
+| `/session/:id/stop`              | POST   | Stop generation for a session                  |
+| `/session/:id/clear`             | POST   | Clear all messages in a session                |
+| `/session/:id/retry`             | POST   | Retry the last message in a session            |
+| `/session/:id/messages/:index`   | DELETE | Delete one message by 1-based index            |
+| `/session/:id/provider`          | PUT    | Set provider for a session                     |
+| `/session/:id/model`             | PUT    | Set model for a session                        |
+| `/session/:id/reasoning`         | PUT    | Set reasoning effort (`null` clears it)        |
+| `/session/:id/cwd`               | PUT    | Set working directory for a session            |
+| `/session/:id/upload-dir`        | GET    | Get upload directory of a session              |
+| `/session/:id/upload-dir`        | PUT    | Set upload directory of a session              |
+| `/session/:id/pin`               | PUT    | Set pin status for a session                   |
+| `/session/:id/title`             | PUT    | Set title for a session                        |
+| `/session/:id/upload`            | POST   | Upload a file to the session upload dir        |
+| `/session/:id/bridge`            | GET    | List bridged integrations of a session         |
+| `/session/:id/bridge/:platform`  | PUT    | Bridge an integration to a session             |
+| `/session/:id/bridge/:platform`  | DELETE | Unbridge one integration                       |
+| `/session/:id/bridge`            | DELETE | Unbridge all integrations from a session       |
+| `/stream`                        | GET    | SSE stream of in-progress replies              |
+| `/session`                       | GET    | HTML preview of a session (no auth required)   |
+| `/weixin/login/status`           | GET    | Poll WeChat login status                       |
+| `/weixin/credentials`            | DELETE | Logout WeChat, clear credentials               |
+
+Notes on selected endpoints:
+
+- `/skills` - the registered slash skills (`name`, `description`, `builtin`), the
+  same list `/help` prints
+- `/logs` - query `level`, `name` and `tail` narrow the answer; `DELETE /logs`
+  clears the runtime ring buffer
+- `/usage-stats` - query `since`, `hours` or `days` picks the window; the answer
+  carries `window` and `stats[provider][model]`
+- `/trash` - a deleted session stays restorable until its trash file is purged;
+  `:target` is a session id or a trash file name
+- `/session/:id/search` - requires `q`, answers `{ count, indices }`
+- `/session/:id/upload` - the raw request body is written as-is (binary safe);
+  `path=<relative>` or the `X-Filename` header names the file
+- `/session/:id/bridge` - a bridge covers every chat the platform addresses, so
+  binding drops whatever that platform pointed at before
+- `/stream` - Server-Sent Events carrying `snapshot`, `delta`, `tool_call`,
+  `partial` and `done` frames; `?session=<id>` narrows it to one session
+- `/weixin/login/status` - the first call starts the login flow, later calls
+  return the current QR code state
 
 Query Parameters for `/messages`:
 - `session` (required): Session ID
@@ -2574,9 +2844,9 @@ Setup Guide:
 
 1. **First-Time Login**
 
-   Run the following Lua command in Neovim:
+   Run the following command in Neovim:
 >
-    :lua require('chat.integrations.weixin').login()
+    :Chat weixin login
 <
    A QR code will be displayed in a floating window.
 
@@ -2595,9 +2865,9 @@ Setup Guide:
    Subsequent restarts will auto-connect using saved credentials.
 
 Commands:
-- `:lua require('chat.integrations.weixin').login()` - Start QR code login
-- `:lua require('chat.integrations.weixin').logout()` - Logout and clear credentials
-- `:lua require('chat.integrations.weixin').get_state()` - Check connection status
+- `:Chat weixin login` - Start QR code login
+- `:Chat weixin status` - Show login state and credential file
+- `:Chat weixin logout` - Logout and clear credentials
 
 Technical Details:
 - **API**: OpenClaw WeChat Gateway
