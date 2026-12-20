@@ -137,7 +137,8 @@ all within one unified environment, using a clean, floating window interface.
   account state is shown as the last pill of the prompt window title,
   refreshed in the background after every finished request. A `usage` spec
   publishes the rolling allowance windows (OpenCode Go, MiniMax M Plan,
-  BigModel Coding Plan, or your own) and reads as `5h 30% · 7d 50%`; a
+  BigModel Coding Plan, or your own) and reads as `5h 30% · 7d 50%` -
+  OpenCode Go adds its monthly ceiling, `5h 30% · 7d 50% · 1m 62%`; a
   `balance` spec publishes what is left to spend (DeepSeek, or your own)
   and reads as `¥110.00`
 - **Lightweight Implementation**: Pure Lua with minimal dependencies and
@@ -1046,7 +1047,7 @@ title instead shows the session context, one pill per field, joined by the
 floating window's own top border:
 
     <provider>  <model>  <reasoning effort>  <cwd>
-    <integration> · <integration>...  <5h quota> · <7d quota>
+    <integration> · <integration>...  <5h quota> · <7d quota> · <1m>
 
 Provider, model and reasoning effort are separate badges rather than one
 `provider | model` pill: they are three independent switches, so a model
@@ -1072,12 +1073,17 @@ a meter spec. Two kinds exist and a provider may declare one, the other, or
 both:
 
 - A `usage` spec publishes the rolling allowance windows
-  (`opencode_go`, `minimax_m_plan`, `bigmodel_coding_plan`). It shows the
-  two short windows, each as the share of its own allowance already used:
+  (`opencode_go`, `minimax_m_plan`, `bigmodel_coding_plan`). It shows one
+  entry per window the endpoint sends, each as the share of its own
+  allowance already used:
 
       5h 30% · 7d 50%
 
-  `5h` is the rolling five-hour window, `7d` the weekly one.
+  `5h` is the rolling five-hour window, `7d` the weekly one. Which windows
+  a provider sends varies: `opencode_go` also publishes the monthly
+  ceiling, which reads as an extra `1m` entry:
+
+      5h 30% · 7d 50% · 1m 62%
 
 - A `balance` spec publishes what is left to spend, which is what a
   pay-as-you-go key has instead of a window (`deepseek`):
@@ -1121,10 +1127,13 @@ key in `Authorization` - a `Bearer` prefix answers 401 - and a
 meter: a standard `bigmodel` key bills the account balance and has no
 coding plan to report.
 
-For OpenCode Go the monthly meter is left out: the 5-hour window is 20% and
-the weekly one 50% of the same monthly allowance, so the ceiling is the
-number already known from the plan page while the two slices are what
-actually stops a request. MiniMax publishes no monthly window.
+For OpenCode Go all three windows are shown: the 5-hour window is 20% and
+the weekly one 50% of the same monthly allowance, so the ceiling is what a
+long stretch of work eventually hits and belongs next to the two slices. A
+limit missing from the answer drops out of the pill. MiniMax publishes no
+monthly window, and the BigModel `TIME_LIMIT` entry is an MCP / tool
+allowance rather than a token window, so both report the two short slices
+only.
 
 The numbers are a snapshot: fetched in the background when the title is
 painted, and again after every finished request (a reply has just spent
@@ -1145,10 +1154,13 @@ snapshot rhythm, so adding a provider touches no shared file):
 
     M.usage = {
       url = 'https://example.com/usage',
-      -- either one entry per meter under payload.usage[<key>].percent
+      -- either one entry per meter under payload.usage[<key>].percent;
+      -- list only the windows you want shown (`opencode_go` lists the
+      -- monthly one too)
       meters = {
         { key = 'rolling', label = '5h' },
         { key = 'weekly', label = '7d' },
+        { key = 'monthly', label = '1m' },
       },
       -- or a reader for a payload that does not fit that layout, returning
       -- { label, percent } entries

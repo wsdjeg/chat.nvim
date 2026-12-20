@@ -560,7 +560,7 @@ api_key = {
 - Go documents a client-side profile: send typical coding-agent traffic, identify with a real user agent rather than a generic HTTP-library one, and send a stable `x-opencode-session` per conversation so routing and prompt caching can be optimised. All three are done here
 - Honours `reasoning_effort` under the same catalog gate as `opencode`
 - Keys Go does not cover (no active subscription, or a model outside the plan) return HTTP `403`; usage against the 5-hour / weekly / monthly limits is reported in `opencode.allowance` on each response
-- The 5-hour and weekly meters are also shown as the last pill of the input window title (`5h 30% · 7d 50%`), read from `https://opencode.ai/inference/go/v1/usage` and refreshed in the background; the monthly meter stays out because the two short windows are 20% and 50% of that same monthly allowance. See [Quota Meters](./usage/#quota-meters)
+- The 5-hour, weekly and monthly meters are also shown as the last pill of the input window title (`5h 30% · 7d 50% · 1m 62%`), read from `https://opencode.ai/inference/go/v1/usage` and refreshed in the background. All three are listed because the monthly ceiling is what a long stretch of work eventually hits while the two short windows are 20% and 50% of it; a limit missing from the answer drops out of the pill instead of being filled in from a neighbour. See [Quota Meters](./usage/#quota-meters)
 
 ### 26. BigModel Coding Plan
 
@@ -854,16 +854,19 @@ A provider module must implement:
 M.display_name = 'My Provider'
 ```
 
-- **`usage`** - Usage windows shown as the last pill of the input window title. Declaring it makes the prompt title show the 5-hour / weekly allowance of the subscription:
+- **`usage`** - Usage windows shown as the last pill of the input window title. Declaring it makes the prompt title show the allowance windows of the subscription — one entry per window the endpoint publishes:
 
 ```lua
 -- Optional: subscription quota meters (see Usage → Quota Meters)
 M.usage = {
   url = 'https://api.example.com/usage',
-  -- Either one entry per meter found under payload.usage[<key>].percent
+  -- Either one entry per meter found under payload.usage[<key>].percent;
+  -- list only the windows you want shown (`opencode_go` lists all three,
+  -- including the monthly `1m` ceiling).
   meters = {
     { key = 'rolling', label = '5h' },
     { key = 'weekly', label = '7d' },
+    { key = 'monthly', label = '1m' },
   },
   -- ... or a reader for a payload that does not fit that layout, returning
   -- { label, percent } entries

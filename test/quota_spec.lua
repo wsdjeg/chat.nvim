@@ -21,12 +21,19 @@ local real_vim_system = vim.system
 local INJECTED = { 'quota_fake', 'quota_nourl', 'quota_broken' }
 
 --- Usage payload shaped like the OpenCode Go `/v1/usage` answer.
-local function payload(rolling, weekly)
+--- @param rolling number rolling (5-hour) window used percent
+--- @param weekly number weekly window used percent
+--- @param monthly? number monthly window used percent (default 50)
+local function payload(rolling, weekly, monthly)
   return vim.json.encode({
     usage = {
       rolling = { status = 'ok', percent = rolling, resetsAt = '2026-11-21T15:00:00.000Z' },
       weekly = { status = 'ok', percent = weekly, resetsAt = '2026-11-23T00:00:00.000Z' },
-      monthly = { status = 'ok', percent = 50, resetsAt = '2026-12-01T00:00:00.000Z' },
+      monthly = {
+        status = 'ok',
+        percent = monthly or 50,
+        resetsAt = '2026-12-01T00:00:00.000Z',
+      },
     },
   })
 end
@@ -627,13 +634,36 @@ function TestQuota:test_label_nil_for_unsupported_provider()
 end
 
 function TestQuota:test_refresh_fetches_and_stores_label()
-  local state = self:fake_system({ code = 0, stdout = payload(30, 50) })
+  local state = self:fake_system({ code = 0, stdout = payload(30, 50, 62) })
   lu.assertTrue(quota.refresh('opencode_go'))
   lu.assertEquals(state.calls, 1)
-  lu.assertEquals(quota.label('opencode_go'), '5h 30% · 7d 50%')
+  lu.assertEquals(quota.label('opencode_go'), '5h 30% · 7d 50% · 1m 62%')
   -- The request carries the Go key and the Go usage endpoint.
   lu.assertStrContains(state.cmds[1], 'opencode.ai/inference/go/v1/usage', false)
   lu.assertStrContains(state.cmds[1], 'Bearer go-test-key', false)
+end
+
+function TestQuota:test_go_shows_the_monthly_window()
+  -- The plan reports three windows and all three belong in the pill: the two
+  -- short slices sit inside the monthly ceiling (5h is 20% and the weekly one
+  -- 50% of it), so the ceiling is what a long stretch of work eventually hits.
+  self:fake_system({ code = 0, stdout = payload(30, 50, 62) })
+  quota.refresh('opencode_go')
+  lu.assertEquals(quota.label('opencode_go'), '5h 30% · 7d 50% · 1m 62%')
+end
+
+function TestQuota:test_go_drops_the_monthly_window_when_absent()
+  -- A limit missing from the answer drops out of the pill instead of being
+  -- filled in from a neighbour.
+  local without_monthly = vim.json.encode({
+    usage = {
+      rolling = { status = 'ok', percent = 30 },
+      weekly = { status = 'ok', percent = 50 },
+    },
+  })
+  self:fake_system({ code = 0, stdout = without_monthly })
+  quota.refresh('opencode_go')
+  lu.assertEquals(quota.label('opencode_go'), '5h 30% · 7d 50%')
 end
 
 function TestQuota:test_refresh_is_noop_for_unsupported_provider()
@@ -662,7 +692,7 @@ function TestQuota:test_refresh_respects_ttl()
   self.now = self.now + 30000
   lu.assertFalse(quota.refresh('opencode_go'))
   lu.assertEquals(state.calls, 1)
-  lu.assertEquals(quota.label('opencode_go'), '5h 30% · 7d 50%')
+  lu.assertEquals(quota.label('opencode_go'), '5h 30% · 7d 50% · 1m 50%')
 
   -- Once the snapshot is older than the TTL, it is refetched.
   self.now = self.now + 30001
@@ -694,7 +724,7 @@ function TestQuota:test_refresh_guards_against_concurrent_fetch()
   lu.assertEquals(state.calls, 1)
 
   state:respond({ code = 0, stdout = payload(10, 20) })
-  lu.assertEquals(quota.label('opencode_go'), '5h 10% · 7d 20%')
+  lu.assertEquals(quota.label('opencode_go'), '5h 10% · 7d 20% · 1m 50%')
   -- The guard is released, so a later refresh is possible again.
   lu.assertTrue(quota.refresh('opencode_go', true))
 end
@@ -702,13 +732,13 @@ end
 function TestQuota:test_refresh_keeps_previous_label_on_failure()
   local state = self:fake_system({ code = 0, stdout = payload(30, 50) })
   quota.refresh('opencode_go')
-  lu.assertEquals(quota.label('opencode_go'), '5h 30% · 7d 50%')
+  lu.assertEquals(quota.label('opencode_go'), '5h 30% · 7d 50% · 1m 50%')
 
   -- A single transport hiccup must not make the pill flicker away.
   state = self:fake_system({ code = 7, stdout = '' })
   quota.refresh('opencode_go', true)
   lu.assertEquals(state.calls, 1)
-  lu.assertEquals(quota.label('opencode_go'), '5h 30% · 7d 50%')
+  lu.assertEquals(quota.label('opencode_go'), '5h 30% · 7d 50% · 1m 50%')
 end
 
 function TestQuota:test_refresh_tolerates_invalid_json()

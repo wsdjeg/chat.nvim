@@ -44,7 +44,7 @@
 -- Whichever shape is declared reduces to one pill, appended after the cwd and
 -- the integration pills:
 --
---     ╭ opencode_go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% · 7d 50% ╮
+--     ╭ opencode_go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% · 7d 50% · 1m 62% ╮
 --     ╭ deepseek ╮──╭ deepseek-v4-pro ╮──╭ ~/project ╮──╭ ¥110.00 ╮
 --
 -- The windows inside that pill are joined by a middle dot, never by a pipe:
@@ -283,10 +283,10 @@ end
 
 --- Milliseconds a fetched snapshot is reused before another request is made.
 ---
---- The values move slowly (a 5-hour and a weekly window, a prepaid balance),
---- so a minute of staleness costs nothing while it keeps a title rebuild -
---- which happens on every provider / model / cwd change - from spawning a curl
---- each time.
+--- The values move slowly (5-hour, weekly and monthly windows, a prepaid
+--- balance), so a minute of staleness costs nothing while it keeps a title
+--- rebuild - which happens on every provider / model / cwd change - from
+--- spawning a curl each time.
 M.TTL = 60 * 1000
 
 --- Injectable monotonic clock (milliseconds), so tests can age the cache

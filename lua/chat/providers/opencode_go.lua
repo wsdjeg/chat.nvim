@@ -25,17 +25,21 @@ local util = require('chat.util')
 
 -- Subscription quota meters (see chat.quota). The answer carries one entry per
 -- limit under `usage`, each with a `status`, a numeric `percent` and a
--- `resetsAt`; the two short windows are shown in the prompt window title.
+-- `resetsAt`; all three windows the plan reports are shown in the prompt
+-- window title.
 --
--- Only the 5-hour and weekly meters are listed. The monthly meter is left out
--- on purpose: the 5h window is 20% and the weekly one 50% of that same monthly
--- allowance, so the ceiling is a number the reader already knows from the plan
--- page while the two slices are what actually stops a request.
+-- `rolling` is the five-hour window, `weekly` the seven-day one, and `monthly`
+-- the ceiling the two short windows sit inside - the 5h window is 20% and the
+-- weekly one 50% of that same allowance. The ceiling is shown as well: it is
+-- what a long stretch of work eventually hits, so a reader cannot tell which
+-- window stopped a request without it. A limit missing from the answer simply
+-- drops out of the pill instead of being filled in from a neighbour.
 M.usage = {
   url = BASE .. '/v1/usage',
   meters = {
     { key = 'rolling', label = '5h' },
     { key = 'weekly', label = '7d' },
+    { key = 'monthly', label = '1m' },
   },
 }
 

@@ -688,7 +688,7 @@ curl -X DELETE http://127.0.0.1:7777/usage-stats -H "X-API-Key: your-secret-key"
 
 ### GET `/quota`
 
-Get the account meters snapshot of the providers that declare one — either a `usage` endpoint (the `5h 30% · 7d 50%` pill in the prompt window title) or a `balance` endpoint (the `¥110.00` pill). One endpoint serves both because they share the request rhythm; the two fields stay separate so a client picks a bar or an amount per provider without guessing.
+Get the account meters snapshot of the providers that declare one — either a `usage` endpoint (the `5h 30% · 7d 50%` pill in the prompt window title, with a `1m` entry when the provider also publishes a monthly window) or a `balance` endpoint (the `¥110.00` pill). One endpoint serves both because they share the request rhythm; the two fields stay separate so a client picks a bar or an amount per provider without guessing.
 
 > **This endpoint is a snapshot, not a live counter.** The numbers are fetched in
 > the background (`vim.system`), so the **first request cannot return meters**.
@@ -712,8 +712,12 @@ Without `provider`, only providers that declare a meter (a `usage` or a `balance
   "providers": {
     "opencode_go": {
       "supported": true,
-      "meters": [ { "label": "5h", "percent": 30 }, { "label": "7d", "percent": 50 } ],
-      "label": "5h 30% · 7d 50%",
+      "meters": [
+        { "label": "5h", "percent": 30 },
+        { "label": "7d", "percent": 50 },
+        { "label": "1m", "percent": 62 }
+      ],
+      "label": "5h 30% · 7d 50% · 1m 62%",
       "age_ms": 12400,
       "refreshing": false,
       "failed": false

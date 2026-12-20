@@ -297,7 +297,7 @@ The result window uses `markdown` filetype, enabling syntax highlighting and [Re
 
 Each session has a title displayed in the title bar of the **result** window. Press `<M-t>` in the input window to rename the current session title.
 
-The input window title instead shows the session context, one pill per field, joined by the floating window's own top border: `<provider>`, `<model>`, `<reasoning effort>`, `<cwd>`, `<integration> · <integration>...` and — for providers that publish one — the account meters, either the subscription windows `<5h> · <7d>` or the account balance `¥110.00`.
+The input window title instead shows the session context, one pill per field, joined by the floating window's own top border: `<provider>`, `<model>`, `<reasoning effort>`, `<cwd>`, `<integration> · <integration>...` and — for providers that publish one — the account meters, either the subscription windows `<5h> · <7d> · <1m>` or the account balance `¥110.00`.
 
 Pills that hold several values join them with a middle dot (`·`), never with a pipe: ` | ` is the separator between pills, so a pipe inside one pill would blur the boundary when the title is read as plain text.
 
@@ -314,10 +314,15 @@ A provider can publish its account state over HTTP, and whatever it publishes is
 - **Usage windows** — the share of a rolling allowance already spent. Three providers declare one today: **OpenCode Go**, **MiniMax M Plan** and **BigModel Coding Plan**.
 
   ```
-  ╭ OpenCode Go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% · 7d 50% ╮
+  ╭ OpenCode Go ╮──╭ glm-5.3 ╮──╭ ~/project ╮──╭ 5h 30% · 7d 50% · 1m 62% ╮
   ```
 
-  `5h` is the rolling five-hour window and `7d` the weekly one, reported as the share of that window's own allowance already used.
+  `5h` is the rolling five-hour window, `7d` the weekly one and `1m` the
+  monthly ceiling the two short slices sit inside, each reported as the share
+  of that window's own allowance already used. Which windows a provider sends
+  varies: OpenCode Go publishes all three, MiniMax M Plan and BigModel Coding
+  Plan the two short ones, and a window missing from the answer simply drops
+  out of the pill.
 
 - **Account balance** — what is left to spend, which is what a pay-as-you-go key has instead of a window. **DeepSeek** declares one (`GET https://api.deepseek.com/user/balance`).
 
@@ -369,10 +374,14 @@ A provider can publish its account state over HTTP, and whatever it publishes is
   This route takes the raw api key in `Authorization`, and a `success: false`
   body (how "not a coding plan" answers, on HTTP 200) counts as a failed
   fetch so the previous numbers stay.
-- **The monthly meter is left out.** For OpenCode Go the 5-hour window is 20%
-  and the weekly one 50% of a single monthly allowance, so the ceiling is a
-  number already known from the plan page while the two slices are what
-  actually stops a request. MiniMax publishes no monthly window at all.
+- **Three windows on OpenCode Go.** The 5-hour window is 20% and the weekly
+  one 50% of a single monthly allowance, so the ceiling is what a long stretch
+  of work eventually hits and is shown next to the two slices (`1m`). The
+  endpoint names the windows after their length under `usage`, so a limit
+  missing from the answer drops out of the pill instead of being filled in
+  from a neighbour. MiniMax publishes no monthly window at all, and the
+  BigModel `TIME_LIMIT` entry is an MCP / tool allowance rather than a token
+  window, so both providers report the two short slices only.
 - **A pay-as-you-go key has no window to report.** The `minimax` provider
   bills the account balance, so only `minimax_m_plan` has a meter; the same
   endpoint answers `1016` / `1003` for a pay-as-you-go key and no pill

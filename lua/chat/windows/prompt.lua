@@ -85,7 +85,8 @@ end
 --   4. `<cwd>`
 --   5. `<integration> · <integration>...`
 --   6. `<5h quota> · <7d quota>` (only for providers that publish a usage
---      endpoint, see chat.quota)
+--      endpoint, see chat.quota; a provider publishing more windows adds
+--      them inside the same pill, e.g. OpenCode Go's monthly `1m`)
 --
 -- Pills 5 and 6 hold several values each, joined by a middle dot. They must
 -- not use a pipe: `join_labels` joins the pills themselves with ` | `, so a
