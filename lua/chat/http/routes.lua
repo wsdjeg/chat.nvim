@@ -1410,6 +1410,137 @@ local function handle_weixin_logout(client)
 end
 
 --------------------------------------------------
+-- Lark (user authorization) routes
+--------------------------------------------------
+
+--- GET /lark/login/status: poll the Lark user-authorization flow.
+---
+--- Mirrors GET /weixin/login/status: the first call starts a flow, later
+--- calls return its current state. The difference is that Lark consent
+--- happens on the Feishu site, so the flow hands back an `authorize_url`
+--- instead of a QR image, and the code from the redirect is submitted
+--- through POST /lark/login/code.
+---
+--- States: config_error -> wait -> exchanging -> confirmed
+---                                         \-> failed (retryable)
+--- `connected` answers directly when a user token is already stored.
+local function handle_lark_login_status(client)
+  local Login = require('chat.integrations.lark.login')
+  local UserAuth = require('chat.integrations.lark.user_auth')
+
+  -- 1. Authorization already stored: report it, do not start a new flow.
+  local info = UserAuth.status()
+  if info.authorized then
+    response.send_json(client, 200, {
+      status = 'connected',
+      message = '✅ Lark 用户授权已存在',
+      has_access_token = info.has_access_token,
+      expires_in = info.expires_in,
+      refresh_expires_in = info.refresh_expires_in,
+      scope = info.scope,
+      path = info.path,
+    })
+    return
+  end
+
+  -- 2. Login was confirmed but the token file is gone (deleted by hand, or
+  --    cleared behind our back): drop the stale flow state so a fresh one
+  --    starts instead of answering `confirmed` with nothing stored.
+  local state = Login.get_state()
+  if state.status == 'confirmed' then
+    Login.clear()
+    state = Login.get_state()
+  end
+
+  -- 3. A flow is active and its authorize URL is still fresh: report it.
+  if state.status and state.is_fresh and state.status ~= 'failed' then
+    response.send_json(client, 200, state)
+    return
+  end
+
+  -- 4. Start a fresh flow (no flow yet, expired, or the previous one failed).
+  local started, err = Login.start_login_flow()
+  if not started then
+    response.send_json(client, 200, {
+      status = 'config_error',
+      error = err or 'cannot build the authorize URL',
+    })
+    return
+  end
+
+  response.send_json(client, 200, started)
+end
+
+--- POST /lark/login/code: submit the code copied from the redirect URL.
+---
+--- Body: { "code": "...", "redirect_uri": "..." } — `code` may also be the
+--- whole pasted redirect URL; `redirect_uri` is optional and only needed when
+--- it differs from `integrations.lark.user.redirect_uri`.
+---
+--- Answers 202 while the token request is in flight: poll
+--- GET /lark/login/status for the outcome.
+local function handle_lark_login_code(client, body, content_length)
+  local Login = require('chat.integrations.lark.login')
+
+  local ok, obj = parse_json_body(client, body, content_length)
+  if not ok then
+    return
+  end
+
+  local code = obj.code
+  if type(code) ~= 'string' or code == '' then
+    response.send_json(client, 400, { error = 'Missing or invalid code' })
+    return
+  end
+
+  local started, err = Login.submit_code(code, function(cb_ok, cb_err)
+    -- The outcome is read by the next status poll; nothing to send back on
+    -- this request, which has already been answered.
+    if cb_ok then
+      log.info('[Lark] User authorization stored via HTTP API')
+    else
+      log.error(
+        '[Lark] User authorization failed via HTTP API: '
+          .. (cb_err or 'unknown')
+      )
+    end
+  end)
+
+  if not started then
+    response.send_json(client, 400, {
+      error = err or 'failed to start the token exchange',
+    })
+    return
+  end
+
+  response.send_json(client, 202, {
+    status = 'exchanging',
+    message = 'Code received, poll /lark/login/status for the result',
+  })
+end
+
+--- DELETE /lark/credentials: forget the stored Lark user authorization.
+local function handle_lark_logout(client)
+  local UserAuth = require('chat.integrations.lark.user_auth')
+  local Login = require('chat.integrations.lark.login')
+
+  local had_credentials = UserAuth.status().authorized
+
+  -- user_auth.logout() clears the token file, drops the cache and the
+  -- in-flight refresh queue.
+  UserAuth.logout()
+  Login.clear()
+
+  log.info('[Lark] Logout via HTTP API, user authorization cleared')
+
+  response.send_json(client, 200, {
+    status = 'logged_out',
+    message = '✅ 飞书用户授权已清除',
+    had_credentials = had_credentials,
+  })
+end
+
+--------------------------------------------------
 -- Bridge (integrations) routes
 --------------------------------------------------
 
@@ -1675,6 +1806,12 @@ function M.handle_request(client, method, path, headers, body, content_length)
     handle_weixin_login_status(client)
   elseif method == 'DELETE' and path == '/weixin/credentials' then
     handle_weixin_logout(client)
+  elseif method == 'GET' and path == '/lark/login/status' then
+    handle_lark_login_status(client)
+  elseif method == 'POST' and path == '/lark/login/code' then
+    handle_lark_login_code(client, body, content_length)
+  elseif method == 'DELETE' and path == '/lark/credentials' then
+    handle_lark_logout(client)
   else
     response.send_response(client, 404)
   end

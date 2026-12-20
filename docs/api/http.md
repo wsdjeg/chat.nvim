@@ -119,6 +119,9 @@ nvim --headless -c "luafile server.lua"
 | `/session` | GET | Get HTML preview of a session (no auth required) |
 | `/weixin/login/status` | GET | Poll WeChat login status (auto-starts login flow) |
 | `/weixin/credentials` | DELETE | Logout WeChat (stop polling, clear all credentials) |
+| `/lark/login/status` | GET | Poll Lark user authorization status (auto-starts the flow) |
+| `/lark/login/code` | POST | Submit the Lark authorization code from the redirect |
+| `/lark/credentials` | DELETE | Forget the stored Lark user authorization |
 
 ---
 
@@ -2003,6 +2006,198 @@ Logout from WeChat. Stops long-polling, clears all stored credentials, state, an
 ```bash
 # Logout
 curl -X DELETE http://127.0.0.1:7777/weixin/credentials \
+  -H "X-API-Key: your-secret-key"
+```
+
+---
+
+### GET `/lark/login/status`
+
+Poll the Lark (Feishu) **user authorization** status. The first call starts the flow (builds the consent URL), later calls return its current state.
+
+This is the HTTP counterpart of `:Chat lark auth`. Consent happens on the Feishu site, so the flow hands back an `authorize_url` instead of a QR image: the user opens it, consents, and the client submits the `code` from the redirect through `POST /lark/login/code`.
+
+If a user authorization is already stored, the answer is `connected` and no flow starts.
+
+**Login Flow States:**
+
+```
+wait → exchanging → confirmed (success)
+               ↘ failed (retryable: the next status poll starts a new flow)
+
+connected (a user token is already stored, no flow needed)
+config_error (integrations.lark.app_id is missing)
+```
+
+**Response - Already authorized (connected):**
+
+```json
+{
+  "status": "connected",
+  "message": "✅ Lark 用户授权已存在",
+  "has_access_token": true,
+  "expires_in": 6900,
+  "refresh_expires_in": 2591963,
+  "scope": "bitable:app offline_access",
+  "path": "/home/user/.local/share/nvim/chat/integration/lark_user.json"
+}
+```
+
+**Response - Flow started / still waiting:**
+
+```json
+{
+  "status": "wait",
+  "authorize_url": "https://accounts.feishu.cn/open-apis/authen/v1/authorize?client_id=cli_x&redirect_uri=...&scope=...&response_type=code",
+  "scope": "bitable:app offline_access",
+  "redirect_uri": "https://localhost/callback",
+  "started_at": 1691500000000,
+  "is_fresh": true
+}
+```
+
+**Response - Code submitted, token request in flight:**
+
+```json
+{
+  "status": "exchanging",
+  "authorize_url": "https://...",
+  "is_fresh": true
+}
+```
+
+**Response - Authorization stored:**
+
+```json
+{
+  "status": "confirmed",
+  "authorize_url": "https://...",
+  "is_fresh": true
+}
+```
+
+**Response - Exchange failed:**
+
+```json
+{
+  "status": "failed",
+  "error": "Feishu API error 20078: code is invalid (log_id: log-9)"
+}
+```
+
+**Response - App credentials missing:**
+
+```json
+{
+  "status": "config_error",
+  "error": "lark app_id is not configured"
+}
+```
+
+The flow expires after 5 minutes (`is_fresh` turns `false`): the next status poll starts a new one, so a client that was closed mid-consent does not come back to a dead URL.
+
+**Response Status Codes:**
+
+| Status Code | Description |
+|---|---|
+| 200 | Success - returns the current login state |
+
+---
+
+### POST `/lark/login/code`
+
+Submit the authorization code copied from the Feishu redirect. Accepts a bare code or the whole pasted redirect URL (the `code=` parameter is extracted).
+
+**Request Body:**
+
+```json
+{
+  "code": "abc123",
+  "redirect_uri": "https://localhost/callback"
+}
+```
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `code` | string | yes | The authorization code, or the full redirect URL |
+| `redirect_uri` | string | no | Overrides `integrations.lark.user.redirect_uri`; only needed when the flow was started with a different one |
+
+**Response (202):**
+
+```json
+{
+  "status": "exchanging",
+  "message": "Code received, poll /lark/login/status for the result"
+}
+```
+
+The token request runs in the background — read the outcome from the next `GET /lark/login/status`. A request that cannot be started at all (missing app credentials, `curl` unavailable) answers `400` with the reason instead.
+
+| Status Code | Description |
+|---|---|
+| 202 | Code accepted, the exchange is in flight |
+| 400 | Invalid JSON, missing `code`, or the exchange could not be started |
+
+**Client Integration Example:**
+
+```bash
+# 1. Start the flow and read the consent URL
+resp=$(curl -s http://127.0.0.1:7777/lark/login/status \
+  -H "X-API-Key: your-secret-key")
+echo "$resp" | jq -r '.authorize_url'
+
+# 2. After the user consents and copies the code:
+curl -s -X POST http://127.0.0.1:7777/lark/login/code \
+  -H "X-API-Key: your-secret-key" \
+  -H "Content-Type: application/json" \
+  -d '{"code": "abc123"}'
+
+# 3. Poll until the flow settles
+while true; do
+  status=$(curl -s http://127.0.0.1:7777/lark/login/status \
+    -H "X-API-Key: your-secret-key" | jq -r '.status')
+  case "$status" in
+    connected|confirmed) echo "Authorized"; break ;;
+    failed) echo "Failed"; break ;;
+    *) sleep 1 ;;
+  esac
+done
+```
+
+---
+
+### DELETE `/lark/credentials`
+
+Forget the stored Lark **user authorization** (`{storage_dir}/integration/lark_user.json`). The bot itself keeps working: its `tenant_access_token` comes from `app_id` / `app_secret` in the config and is untouched. Only the "speak as yourself" identity used by `bitable(identity="user")` and the other Lark tools is dropped.
+
+**What this does:**
+
+1. Removes the token file
+2. Drops the in-memory token cache and the in-flight refresh queue
+3. Clears any pending login flow state
+
+**Response:**
+
+```json
+{
+  "status": "logged_out",
+  "message": "✅ 飞书用户授权已清除",
+  "had_credentials": true
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `status` | string | Always `"logged_out"` |
+| `message` | string | Human-readable message |
+| `had_credentials` | boolean | Whether an authorization existed before logout |
+
+The client must re-authorize via `GET /lark/login/status`.
+
+**Example:**
+
+```bash
+curl -X DELETE http://127.0.0.1:7777/lark/credentials \
   -H "X-API-Key: your-secret-key"
 ```
 

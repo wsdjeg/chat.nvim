@@ -1358,6 +1358,116 @@ function TestHTTPRoutes:test_weixin_logout()
   lu.assertStrContains(body, 'logged_out')
 end
 
+-- ─── lark routes ────────────────────────────────────────
+
+function TestHTTPRoutes:test_lark_login_status_without_app_credentials()
+  -- No integrations.lark in the test config -> the authorize URL cannot be
+  -- built. The client learns that instead of polling a URL that never came.
+  local _, status, body = req('GET', '/lark/login/status')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.status, 'config_error')
+  lu.assertStrContains(data.error, 'app_id')
+end
+
+function TestHTTPRoutes:test_lark_login_status_starts_flow()
+  config.config.integrations = config.config.integrations or {}
+  config.config.integrations.lark = {
+    app_id = 'cli_routes_app',
+    app_secret = 'secret_routes',
+  }
+
+  local _, status, body = req('GET', '/lark/login/status')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.status, 'wait')
+  lu.assertStrContains(data.authorize_url, 'client_id=cli_routes_app')
+  -- A second poll reuses the issued URL instead of minting a new flow.
+  local _, status2, body2 = req('GET', '/lark/login/status')
+  lu.assertEquals(status2, 200)
+  lu.assertEquals(vim.json.decode(body2).authorize_url, data.authorize_url)
+
+  require('chat.integrations.lark.login').clear()
+  config.config.integrations.lark = nil
+end
+
+function TestHTTPRoutes:test_lark_login_status_connected()
+  local user_auth = require('chat.integrations.lark.user_auth')
+  user_auth._set_tokens({ access_token = 'u-1', refresh_token = 'r-1' })
+
+  local _, status, body = req('GET', '/lark/login/status')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.status, 'connected')
+  lu.assertTrue(data.has_access_token)
+
+  user_auth.reset()
+end
+
+function TestHTTPRoutes:test_lark_login_code_missing_code_400()
+  local _, status, body = req('POST', '/lark/login/code', '{}')
+  lu.assertEquals(status, 400)
+  lu.assertStrContains(body, 'Missing or invalid code')
+end
+
+function TestHTTPRoutes:test_lark_login_code_invalid_json_400()
+  local _, status, body = req('POST', '/lark/login/code', 'not json')
+  lu.assertEquals(status, 400)
+  lu.assertStrContains(body, 'Invalid JSON body')
+end
+
+function TestHTTPRoutes:test_lark_login_code_starts_exchange()
+  local job = require('job')
+  local curl = require('chat.curl')
+  local Login = require('chat.integrations.lark.login')
+  local user_auth = require('chat.integrations.lark.user_auth')
+
+  config.config.integrations = config.config.integrations or {}
+  config.config.integrations.lark = {
+    app_id = 'cli_routes_app',
+    app_secret = 'secret_routes',
+  }
+  local orig_available = curl.is_available
+  curl.is_available = function()
+    return true
+  end
+  job.reset()
+  job.intercept()
+
+  -- Start the flow so a redirect_uri is attached, then submit the code.
+  req('GET', '/lark/login/status')
+  local _, status, body = req('POST', '/lark/login/code', '{"code":"code-1"}')
+
+  -- 202: the token request is in flight, the outcome is read from the status
+  -- poll instead of this response.
+  lu.assertEquals(status, 202)
+  lu.assertEquals(vim.json.decode(body).status, 'exchanging')
+  lu.assertEquals(Login.get_state().status, 'exchanging')
+
+  curl.is_available = orig_available
+  job.reset()
+  Login.clear()
+  user_auth.reset()
+  config.config.integrations.lark = nil
+end
+
+function TestHTTPRoutes:test_lark_logout()
+  local user_auth = require('chat.integrations.lark.user_auth')
+  user_auth._set_tokens({ access_token = 'u-1', refresh_token = 'r-1' })
+
+  local _, status, body = req('DELETE', '/lark/credentials')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.status, 'logged_out')
+  lu.assertTrue(data.had_credentials)
+  lu.assertFalse(user_auth.status().authorized)
+
+  -- Nothing left to log out from: reported, not claimed as success.
+  local _, status2, body2 = req('DELETE', '/lark/credentials')
+  lu.assertEquals(status2, 200)
+  lu.assertFalse(vim.json.decode(body2).had_credentials)
+end
+
 -- ─── /logs routes ───────────────────────────────────────
 
 --- Stub package.loaded['logger.base'] (mock of logger.nvim) with given lines

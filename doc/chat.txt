@@ -2484,6 +2484,9 @@ configured API key (except `GET /session` HTML preview).
 | `/session`                       | GET    | HTML preview of a session (no auth required)   |
 | `/weixin/login/status`           | GET    | Poll WeChat login status                       |
 | `/weixin/credentials`            | DELETE | Logout WeChat, clear credentials               |
+| `/lark/login/status`             | GET    | Poll Lark user authorization status            |
+| `/lark/login/code`               | POST   | Submit the Lark authorization code             |
+| `/lark/credentials`              | DELETE | Forget the stored Lark user authorization      |
 
 Notes on selected endpoints:
 
@@ -2504,6 +2507,9 @@ Notes on selected endpoints:
   `partial` and `done` frames; `?session=<id>` narrows it to one session
 - `/weixin/login/status` - the first call starts the login flow, later calls
   return the current QR code state
+- `/lark/login/status` - the first call starts the user authorization flow and
+  returns `authorize_url`; `POST /lark/login/code` submits the code from the
+  redirect and the next status poll reports `confirmed` or `failed`
 
 Query Parameters for `/messages`:
 - `session` (required): Session ID

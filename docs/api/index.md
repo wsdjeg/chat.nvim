@@ -74,6 +74,9 @@ chat.nvim offers HTTP API for external applications to interact with your chat s
 | `/session` | GET | Get HTML preview (no auth required) |
 | `/weixin/login/status` | GET | Poll WeChat login status |
 | `/weixin/credentials` | DELETE | Logout WeChat (clear credentials) |
+| `/lark/login/status` | GET | Poll Lark user authorization status (auto-starts the flow) |
+| `/lark/login/code` | POST | Submit the Lark authorization code |
+| `/lark/credentials` | DELETE | Forget the stored Lark user authorization |
 
 ### Example
 

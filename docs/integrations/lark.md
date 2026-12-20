@@ -588,6 +588,54 @@ asking whether `vim.ui.open` exists — that function ships with every Neovim
 `am start -a android.intent.action.VIEW`; Linux tries `xdg-open`, then `wslview`
 for WSL images that ship neither.
 
+### Driving the authorization over HTTP
+
+The same flow is reachable from an external client (Nova, a phone app) through
+three endpoints. It mirrors the WeChat QR flow, only the consent step differs:
+Lark consent happens on the Feishu site, so the flow hands back an
+`authorize_url` instead of a QR image and the code is submitted separately.
+
+| Endpoint | Method | Description |
+| -------- | ------ | ----------- |
+| `/lark/login/status` | GET | First call starts the flow (returns `authorize_url`); later calls return its state |
+| `/lark/login/code` | POST | Submit the code copied from the redirect (`{ "code": "..." }`) |
+| `/lark/credentials` | DELETE | Forget the stored user authorization |
+
+**State flow:**
+
+```
+wait → exchanging → confirmed
+               ↘ failed (the next status poll starts a new flow)
+
+connected (a user token is already stored, no flow needed)
+config_error (integrations.lark.app_id is missing)
+```
+
+```bash
+# 1. Start the flow and read the consent URL
+curl -s http://127.0.0.1:7777/lark/login/status \
+  -H "X-API-Key: your-secret-key" | jq -r '.authorize_url'
+
+# 2. After the user consents and copies the code from the redirect:
+curl -s -X POST http://127.0.0.1:7777/lark/login/code \
+  -H "X-API-Key: your-secret-key" \
+  -H "Content-Type: application/json" \
+  -d '{"code": "abc123"}'
+
+# 3. Poll for the outcome (`confirmed` or `failed`)
+curl -s http://127.0.0.1:7777/lark/login/status \
+  -H "X-API-Key: your-secret-key" | jq -r '.status'
+```
+
+`POST /lark/login/code` answers `202` while the token request is in flight and
+`400` when it could not even start (missing `app_secret`, no `curl`). The code
+may also be the whole pasted redirect URL — the `code=` parameter is extracted.
+An issued `authorize_url` stays valid for 5 minutes (`is_fresh`); an expired
+flow is replaced by the next status poll instead of being reported as current.
+
+The full contract, response shapes and field tables live in
+[HTTP API → GET /lark/login/status](../api/http.md#get-larkloginstatus).
+
 ---
 
 ## Technical Details
