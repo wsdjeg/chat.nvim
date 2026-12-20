@@ -533,6 +533,7 @@ api_key = {
 - Console is a gateway: the same model can be served over Chat Completions, Responses, Anthropic Messages or Gemini, and Console translates the protocols a model does not speak natively. This provider always uses Chat Completions (`/inference/openai/v1/chat/completions`), which is the one chat.nvim parses for `reasoning_content`; a model that is Responses- or Messages-native still streams its thinking back through the gateway
 - Available models are fetched from `https://opencode.ai/inference/v1/models`. The list is public, so it loads before a key is configured; with a key it narrows to what that workspace can use
 - Every request sends `x-opencode-session` (the session id), which is what the gateway routes on and keys its prompt cache on, and identifies itself with a `chat.nvim` user agent
+- Requests are pinned to HTTP/1.1 (`--http1.1`). curl would otherwise negotiate HTTP/2 over ALPN, and the gateway's proxy resets long-lived h2 streams mid-response — curl exits with code 92 and the whole turn is lost. An SSE response gains nothing from multiplexing, so 1.1 costs nothing here
 - Honours `reasoning_effort` only for models whose catalog entry declares `capabilities.reasoning.supported`: one endpoint serves both reasoning and plain models, and the gateway fails the whole request with a 400 on an unrecognised argument rather than ignoring it. Before the catalog arrives no model matches, so the level is omitted and the model keeps its own default depth
 - Free-tier chat models are only callable from within OpenCode; other clients get HTTP `403` even with a valid key. Use paid models, or `opencode_go` below
 
@@ -559,6 +560,7 @@ api_key = {
 - Available models are fetched from `https://opencode.ai/inference/go/v1/models`
 - Go documents a client-side profile: send typical coding-agent traffic, identify with a real user agent rather than a generic HTTP-library one, and send a stable `x-opencode-session` per conversation so routing and prompt caching can be optimised. All three are done here
 - Honours `reasoning_effort` under the same catalog gate as `opencode`
+- Requests are pinned to HTTP/1.1 (`--http1.1`), same reason as `opencode`: an h2 stream reset mid-response surfaces as curl exit code 92 and costs the turn
 - Keys Go does not cover (no active subscription, or a model outside the plan) return HTTP `403`; usage against the 5-hour / weekly / monthly limits is reported in `opencode.allowance` on each response
 - The 5-hour, weekly and monthly meters are also shown as the last pill of the input window title (`5h 30% · 7d 50% · 1m 62%`), read from `https://opencode.ai/inference/go/v1/usage` and refreshed in the background. All three are listed because the monthly ceiling is what a long stretch of work eventually hits while the two short windows are 20% and 50% of it; a limit missing from the answer drops out of the pill instead of being filled in from a neighbour. See [Quota Meters](./usage/#quota-meters)
 

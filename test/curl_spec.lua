@@ -17,9 +17,16 @@ end
 function TestCurl:test_error_codes_used_by_protocols()
   -- anthropic/gemini 之前各自维护本地 CURL_ERRORS 表，
   -- 现已统一委托 curl.get_error_message。确保所有依赖的错误码都有映射。
-  for _, code in ipairs({ 6, 7, 22, 28, 35, 52, 56 }) do
+  for _, code in ipairs({ 6, 7, 22, 28, 35, 52, 56, 92 }) do
     lu.assertNotNil(curl.get_error_message(code), 'missing mapping for curl code ' .. code)
   end
+end
+
+function TestCurl:test_http2_stream_error_is_mapped()
+  -- 92 = CURLE_HTTP2_STREAM: the h2 stream was reset mid-response. Without a
+  -- mapping the user only sees the generic "Run `curl --help`" fallback.
+  lu.assertNotNil(curl.get_error_message(92))
+  lu.assertStrContains(curl.get_error_message(92), 'HTTP/2')
 end
 
 function TestCurl:test_is_retryable_error()
@@ -29,6 +36,8 @@ function TestCurl:test_is_retryable_error()
   lu.assertTrue(curl.is_retryable_error(35))
   lu.assertTrue(curl.is_retryable_error(52))
   lu.assertTrue(curl.is_retryable_error(56))
+  -- a reset h2 stream is transient: the connection itself is healthy
+  lu.assertTrue(curl.is_retryable_error(92))
   lu.assertFalse(curl.is_retryable_error(22))
   lu.assertFalse(curl.is_retryable_error(0))
 end
@@ -82,6 +91,45 @@ function TestCurl:test_build_request_default_has_no_show_error()
   lu.assertFalse(vim.tbl_contains(cmd, '-S'))
 end
 
+function TestCurl:test_build_request_no_http_version_by_default()
+  -- curl negotiates over ALPN when nothing is passed; providers that want a
+  -- pinned version must ask for it explicitly.
+  local cmd = curl.build_request({ url = 'https://example.com' })
+  for _, flag in ipairs({ '--http1.0', '--http1.1', '--http2', '--http2-prior-knowledge', '--http3' }) do
+    lu.assertFalse(vim.tbl_contains(cmd, flag), 'unexpected ' .. flag)
+  end
+end
+
+function TestCurl:test_build_request_http_version_flags()
+  local cases = {
+    ['1.0'] = '--http1.0',
+    ['1.1'] = '--http1.1',
+    ['2'] = '--http2',
+    ['2-prior-knowledge'] = '--http2-prior-knowledge',
+    ['3'] = '--http3',
+  }
+  for version, flag in pairs(cases) do
+    local cmd = curl.build_request({
+      url = 'https://example.com',
+      http_version = version,
+    })
+    lu.assertTrue(
+      vim.tbl_contains(cmd, flag),
+      'http_version=' .. version .. ' should add ' .. flag
+    )
+    lu.assertEquals(cmd[#cmd], 'https://example.com')
+  end
+end
+
+function TestCurl:test_build_request_http_version_invalid()
+  local ok, err = pcall(curl.build_request, {
+    url = 'https://example.com',
+    http_version = '9.9',
+  })
+  lu.assertFalse(ok)
+  lu.assertStrContains(tostring(err), 'http_version')
+end
+
 function TestCurl:test_build_request_all_flags()
   local cmd = curl.build_request({
     url = 'https://example.com/api',
@@ -98,6 +146,7 @@ function TestCurl:test_build_request_all_flags()
     insecure = true,
     no_proxy = true,
     user_agent = 'test-agent',
+    http_version = '1.1',
     output = '/tmp/out.json',
     write_out = '%{http_code}',
   })
@@ -109,6 +158,7 @@ function TestCurl:test_build_request_all_flags()
 
   lu.assertTrue(vim.tbl_contains(cmd, '-N'))
   lu.assertTrue(vim.tbl_contains(cmd, '--tcp-nodelay'))
+  lu.assertTrue(vim.tbl_contains(cmd, '--http1.1'))
   lu.assertEquals(flag_value(cmd, '--connect-timeout'), '5')
   lu.assertTrue(vim.tbl_contains(cmd, '-i'))
   lu.assertTrue(vim.tbl_contains(cmd, '--compressed'))

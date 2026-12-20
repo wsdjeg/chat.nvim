@@ -81,9 +81,10 @@ end
 --- request needs.
 ---
 --- Deliberately asynchronous: `available_models()` is reached from the prompt
---- window and the HTTP GET /providers handler, both on the main loop, where
---- `:wait()` would freeze the editor. Callers treat an empty list as "still
---- loading" (see chat.providers.available_models).
+--- window and from the HTTP GET /providers handler, both on the main loop,
+--- where `:wait()` would freeze the editor. Callers treat an empty list as
+--- "still loading" (see chat.providers.available_models) and redraw once the
+--- models arrive.
 local function fetch_models()
   if #available_models > 0 or fetching then
     return
@@ -164,6 +165,10 @@ function M.request(opt)
     tcp_nodelay = true,
     connect_timeout = 10,
     max_time = 300,
+    -- Pin HTTP/1.1: the gateway sits behind a proxy that resets long-lived
+    -- h2 streams mid-response (curl exit code 92), losing a whole turn.
+    -- The SSE response gains nothing from multiplexing, so 1.1 is safe.
+    http_version = '1.1',
     headers = headers(api_key, opt.session),
     stdin_body = true,
   })

@@ -844,6 +844,7 @@ The following curl exit codes are considered retryable:
 | 35   | SSL/TLS handshake failure    |
 | 52   | Empty reply from server      |
 | 56   | Failure with receiving data  |
+| 92   | HTTP/2 stream error          |
 
 {: .warning }
 

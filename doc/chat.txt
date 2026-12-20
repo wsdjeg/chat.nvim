@@ -553,7 +553,7 @@ How it works:
 - HTTP errors (400, 429, 500, etc.) are **not** retried
 
 Retryable curl exit codes: 6 (DNS), 7 (connect), 28 (timeout), 35 (SSL),
-52 (empty reply), 56 (receive failure).
+52 (empty reply), 56 (receive failure), 92 (HTTP/2 stream error).
 
 ------------------------------------------------------------------------------
  4.11 system_prompt Usage Examples                |chat-system_prompt-usage-examples*

@@ -14,6 +14,7 @@ M.ERRORS = {
   [52] = 'Empty reply from server. The server returned no data.',
   [56] = 'Failure with receiving network data. Connection interrupted.',
   [60] = 'SSL certificate problem. Verify the certificate or use --insecure for testing.',
+  [92] = 'HTTP/2 stream error. The server reset the stream while sending the response.',
 }
 
 --- Retryable curl exit codes (connection failures, timeouts)
@@ -24,6 +25,18 @@ M.RETRYABLE_ERRORS = {
   [35] = true,
   [52] = true,
   [56] = true,
+  -- Seen on SSE gateways behind a proxy: the h2 stream is reset mid-response
+  -- even though the connection itself is healthy, so a retry usually succeeds.
+  [92] = true,
+}
+
+--- Accepted `http_version` values -> curl flag
+local HTTP_VERSION_FLAGS = {
+  ['1.0'] = '--http1.0',
+  ['1.1'] = '--http1.1',
+  ['2'] = '--http2',
+  ['2-prior-knowledge'] = '--http2-prior-knowledge',
+  ['3'] = '--http3',
 }
 
 --- Check if curl is installed and in PATH
@@ -61,6 +74,7 @@ end
 ---   show_error       boolean  add -S (keep error messages on stderr under -s)
 ---   no_buffer        boolean  add -N (disable output buffering for streaming)
 ---   tcp_nodelay      boolean  add --tcp-nodelay
+---   http_version     string   pin the HTTP version: '1.0', '1.1', '2', '2-prior-knowledge', '3'
 ---   connect_timeout  integer  add --connect-timeout N
 ---   follow_redirects boolean  add -L
 ---   max_redirects    integer  add -L --max-redirs N
@@ -95,6 +109,18 @@ function M.build_request(opts)
 
   if opts.tcp_nodelay then
     table.insert(cmd, '--tcp-nodelay')
+  end
+
+  -- Without this curl negotiates over ALPN and picks HTTP/2 whenever the
+  -- server offers it. A streaming (SSE) response relayed by a proxy is then
+  -- vulnerable to the h2 stream being reset mid-body, which curl reports as
+  -- exit code 92 and the whole turn is lost - so a provider can pin 1.1.
+  if opts.http_version then
+    local flag = HTTP_VERSION_FLAGS[tostring(opts.http_version)]
+    if not flag then
+      error('unsupported http_version: ' .. tostring(opts.http_version))
+    end
+    table.insert(cmd, flag)
   end
 
   if opts.connect_timeout then
