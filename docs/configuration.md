@@ -496,21 +496,40 @@ allowed_path = {
 
 ### Session Workspace Isolation
 
-`allowed_path` is one shared tree, but a session does not own all of it. A
-private workspace — the per-peer directory an IM integration creates for a
-direct message (`<cwd_root>/lark-<chat_id>`, `<cwd_root>/telegram-<chat_id>`,
-`<cwd_root>/discord-<channel_id>`) — belongs to exactly one session, even
-though it sits inside the allowed tree.
+`allowed_path` is the outer boundary: the tree you declared tools may touch.
+A session does not get all of it, though. When a session is created its
+working directory is checked against that tree, and if it sits inside one of
+the configured roots — or is one of them — the session's own allowed
+directories are narrowed to exactly that one directory. The result is stored
+in the session cache file as `allowed_paths`, an array:
 
-Tools subtract another session's private workspace from the tree: a tool call
-running for session A is refused when it addresses session B's workspace.
-Directories that are not private stay reachable by every session — the Neovim
-cwd every plain session starts in, and anything a session reached through
-`/cwd`, are shared by design. Two sessions pointed at the same workspace share
-it as well.
+```json
+{
+  "id": "2026-02-14-10-30-00",
+  "cwd": "/home/user/projects/chat.nvim",
+  "allowed_paths": ["/home/user/projects/chat.nvim"]
+}
+```
 
-Recursive searches hide those workspaces too: `search_text`, `find_files` and
-`list_directory` do not descend into a neighbour's directory.
+A session whose cwd is outside the configured tree gets an empty
+`allowed_paths` and may touch nothing.
+
+Both layers must pass for a path to be usable: the configured tree, and the
+session's own roots. A session sitting in `<cwd_root>/lark-a` therefore
+reaches that subtree only — neither its sibling `<cwd_root>/lark-b` nor the
+shared root above it. The narrowed snapshot lives in the cache file, so a
+session reopened next week keeps the directory it was created with.
+
+`/cwd` and `PUT /session/:id/cwd` move the jail with the directory: the roots
+are recomputed for the new path. A directory outside the tree clears them again.
+
+On top of that, the private workspace an IM integration creates for a direct
+message (`<cwd_root>/lark-<chat_id>`, `<cwd_root>/telegram-<chat_id>`,
+`<cwd_root>/discord-<channel_id>`) is subtracted from the tree for every other
+session, so a session whose cwd happens to be an ancestor of a neighbour's
+workspace still cannot address it. Recursive searches hide such workspaces too:
+`search_text`, `find_files` and `list_directory` do not descend into a
+neighbour's directory.
 
 ### Security Recommendations
 

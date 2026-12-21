@@ -119,6 +119,11 @@ function M.load_from_file(filepath)
   obj.model = obj.model or config.config.model
   obj.cwd = obj.cwd or vim.fs.normalize(vim.fn.getcwd())
   obj.prompt = obj.prompt or get_config_system_prompt()
+  -- A session brought in from a file is a new session here, so its allowed
+  -- roots are recomputed against *this* config from the directory it works in,
+  -- not trusted from the file (the export may come from another machine).
+  obj.allowed_paths =
+    require('chat.session_paths').roots_for_cwd(obj.cwd)
 
   storage.sessions[session_id] = obj
   require('chat.sessions.storage').write_cache(session_id)
@@ -273,6 +278,10 @@ function M.load_from_url(url)
   obj.model = obj.model or config.config.model
   obj.cwd = obj.cwd or vim.fs.normalize(vim.fn.getcwd())
   obj.prompt = obj.prompt or get_config_system_prompt()
+  -- Same rule as `load_from_file`: this is a new session here, so its allowed
+  -- roots come from *this* config, not from the exported payload.
+  obj.allowed_paths =
+    require('chat.session_paths').roots_for_cwd(obj.cwd)
 
   storage.sessions[session_id] = obj
   require('chat.sessions.storage').write_cache(session_id)
@@ -282,3 +291,4 @@ function M.load_from_url(url)
 end
 
 return M
+

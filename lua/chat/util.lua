@@ -187,17 +187,29 @@ function M.is_git_path(path)
     or normalized:match('/%.git/') ~= nil
 end
 
---- Check if a path is within allowed_path configuration
+--- Check if a path is within the allowed directories.
 --- Ensures directory boundary to prevent path escape (e.g., /home/user/foo should not match /home/user/foobar)
 --- Also blocks access to .git directories for security
 ---
---- Another session's private workspace is subtracted from the tree: the tree
---- is one shared root, but a workspace (`<cwd_root>/lark-<chat_id>`, ...)
---- belongs to exactly one session while sitting inside it. Without the
---- subtraction session A answered "allowed" for session B's directory and
---- could read or overwrite it. The session a check runs for comes from the
---- scope `tools.call` sets around every dispatch; with no scope (config
---- validation, startup) only the tree applies.
+--- Two layers apply, both of which must pass:
+---
+---   * the configured tree (`allowed_path`), the outer boundary the user
+---     declared. A stale cache entry can therefore never grant more than the
+---     config allows today.
+---   * the roots the *session* owns. A session is created with one directory —
+---     its own cwd, when that cwd sits inside a configured root — and stays
+---     inside it (see chat.session_paths). Both the roots and the tree are
+---     needed for a path to be usable.
+---
+--- On top of that, a workspace another session declared private is subtracted
+--- from the tree: a session sitting in an ancestor directory would otherwise
+--- reach a neighbour's `<cwd_root>/lark-<chat_id>` by the tree check alone.
+--- That subtraction matters exactly for that ancestor case; the per-session
+--- roots already refuse a sibling workspace.
+---
+--- The session a check runs for comes from the scope `tools.call` sets around
+--- every dispatch; with no scope (config validation, startup) only the
+--- configured tree applies.
 ---@param path string The path to check (should be normalized absolute path)
 ---@return boolean
 function M.is_allowed_path(path)
@@ -238,10 +250,15 @@ function M.is_allowed_path(path)
     return false
   end
 
+  local session_paths = require('chat.session_paths')
+
+  -- Inside the tree, but outside the directory this session owns.
+  if session_paths.is_outside_session_roots(normalized_path) then
+    return false
+  end
+
   -- Inside the tree, but another session's private workspace: not ours.
-  if
-    require('chat.session_paths').is_other_session_workspace(normalized_path)
-  then
+  if session_paths.is_other_session_workspace(normalized_path) then
     return false
   end
 
@@ -257,9 +274,10 @@ end
 --- already covers it.
 ---
 --- Registering a directory into the shared tree does NOT make it reachable by
---- other sessions: `is_allowed_path` still subtracts workspaces owned by
---- exactly one other session (see chat.session_paths), so the tree stays the
---- outer boundary while isolation stays per-session.
+--- other sessions: a session is confined to its own cwd (see
+--- chat.session_paths) and `is_allowed_path` subtracts workspaces owned by
+--- exactly one other session, so the tree stays the outer boundary while
+--- isolation stays per-session.
 ---
 --- .git paths are refused: materialising that protection into config would
 --- otherwise let a workspace register a path the check always rejects.

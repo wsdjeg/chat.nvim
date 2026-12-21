@@ -22,6 +22,8 @@
 ---@field model? string
 ---@field reasoning_effort string reasoning effort level ('' = provider default)
 ---@field cwd string session working directory
+---@field cwd_private? boolean workspace owned by this session alone
+---@field allowed_paths? string[] roots this session may use (narrowed from `allowed_path`)
 ---@field prompt? string
 ---@field usage? ChatMessageUsage
 ---@field pin? boolean session pin status
@@ -99,6 +101,15 @@ end
 --- @return string
 local function get_default_reasoning_effort()
   return require('chat.config').config.reasoning_effort or ''
+end
+
+--- The allowed roots a session falls back to when its cache predates the
+--- field. Mirrors `sessions.new()`, which narrows the configured tree to the
+--- session's own directory at creation time.
+--- @param cwd string Session working directory
+--- @return string[]
+local function derive_allowed_paths(cwd)
+  return require('chat.session_paths').roots_for_cwd(cwd)
 end
 
 --- @type table<string, ChatSession>
@@ -230,6 +241,19 @@ function M.iter_sessions()
             -- with any other non-string garbage in an old cache file.
             if type(obj.reasoning_effort) ~= 'string' then
               obj.reasoning_effort = get_default_reasoning_effort()
+              need_save = true
+            end
+            -- Compatibility: old version without allowed_paths field
+            --
+            -- The field narrows the configured tree to the session's own
+            -- directory (see chat.session_paths). A cache file written before
+            -- it existed gets the same value a freshly created session would:
+            -- derived from the cwd it already has.
+            --
+            -- Type-checked like reasoning_effort above: a `null` in JSON decodes
+            -- to `vim.NIL`, which is truthy but not a table.
+            if type(obj.allowed_paths) ~= 'table' then
+              obj.allowed_paths = derive_allowed_paths(obj.cwd)
               need_save = true
             end
 
@@ -515,6 +539,11 @@ function M.restore(id_or_path)
   end
   if not payload.prompt then
     payload.prompt = get_config_system_prompt()
+  end
+  -- Same migration `iter_sessions()` performs: a payload that predates the
+  -- field gets the roots a session created in that directory would have.
+  if type(payload.allowed_paths) ~= 'table' then
+    payload.allowed_paths = derive_allowed_paths(payload.cwd)
   end
 
   local file = io.open(target, 'w')

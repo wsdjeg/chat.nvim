@@ -255,10 +255,12 @@ instead of leaving the chat unable to call any file tool.
 The session's working directory is still assigned when the session is created,
 so changing `p2p.cwd_root` does not migrate an existing session.
 
-The private workspace belongs to **one** session. Being inside `allowed_path` is
-not enough for another session to reach it: a tool call running for a different
-session is refused, and a recursive search from a shared ancestor does not
-descend into it. See
+The private workspace belongs to **one** session. The session created for it is
+narrowed to that directory: `allowed_paths` in its cache file holds
+`<p2p.cwd_root>/telegram-<chat_id>` alone, so it reaches neither a sibling
+workspace nor the shared root above it. A tool call running for a different
+session is refused as well, and a recursive search from a shared ancestor does
+not descend into it. See
 [Session Workspace Isolation](../configuration.md#session-workspace-isolation).
 
 ---

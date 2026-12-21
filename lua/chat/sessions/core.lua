@@ -33,6 +33,17 @@ local function get_config_system_prompt()
   return prompt or ''
 end
 
+--- Allowed roots a session gets for a working directory.
+---
+--- Thin wrapper so the create path stays readable and every caller agrees on
+--- the rule: one directory (the cwd) when it sits inside a configured root,
+--- otherwise none (see chat.session_paths).
+--- @param cwd string Session working directory
+--- @return string[] roots
+local function roots_for(cwd)
+  return require('chat.session_paths').roots_for_cwd(cwd)
+end
+
 --- Gets all sessions from storage, loading from cache if necessary
 --- @return table Dictionary of session_id -> session data
 function M.get()
@@ -64,6 +75,7 @@ function M.new()
   end
 
   local config = require('chat.config')
+  local cwd = vim.fs.normalize(vim.uv.cwd() or vim.fn.getcwd())
   storage.sessions[id] = {
     id = id,
     messages = {},
@@ -71,10 +83,13 @@ function M.new()
     model = config.config.model,
     reasoning_effort = config.config.reasoning_effort or '',
     prompt = get_config_system_prompt(),
-    cwd = vim.fs.normalize(vim.uv.cwd() or vim.fn.getcwd()),
+    cwd = cwd,
     -- The Neovim cwd is shared: every plain session starts there, so it
     -- belongs to nobody (see chat.session_paths).
     cwd_private = false,
+    -- The directory this session may work in, narrowed from the configured
+    -- tree at creation time and stored in the cache file.
+    allowed_paths = roots_for(cwd),
     upload_dir = nil,
   }
   return id
@@ -123,6 +138,8 @@ function M.new_with_id(id, cwd)
 
   local config = require('chat.config')
   local has_own_cwd = type(cwd) == 'string' and cwd ~= ''
+  local session_cwd = has_own_cwd and vim.fs.normalize(cwd)
+    or vim.fs.normalize(vim.uv.cwd() or vim.fn.getcwd())
   storage.sessions[id] = {
     id = id,
     messages = {},
@@ -132,9 +149,13 @@ function M.new_with_id(id, cwd)
     prompt = get_config_system_prompt(),
     -- Only a caller-supplied `cwd` isolates the workspace; without one the
     -- session behaves exactly like `M.new()` and shares the Neovim cwd.
-    cwd = has_own_cwd and vim.fs.normalize(cwd)
-      or vim.fs.normalize(vim.uv.cwd() or vim.fn.getcwd()),
+    cwd = session_cwd,
     cwd_private = has_own_cwd,
+    -- One directory — the workspace itself. An integration workspace created
+    -- outside `allowed_path` therefore starts with no roots; `ensure_workspace`
+    -- registers the directory into the tree and the derived answer follows
+    -- (see chat.session_paths.session_roots).
+    allowed_paths = roots_for(session_cwd),
     upload_dir = nil,
   }
   return id
@@ -459,9 +480,12 @@ function M.getcwd(session_id)
     return nil
   end
   if not storage.sessions[session_id].cwd then
-    storage.sessions[session_id].cwd = vim.fs.normalize(vim.fn.getcwd())
+    local cwd = vim.fs.normalize(vim.fn.getcwd())
+    storage.sessions[session_id].cwd = cwd
     -- A cwd backfilled from the Neovim directory is shared, not a workspace.
     storage.sessions[session_id].cwd_private = false
+    -- ... and the session's own roots follow the directory it now works in.
+    storage.sessions[session_id].allowed_paths = roots_for(cwd)
   end
   return storage.sessions[session_id].cwd
 end
@@ -473,6 +497,11 @@ end
 --- `PUT /session/:id/cwd` point a session at an ordinary project directory,
 --- and two sessions may legitimately sit in the same one. The workspace
 --- isolation of `chat.session_paths` is therefore cleared.
+---
+--- The session's allowed roots are recomputed for the new directory: a session
+--- that moves to a subdirectory of the configured tree is confined there from
+--- then on, and one that moves outside the tree loses all file access until it
+--- moves back.
 --- @param session_id string The session identifier
 --- @param cwd string The new working directory path
 function M.change_cwd(session_id, cwd)
@@ -482,6 +511,8 @@ function M.change_cwd(session_id, cwd)
   local windows = require('chat.windows')
   storage.sessions[session_id].cwd = cwd
   storage.sessions[session_id].cwd_private = false
+  storage.sessions[session_id].allowed_paths = roots_for(cwd)
+  storage.write_cache(session_id)
   if session_id == windows.current_session() then
     windows.redraw_title()
   end

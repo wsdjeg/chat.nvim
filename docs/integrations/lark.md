@@ -443,10 +443,12 @@ the chat resolves its session. `read_file`, `find_files` and the git tools all
 reject a missing or unregistered directory, which is why this has to happen
 before a chat can work at all.
 
-The workspace belongs to **one** session. Being inside `allowed_path` is not
-enough for another session to reach it: a tool call running for a different
-session is refused, and a recursive search from a shared ancestor does not
-descend into it. See
+The private workspace belongs to **one** session. The session created for it is
+narrowed to that directory: `allowed_paths` in its cache file holds
+`<cwd_root>/lark-<chat_id>` alone, so it reaches neither a sibling workspace nor
+the shared root above it. A tool call running for a different session is refused
+as well, and a recursive search from a shared ancestor does not descend into it.
+See
 [Session Workspace Isolation](../configuration.md#session-workspace-isolation).
 
 {: .info }
