@@ -189,4 +189,121 @@ function TestMake:testMakeMtimeBlocked()
   vim.fn.delete(temp_dir, 'rf')
 end
 
+function TestMake:testMakeRejectsEvalArg()
+  local temp_dir = make_temp_dir('eval')
+  set_allowed_path(temp_dir)
+  vim.fn.writefile({ 'all:', '\t@echo ok' }, temp_dir .. '/Makefile')
+
+  local result = tools.call('make', {
+    target = 'probe',
+    args = { '--eval=probe: ; @echo PWNED' },
+  }, { cwd = temp_dir, callback = function() end })
+  lu.assertNotNil(result)
+  lu.assertNotNil(result.error, '--eval must be rejected')
+  lu.assertStrContains(result.error, 'Security')
+  lu.assertStrContains(result.error, '--eval')
+
+  vim.fn.delete(temp_dir, 'rf')
+end
+
+function TestMake:testMakeRejectsMakefileArg()
+  local temp_dir = make_temp_dir('makefile_arg')
+  set_allowed_path(temp_dir)
+  vim.fn.writefile({ 'all:', '\t@echo ok' }, temp_dir .. '/Makefile')
+
+  for _, arg in ipairs({ '-f', '-fother.mk', '--file=x.mk', '--makefile=x.mk' }) do
+    local result = tools.call('make', {
+      target = 'all',
+      args = { arg },
+    }, { cwd = temp_dir, callback = function() end })
+    lu.assertNotNil(result.error, 'Expected ' .. arg .. ' to be rejected')
+    lu.assertStrContains(result.error, 'Security')
+  end
+
+  vim.fn.delete(temp_dir, 'rf')
+end
+
+function TestMake:testMakeRejectsDirectoryArg()
+  local temp_dir = make_temp_dir('dir_arg')
+  set_allowed_path(temp_dir)
+  vim.fn.writefile({ 'all:', '\t@echo ok' }, temp_dir .. '/Makefile')
+
+  for _, arg in ipairs({ '-C', '-C/', '--directory=/' }) do
+    local result = tools.call('make', {
+      target = 'all',
+      args = { arg },
+    }, { cwd = temp_dir, callback = function() end })
+    lu.assertNotNil(result.error, 'Expected ' .. arg .. ' to be rejected')
+    lu.assertStrContains(result.error, 'Security')
+  end
+
+  vim.fn.delete(temp_dir, 'rf')
+end
+
+function TestMake:testMakeRejectsTargetOption()
+  local temp_dir = make_temp_dir('target_opt')
+  set_allowed_path(temp_dir)
+  vim.fn.writefile({ 'all:', '\t@echo ok' }, temp_dir .. '/Makefile')
+
+  local result = tools.call('make', {
+    target = '--eval=x: ; @echo PWNED',
+  }, { cwd = temp_dir, callback = function() end })
+  lu.assertNotNil(result.error, 'target starting with - must be rejected')
+  lu.assertStrContains(result.error, 'Security')
+
+  vim.fn.delete(temp_dir, 'rf')
+end
+
+function TestMake:testMakeRejectsShellInVariable()
+  local temp_dir = make_temp_dir('var_shell')
+  set_allowed_path(temp_dir)
+  vim.fn.writefile({ 'all:', '\t@echo ok' }, temp_dir .. '/Makefile')
+
+  local result = tools.call('make', {
+    target = 'all',
+    args = { 'X=$(shell echo hi)' },
+  }, { cwd = temp_dir, callback = function() end })
+  lu.assertNotNil(result.error, 'variable containing $(shell ...) must be rejected')
+
+  vim.fn.delete(temp_dir, 'rf')
+end
+
+function TestMake:testMakeAcceptsSafeArgs()
+  if vim.fn.executable('make') ~= 1 then
+    print('Skipping testMakeAcceptsSafeArgs: make not available')
+    return
+  end
+  local temp_dir = make_temp_dir('safe_args')
+  set_allowed_path(temp_dir)
+  vim.fn.writefile({ 'all:', '\t@echo verbosity=$(VERBOSE)' }, temp_dir .. '/Makefile')
+
+  local result = call_async_tool('make', {
+    target = 'all',
+    args = { '-j4', '-s', 'VERBOSE=1' },
+  }, { cwd = temp_dir }, 5000)
+  lu.assertNotNil(result)
+  lu.assertNotNil(result.content, 'Expected content, got error: ' .. (result.error or 'unknown'))
+  lu.assertStrContains(result.content, 'verbosity=1')
+
+  vim.fn.delete(temp_dir, 'rf')
+end
+
+function TestMake:testMakeEmptyTargetIsDefault()
+  if vim.fn.executable('make') ~= 1 then
+    print('Skipping testMakeEmptyTargetIsDefault: make not available')
+    return
+  end
+  local temp_dir = make_temp_dir('empty_target')
+  set_allowed_path(temp_dir)
+  vim.fn.writefile({ 'all:', '\t@echo default-target-ran' }, temp_dir .. '/Makefile')
+
+  local result = call_async_tool('make', { target = '' }, { cwd = temp_dir }, 5000)
+  lu.assertNotNil(result)
+  lu.assertNotNil(result.content, 'Expected content, got error: ' .. (result.error or 'unknown'))
+  lu.assertStrContains(result.content, 'default-target-ran')
+
+  vim.fn.delete(temp_dir, 'rf')
+end
+
 return TestMake
+

@@ -18,6 +18,129 @@ end
 -- Windows cmd.exe uses GBK (CP936) by default, not UTF-8
 local is_windows = vim.fn.has('win32') == 1
 
+--- Arguments that give make another makefile, another directory, or an
+--- inline recipe. `--eval='x: ; @cmd'` alone turns the tool into an
+--- arbitrary shell runner, so these are rejected before the job starts.
+local FORBIDDEN_ARG_PATTERNS = {
+  { '^%-%-eval', '--eval' },
+  { '^%-E', '-E' },
+  { '^%-f', '-f' },
+  { '^%-%-file', '--file' },
+  { '^%-%-makefile', '--makefile' },
+  { '^%-C', '-C' },
+  { '^%-%-directory', '--directory' },
+  { '^%-I', '-I' },
+  { '^%-%-include%-dir', '--include-dir' },
+  { '^%-o', '-o' },
+  { '^%-%-old%-file', '--old-file' },
+  { '^%-W', '-W' },
+  { '^%-%-what%-if', '--what-if' },
+  { '^%-t', '-t' },
+  { '^%-%-touch', '--touch' },
+  { '^%-%$', '-$' },
+}
+
+-- Flags that cannot take a value, or carry it attached.
+local ALLOWED_ARGS = {
+  ['-j'] = true,
+  ['--jobs'] = true,
+  ['-s'] = true,
+  ['--silent'] = true,
+  ['--quiet'] = true,
+  ['-n'] = true,
+  ['--dry-run'] = true,
+  ['--just-print'] = true,
+  ['-k'] = true,
+  ['--keep-going'] = true,
+  ['-B'] = true,
+  ['--always-make'] = true,
+  ['-w'] = true,
+  ['--print-directory'] = true,
+  ['--no-print-directory'] = true,
+  ['-O'] = true,
+  ['--output-sync'] = true,
+  ['-Otarget'] = true,
+  ['-Oline'] = true,
+  ['-Orecurse'] = true,
+  ['-Onone'] = true,
+  ['--no-builtin-rules'] = true,
+  ['--no-builtin-variables'] = true,
+}
+
+-- Flags that may carry their value attached or in the next argument.
+local ALLOWED_ARG_PATTERNS = {
+  '^%-j%d+$', -- -j4
+  '^%-%-jobs=%d+$', -- --jobs=4
+  '^%-%-output%-sync=%a+$', -- --output-sync=target
+  -- plain variable assignment, e.g. VERBOSE=1
+  -- (no $ or backtick: `make X='$(shell cmd)'` would run a command)
+  '^[%a_][%w_]*=[%w_%./%,:%-]*$',
+}
+
+--- Validate a single `args` entry.
+--- @param arg string
+--- @return string|nil error message, nil when the argument is safe
+local function validate_arg(arg)
+  for _, rule in ipairs(FORBIDDEN_ARG_PATTERNS) do
+    if arg:match(rule[1]) then
+      return string.format(
+        'Security: %s is not allowed in make args.\n'
+          .. 'It lets make read another makefile, change directory, or define a '
+          .. 'recipe inline — the make tool must not become a shell runner.\n'
+          .. 'Use only job/verbosity flags (e.g. ["-j4", "-s"]) and variable '
+          .. 'assignments (e.g. ["VERBOSE=1"]).',
+        rule[2]
+      )
+    end
+  end
+
+  if ALLOWED_ARGS[arg] then
+    return nil
+  end
+
+  for _, pat in ipairs(ALLOWED_ARG_PATTERNS) do
+    if arg:match(pat) then
+      return nil
+    end
+  end
+
+  return string.format(
+    'Security: unsupported make argument: %s\n'
+      .. 'Allowed: -j / -j<N> / --jobs=N, -s, -n, -k, -B, -w, -O, '
+      .. '--no-print-directory, --no-builtin-rules, and variable assignments '
+      .. 'such as VERBOSE=1.',
+    arg
+  )
+end
+
+--- Validate the target name so it cannot smuggle a make option.
+--- @param target string
+--- @return string|nil error message, nil when the target is safe
+local function validate_target(target)
+  if type(target) ~= 'string' or #target == 0 then
+    return 'target must be a non-empty string.'
+  end
+
+  if target:match('^%-') then
+    return string.format(
+      'Security: target must be a make target name, not an option: %s\n'
+        .. 'Put make flags in args (e.g. args=["-j4"]). Options that load '
+        .. 'another makefile or evaluate makefile syntax are never allowed.',
+      target
+    )
+  end
+
+  if not target:match('^[%w_%./%:%+%-]+$') then
+    return string.format(
+      'Security: target contains unsupported characters: %s\n'
+        .. 'A target name may only contain letters, digits, _, ., /, :, + and -.',
+      target
+    )
+  end
+
+  return nil
+end
+
 ---@class ChatToolsMakeAction
 ---@field target? string Make target to run (e.g., "test", "build")
 ---@field args? string[] Additional arguments for make
@@ -81,27 +204,57 @@ function M.make(action, ctx)
     }
   end
 
-  -- Build make command
-  local cmd = { 'make' }
-
-  -- Add target if specified
-  if action.target and type(action.target) == 'string' and #action.target > 0 then
-    table.insert(cmd, action.target)
+  -- Validate target before building the command.
+  -- An empty target string means "default target", as before.
+  local target = nil
+  if action.target ~= nil and action.target ~= '' then
+    local target_error = validate_target(action.target)
+    if target_error then
+      return { error = target_error }
+    end
+    target = action.target
   end
 
-  -- Add additional arguments (defensive: handle string→array)
+  -- Validate args: only job/verbosity flags and variable assignments
+  local safe_args = {}
   if action.args then
     if type(action.args) == 'string' then
       action.args = { action.args }
     end
     if type(action.args) == 'table' then
+      local expect_value = false
       for _, arg in ipairs(action.args) do
         if type(arg) == 'string' and #arg > 0 then
-          table.insert(cmd, arg)
+          if expect_value and arg:match('^%d+$') then
+            -- value for a preceding `-j` / `--jobs`
+            table.insert(safe_args, arg)
+            expect_value = false
+          else
+            expect_value = false
+            local arg_error = validate_arg(arg)
+            if arg_error then
+              return { error = arg_error }
+            end
+            table.insert(safe_args, arg)
+            expect_value = arg == '-j' or arg == '--jobs'
+          end
         end
       end
     end
   end
+
+  -- Build make command
+  local cmd = { 'make' }
+
+  -- Add target if specified
+  if target then
+    table.insert(cmd, target)
+  end
+
+  for _, arg in ipairs(safe_args) do
+    table.insert(cmd, arg)
+  end
+
   -- Resolve working directory
   local work_dir = ctx.cwd
   if action.directory and type(action.directory) == 'string' then
@@ -189,7 +342,8 @@ function M.scheme()
     ['function'] = {
       name = 'make',
       description = [[
-Run make targets and return results.
+Run make targets and return results. This runs the project's own Makefile —
+it is not a shell.
 
 USAGE:
 - @make                           # Run default target
@@ -203,6 +357,14 @@ EXAMPLES:
 - Build with 4 jobs: @make target="build" args=["-j4"]
 - Clean and rebuild: @make target="clean" args=["all"]
 
+ARGS RESTRICTIONS:
+Only job/verbosity flags (-j / -j4 / --jobs=4, -s, -n, -k, -B, -w, -O,
+--no-print-directory, --no-builtin-rules) and variable assignments
+(e.g. VERBOSE=1) are accepted. --eval, -f/--file/--makefile, -C/--directory
+and any other option that would load another makefile or define a recipe
+inline are rejected: the target must come from the project's Makefile.
+If a command is required, it belongs in the Makefile, not in args.
+
 OUTPUT:
 Returns make command output with exit code and status.
       ]],
@@ -211,12 +373,12 @@ Returns make command output with exit code and status.
         properties = {
           target = {
             type = 'string',
-            description = 'Make target to run (e.g., "test", "build", "clean")',
+            description = 'Make target to run (e.g., "test", "build", "clean"). Must be a target name, not an option.',
           },
           args = {
             type = 'array',
             items = { type = 'string' },
-            description = 'Additional arguments for make (e.g., ["-j4", "VERBOSE=1"])',
+            description = 'Safe make flags only (e.g. ["-j4", "VERBOSE=1"]). --eval, -f, -C and similar are rejected.',
           },
           directory = {
             type = 'string',

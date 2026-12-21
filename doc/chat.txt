@@ -2059,7 +2059,8 @@ Usage:
 
 **make**                                                        *chat-tool-make*
 
-Run make targets and return results.
+Run make targets and return results. This runs the project's own Makefile --
+it is not a shell.
 
 Usage:
 >
@@ -2069,6 +2070,29 @@ Usage:
     @make target="test" args=["-j4"] -- Run with options
     @make directory="./subproject"  -- Run in subdirectory
 <
+
+Allowed `args`: -j / -j<N> / --jobs=<N>, -s, -n, -k, -B, -w, -O (and
+-Onone, -Otarget, -Oline, -Orecurse, --output-sync=...), --no-print-directory,
+--no-builtin-rules, --no-builtin-variables, and plain variable assignments
+such as VERBOSE=1.
+
+Rejected with a `Security:` error before the job starts, because each one
+lets make load another makefile, change directory, or define a recipe
+inline (which would turn the tool into an arbitrary command runner):
+
+- `--eval`, `-E`              evaluate makefile syntax inline
+- `-f`, `--file`, `--makefile`  use another makefile
+- `-C`, `--directory`         change directory (use directory= instead)
+- `-I`, `--include-dir`       add an include directory
+- `-o`, `--old-file`, `-W`, `--what-if`, `-t`, `--touch`, `-$`
+- a `target` starting with `-` or containing characters other than
+  letters, digits, `_`, `.`, `/`, `:`, `+`, `-`
+- a variable assignment whose value contains `$` or a backtick
+  (`make X='$(shell cmd)'` would execute a command)
+
+If a command has to run, add it as a recipe in the project's Makefile, not
+in `args`. The Makefile modification-time check (Makefile edited after the
+last user message blocks the run) still applies on top of these rules.
 
 **get_history**                                          *chat-tool-get_history*
 
