@@ -136,6 +136,16 @@ function M.search_text(action, ctx)
     end
   end
 
+  -- Hide other sessions' private workspaces: the gate above stops a tool from
+  -- *addressing* one, but a search rooted at a shared ancestor would still
+  -- walk into it and return its matching lines.
+  for _, glob in ipairs(require('chat.session_paths').session_exclude_globs(
+    search_directory
+  )) do
+    table.insert(cmd, '--glob')
+    table.insert(cmd, glob)
+  end
+
   -- Output format: JSON for better parsing
   table.insert(cmd, '--json')
   table.insert(cmd, '--sort=path')

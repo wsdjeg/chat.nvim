@@ -494,6 +494,24 @@ allowed_path = {
 }
 ```
 
+### Session Workspace Isolation
+
+`allowed_path` is one shared tree, but a session does not own all of it. A
+private workspace — the per-peer directory an IM integration creates for a
+direct message (`<cwd_root>/lark-<chat_id>`, `<cwd_root>/telegram-<chat_id>`,
+`<cwd_root>/discord-<channel_id>`) — belongs to exactly one session, even
+though it sits inside the allowed tree.
+
+Tools subtract another session's private workspace from the tree: a tool call
+running for session A is refused when it addresses session B's workspace.
+Directories that are not private stay reachable by every session — the Neovim
+cwd every plain session starts in, and anything a session reached through
+`/cwd`, are shared by design. Two sessions pointed at the same workspace share
+it as well.
+
+Recursive searches hide those workspaces too: `search_text`, `find_files` and
+`list_directory` do not descend into a neighbour's directory.
+
 ### Security Recommendations
 
 {: .warning }
@@ -501,6 +519,7 @@ allowed_path = {
 > - Empty string disables all file access
 > - Recommended to set to your current project directory for security
 > - Only allow directories you trust tools to read/write
+> - Each IM private workspace is reachable only by the session that owns it
 
 ---
 

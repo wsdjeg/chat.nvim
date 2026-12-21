@@ -179,6 +179,12 @@ every file tool.
 Guild channels keep the Neovim cwd: a guild channel is deliberately a shared
 workspace, and moving it elsewhere would change existing behaviour.
 
+The DM workspace belongs to **one** session. Being inside `allowed_path` is not
+enough for another session to reach it: a tool call running for a different
+session is refused, and a recursive search from a shared ancestor does not
+descend into it. See
+[Session Workspace Isolation](../configuration.md#session-workspace-isolation).
+
 ---
 
 ## Commands

@@ -95,7 +95,7 @@ function M.validate_scheme(scheme)
 
   -- properties: should be a table if present
   if params.properties ~= nil and type(params.properties) ~= 'table' then
-    table.insert(errors, 'parameters.properties must be a table')
+    table.insert(errors, 'function.parameters.properties must be a table')
   end
 
   -- required: array of strings, each must exist in properties
@@ -705,8 +705,15 @@ function M.normalize_arguments(name, arguments)
   return out
 end
 
+--- Dispatch one tool call. `ctx.session` scopes the path checks: inside a
+--- session, another session's private workspace is not part of allowed_path
+--- even though the tree covers it (see chat.session_paths). Doing this here
+--- means every tool - present and future - inherits the rule, instead of
+--- each one threading the session id through by hand.
+---@param func string Tool function name
+---@param arguments table Decoded tool arguments
 ---@param ctx ChatToolContext
-function M.call(func, arguments, ctx)
+local function dispatch(func, arguments, ctx)
   -- 检查是否是 MCP tool (格式: mcp_<server>_<tool>)
   if func:match('^mcp_.+_.+$') then
     local ok, mcp_module = pcall(get_mcp)
@@ -734,6 +741,20 @@ function M.call(func, arguments, ctx)
   return {
     error = 'unknown tool function name.',
   }
+end
+
+---@param ctx ChatToolContext
+function M.call(func, arguments, ctx)
+  local session_paths = require('chat.session_paths')
+  local previous = session_paths.set_session_scope(ctx and ctx.session)
+  local ok, result = pcall(dispatch, func, arguments, ctx)
+  session_paths.set_session_scope(previous)
+  if not ok then
+    -- Re-raise: the caller wraps M.call in pcall and reports the message, so
+    -- a tool that throws must keep throwing rather than returning a table.
+    error(result, 0)
+  end
+  return result
 end
 
 function M.info(tool_call, ctx)

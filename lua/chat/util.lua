@@ -190,6 +190,14 @@ end
 --- Check if a path is within allowed_path configuration
 --- Ensures directory boundary to prevent path escape (e.g., /home/user/foo should not match /home/user/foobar)
 --- Also blocks access to .git directories for security
+---
+--- Another session's private workspace is subtracted from the tree: the tree
+--- is one shared root, but a workspace (`<cwd_root>/lark-<chat_id>`, ...)
+--- belongs to exactly one session while sitting inside it. Without the
+--- subtraction session A answered "allowed" for session B's directory and
+--- could read or overwrite it. The session a check runs for comes from the
+--- scope `tools.call` sets around every dispatch; with no scope (config
+--- validation, startup) only the tree applies.
 ---@param path string The path to check (should be normalized absolute path)
 ---@return boolean
 function M.is_allowed_path(path)
@@ -202,6 +210,7 @@ function M.is_allowed_path(path)
   local normalized_path = vim.fs.normalize(path)
 
   local allowed_path = config.config.allowed_path
+  local allowed = false
 
   if type(allowed_path) == 'table' then
     for _, v in ipairs(allowed_path) do
@@ -211,7 +220,8 @@ function M.is_allowed_path(path)
           normalized_path == normalized_allowed
           or vim.startswith(normalized_path, normalized_allowed .. '/')
         then
-          return true
+          allowed = true
+          break
         end
       end
     end
@@ -220,10 +230,22 @@ function M.is_allowed_path(path)
     and #allowed_path > 0
   then
     local normalized_allowed = vim.fs.normalize(allowed_path)
-    return normalized_path == normalized_allowed
+    allowed = normalized_path == normalized_allowed
       or vim.startswith(normalized_path, normalized_allowed .. '/')
   end
-  return false
+
+  if not allowed then
+    return false
+  end
+
+  -- Inside the tree, but another session's private workspace: not ours.
+  if
+    require('chat.session_paths').is_other_session_workspace(normalized_path)
+  then
+    return false
+  end
+
+  return true
 end
 
 --- Extend `allowed_path` at runtime with one more directory.
@@ -233,6 +255,11 @@ end
 --- but a session must never widen the allowed tree for the next start. The
 --- entry is normalised, de-duplicated, and skipped when an existing root
 --- already covers it.
+---
+--- Registering a directory into the shared tree does NOT make it reachable by
+--- other sessions: `is_allowed_path` still subtracts workspaces owned by
+--- exactly one other session (see chat.session_paths), so the tree stays the
+--- outer boundary while isolation stays per-session.
 ---
 --- .git paths are refused: materialising that protection into config would
 --- otherwise let a workspace register a path the check always rejects.

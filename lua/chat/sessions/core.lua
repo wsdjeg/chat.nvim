@@ -72,6 +72,9 @@ function M.new()
     reasoning_effort = config.config.reasoning_effort or '',
     prompt = get_config_system_prompt(),
     cwd = vim.fs.normalize(vim.uv.cwd() or vim.fn.getcwd()),
+    -- The Neovim cwd is shared: every plain session starts there, so it
+    -- belongs to nobody (see chat.session_paths).
+    cwd_private = false,
     upload_dir = nil,
   }
   return id
@@ -90,7 +93,9 @@ end
 ---
 --- `cwd` lets an integration give each of its chats an isolated workspace
 --- (e.g. one directory per Lark p2p peer) instead of inheriting the Neovim
---- working directory.
+--- working directory. Such a directory is marked `cwd_private`: it belongs to
+--- this session alone, so `is_allowed_path` refuses it for every other
+--- session even though it sits inside the shared `allowed_path` tree.
 --- @param id string Session identifier (must be filesystem-safe)
 --- @param cwd? string Initial working directory (defaults to the Neovim cwd)
 --- @return string|nil id The session id on success
@@ -117,6 +122,7 @@ function M.new_with_id(id, cwd)
   end
 
   local config = require('chat.config')
+  local has_own_cwd = type(cwd) == 'string' and cwd ~= ''
   storage.sessions[id] = {
     id = id,
     messages = {},
@@ -124,10 +130,11 @@ function M.new_with_id(id, cwd)
     model = config.config.model,
     reasoning_effort = config.config.reasoning_effort or '',
     prompt = get_config_system_prompt(),
-    -- Only a returning caller's `cwd` isolates the workspace; without one the
-    -- session behaves exactly like `M.new()`.
-    cwd = type(cwd) == 'string' and cwd ~= '' and vim.fs.normalize(cwd)
+    -- Only a caller-supplied `cwd` isolates the workspace; without one the
+    -- session behaves exactly like `M.new()` and shares the Neovim cwd.
+    cwd = has_own_cwd and vim.fs.normalize(cwd)
       or vim.fs.normalize(vim.uv.cwd() or vim.fn.getcwd()),
+    cwd_private = has_own_cwd,
     upload_dir = nil,
   }
   return id
@@ -453,12 +460,19 @@ function M.getcwd(session_id)
   end
   if not storage.sessions[session_id].cwd then
     storage.sessions[session_id].cwd = vim.fs.normalize(vim.fn.getcwd())
+    -- A cwd backfilled from the Neovim directory is shared, not a workspace.
+    storage.sessions[session_id].cwd_private = false
   end
   return storage.sessions[session_id].cwd
 end
 
 --- Changes the working directory for a session
 --- Updates window title if session is current
+---
+--- A directory chosen here belongs to no session exclusively: `/cwd` and
+--- `PUT /session/:id/cwd` point a session at an ordinary project directory,
+--- and two sessions may legitimately sit in the same one. The workspace
+--- isolation of `chat.session_paths` is therefore cleared.
 --- @param session_id string The session identifier
 --- @param cwd string The new working directory path
 function M.change_cwd(session_id, cwd)
@@ -467,6 +481,7 @@ function M.change_cwd(session_id, cwd)
   end
   local windows = require('chat.windows')
   storage.sessions[session_id].cwd = cwd
+  storage.sessions[session_id].cwd_private = false
   if session_id == windows.current_session() then
     windows.redraw_title()
   end

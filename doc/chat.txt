@@ -398,6 +398,17 @@ Control which file paths tools can access for security:
     }
 <
 
+`allowed_path` is one shared tree, but a session does not own all of it. A
+private workspace created for an IM direct chat -- for example
+`<cwd_root>/lark-<chat_id>` -- belongs to exactly one session. File tools
+subtract another session's private workspace from the tree, so a tool call
+running for session A is refused when it addresses session B's workspace.
+Recursive searches (`search_text`, `find_files`, `list_directory`) do not
+descend into it either.
+
+The Neovim cwd every plain session starts in, and anything a session reached
+with `/cwd`, are shared by design and stay reachable by every session.
+
 ------------------------------------------------------------------------------
  4.6 Context Window Configuration                |chat-context-window-configuration*
 

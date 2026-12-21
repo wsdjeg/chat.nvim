@@ -443,6 +443,12 @@ the chat resolves its session. `read_file`, `find_files` and the git tools all
 reject a missing or unregistered directory, which is why this has to happen
 before a chat can work at all.
 
+The workspace belongs to **one** session. Being inside `allowed_path` is not
+enough for another session to reach it: a tool call running for a different
+session is refused, and a recursive search from a shared ancestor does not
+descend into it. See
+[Session Workspace Isolation](../configuration.md#session-workspace-isolation).
+
 {: .info }
 
 > The session's working directory is assigned **once**, when the session is

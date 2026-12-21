@@ -255,6 +255,12 @@ instead of leaving the chat unable to call any file tool.
 The session's working directory is still assigned when the session is created,
 so changing `p2p.cwd_root` does not migrate an existing session.
 
+The private workspace belongs to **one** session. Being inside `allowed_path` is
+not enough for another session to reach it: a tool call running for a different
+session is refused, and a recursive search from a shared ancestor does not
+descend into it. See
+[Session Workspace Isolation](../configuration.md#session-workspace-isolation).
+
 ---
 
 ## Access Control (ACL)

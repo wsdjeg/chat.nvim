@@ -106,6 +106,25 @@ end
 local function collect_entries(dir_path, recursive, show_hidden, max_results)
   local entries = {}
   local truncated = false
+  -- Other sessions' private workspaces are not part of this listing: the
+  -- gate in `resolve_and_validate` only refuses a root *inside* one, so a
+  -- recursive walk from a shared ancestor would otherwise list it anyway.
+  -- The check is per-walk (not hoisted) so it stays cheap for the common
+  -- non-recursive case: the table is only built when recursion happens.
+  local session_paths = recursive and require('chat.session_paths') or nil
+  local hidden_dirs = session_paths
+      and session_paths.exclusive_session_cwds()
+    or {}
+
+  local function is_hidden_workspace(path)
+    local normalized = vim.fs.normalize(path)
+    for dir in pairs(hidden_dirs) do
+      if normalized == dir or vim.startswith(normalized, dir .. '/') then
+        return true
+      end
+    end
+    return false
+  end
 
   local function scan(dir, prefix)
     local items = {}
@@ -132,22 +151,26 @@ local function collect_entries(dir_path, recursive, show_hidden, max_results)
       local full_path = dir .. '/' .. item.name
       local display_path = prefix and (prefix .. '/' .. item.name) or item.name
 
-      local size = -1
-      if item.ftype == 'file' then
-        size = vim.fn.getfsize(full_path)
-      end
+      -- Skip another session's private workspace entirely: neither listed
+      -- nor descended into.
+      if not (session_paths and is_hidden_workspace(full_path)) then
+        local size = -1
+        if item.ftype == 'file' then
+          size = vim.fn.getfsize(full_path)
+        end
 
-      table.insert(entries, {
-        name = item.name,
-        display_path = display_path,
-        ftype = item.ftype,
-        size = size,
-        mtime = vim.fn.getftime(full_path),
-      })
+        table.insert(entries, {
+          name = item.name,
+          display_path = display_path,
+          ftype = item.ftype,
+          size = size,
+          mtime = vim.fn.getftime(full_path),
+        })
 
-      -- Recurse into subdirectories
-      if recursive and item.ftype == 'directory' and not truncated then
-        scan(full_path, display_path)
+        -- Recurse into subdirectories
+        if recursive and item.ftype == 'directory' and not truncated then
+          scan(full_path, display_path)
+        end
       end
     end
   end
