@@ -80,14 +80,39 @@ function TestSearchText:testExcludePatternsNonTable()
   lu.assertStrContains(result.error, 'exclude_patterns must be an array')
 end
 
-function TestSearchText:testDirectoryDoesNotExist()
+function TestSearchText:testPathDoesNotExist()
   local result = tools.call('search_text', {
     pattern = 'foo',
-    directory = './nonexistent_dir_xyz',
+    path = './nonexistent_dir_xyz',
   }, { cwd = self.cwd })
   lu.assertNotNil(result)
   lu.assertNotNil(result.error)
-  lu.assertStrContains(result.error, 'Directory does not exist')
+  lu.assertStrContains(result.error, 'Path does not exist')
+end
+
+function TestSearchText:testDirectoryAliasStillAccepted()
+  if vim.fn.executable('rg') ~= 1 then
+    print('Skipping testDirectoryAliasStillAccepted: rg not available')
+    return
+  end
+  -- `directory` is the pre-rename parameter name; it must keep working.
+  local result = call_async_tool('search_text', {
+    pattern = 'foo',
+    directory = self.test_dir,
+  }, { cwd = self.cwd })
+  lu.assertNotNil(result)
+  lu.assertNotNil(result.content, 'Expected content, got error: ' .. (result.error or 'unknown'))
+  lu.assertStrContains(result.content, 'Found')
+end
+
+function TestSearchText:testPathNonString()
+  local result = tools.call('search_text', {
+    pattern = 'foo',
+    path = 123,
+  }, { cwd = self.cwd })
+  lu.assertNotNil(result)
+  lu.assertNotNil(result.error)
+  lu.assertStrContains(result.error, 'path must be a string')
 end
 
 function TestSearchText:testInfoDefault()
@@ -117,11 +142,30 @@ function TestSearchText:testInfoFull()
   lu.assertStrContains(info, 'context: 2')
 end
 
+function TestSearchText:testInfoPathParameter()
+  local info = search_text.info(
+    vim.json.encode({ pattern = 'foo', path = './src' }),
+    { cwd = '/test' }
+  )
+  lu.assertStrContains(info, 'path: /test/src')
+end
+
+function TestSearchText:testInfoDirectoryAlias()
+  local info = search_text.info(
+    vim.json.encode({ pattern = 'foo', directory = './src' }),
+    { cwd = '/test' }
+  )
+  lu.assertStrContains(info, 'path: /test/src')
+end
+
 function TestSearchText:testScheme()
   local scheme = search_text.scheme()
   lu.assertEquals('function', scheme.type)
   lu.assertEquals('search_text', scheme['function'].name)
   lu.assertNotNil(scheme['function'].parameters.required)
+  local props = scheme['function'].parameters.properties
+  lu.assertNotNil(props.path, 'path must be the declared parameter')
+  lu.assertNil(props.directory, 'directory must not be advertised any more')
 end
 
 function TestSearchText:testSearchMatches()
@@ -131,7 +175,7 @@ function TestSearchText:testSearchMatches()
   end
   local result = call_async_tool('search_text', {
     pattern = 'foo',
-    directory = self.test_dir,
+    path = self.test_dir,
   }, { cwd = self.cwd })
   lu.assertNotNil(result)
   lu.assertNotNil(result.content, 'Expected content, got error: ' .. (result.error or 'unknown'))
@@ -141,6 +185,40 @@ function TestSearchText:testSearchMatches()
   vim.fn.delete(self.test_dir, 'rf')
 end
 
+function TestSearchText:testSearchSingleFile()
+  if vim.fn.executable('rg') ~= 1 then
+    print('Skipping testSearchSingleFile: rg not available')
+    return
+  end
+  -- A single file target must not be refused as "not a directory".
+  local result = call_async_tool('search_text', {
+    pattern = 'foo',
+    path = self.test_dir .. '/a.txt',
+  }, { cwd = self.cwd })
+  lu.assertNotNil(result)
+  lu.assertNotNil(result.content, 'Expected content, got error: ' .. (result.error or 'unknown'))
+  lu.assertStrContains(result.content, 'Found')
+  lu.assertStrContains(result.content, 'a.txt')
+  lu.assertNil(
+    result.content:find('b.txt', 1, true),
+    'a single-file search must not report other files'
+  )
+end
+
+function TestSearchText:testSearchSingleFileNoMatch()
+  if vim.fn.executable('rg') ~= 1 then
+    print('Skipping testSearchSingleFileNoMatch: rg not available')
+    return
+  end
+  local result = call_async_tool('search_text', {
+    pattern = 'zzzz_no_match_xyz',
+    path = self.test_dir .. '/a.txt',
+  }, { cwd = self.cwd })
+  lu.assertNotNil(result)
+  lu.assertNotNil(result.content, 'Expected content, got error: ' .. (result.error or 'unknown'))
+  lu.assertStrContains(result.content, 'No matches found')
+end
+
 function TestSearchText:testSearchNoMatches()
   if vim.fn.executable('rg') ~= 1 then
     print('Skipping testSearchNoMatches: rg not available')
@@ -148,7 +226,7 @@ function TestSearchText:testSearchNoMatches()
   end
   local result = call_async_tool('search_text', {
     pattern = 'zzzz_no_match_xyz',
-    directory = self.test_dir,
+    path = self.test_dir,
   }, { cwd = self.cwd })
   lu.assertNotNil(result)
   lu.assertNotNil(result.content, 'Expected content, got error: ' .. (result.error or 'unknown'))
@@ -162,7 +240,7 @@ function TestSearchText:testSearchWithFileTypes()
   end
   local result = call_async_tool('search_text', {
     pattern = 'foo',
-    directory = self.test_dir,
+    path = self.test_dir,
     file_types = { '*.txt' },
     ignore_case = true,
     whole_word = true,
@@ -178,7 +256,7 @@ function TestSearchText:testSearchWithRegexDisabled()
   end
   local result = call_async_tool('search_text', {
     pattern = 'foo',
-    directory = self.test_dir,
+    path = self.test_dir,
     regex = false,
     max_results = 5,
     context_lines = 1,
@@ -194,7 +272,7 @@ function TestSearchText:testSearchFileTypesAsString()
   end
   local result = call_async_tool('search_text', {
     pattern = 'foo',
-    directory = self.test_dir,
+    path = self.test_dir,
     file_types = '*.txt',
     exclude_patterns = '*.log',
   }, { cwd = self.cwd })
@@ -203,3 +281,4 @@ function TestSearchText:testSearchFileTypesAsString()
 end
 
 return TestSearchText
+

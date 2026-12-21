@@ -14,7 +14,8 @@ end
 
 ---@class ChatToolsSearchTextAction
 ---@field pattern string
----@field directory? string
+---@field path? string File or directory to search in
+---@field directory? string Deprecated alias of `path`
 ---@field file_types? string[]
 ---@field exclude_patterns? string[]
 ---@field ignore_case? boolean
@@ -65,23 +66,41 @@ function M.search_text(action, ctx)
     end
   end
 
-  -- Resolve search directory: use util.resolve to handle relative paths
-  -- like "." or "./src" against ctx.cwd, producing an absolute path
-  local search_directory = util.resolve(action.directory, ctx.cwd) or ctx.cwd
-
-  -- Verify search directory exists
-  if vim.fn.isdirectory(search_directory) == 0 then
+  -- The target is a file or a directory: `rg PATTERN file.lua` is a legitimate
+  -- search, so the existence gate below must not demand a directory. `directory`
+  -- is only an alias now — sessions and prompts recorded before the parameter
+  -- was renamed to `path` still arrive with it.
+  local target = action.path
+  if target == nil then
+    target = action.directory
+  end
+  if target ~= nil and type(target) ~= 'string' then
     return {
-      error = string.format('Directory does not exist: %s', search_directory),
+      error = string.format(
+        'path must be a string. Got %s instead.',
+        type(target)
+      ),
+    }
+  end
+
+  -- Resolve the target: use util.resolve to handle relative paths
+  -- like "." or "./src" against ctx.cwd, producing an absolute path
+  local search_path = util.resolve(target, ctx.cwd) or ctx.cwd
+  local is_directory = vim.fn.isdirectory(search_path) == 1
+
+  -- Verify the target exists (a file, a directory, or a symlink to either)
+  if not is_directory and vim.fn.getftype(search_path) == '' then
+    return {
+      error = string.format('Path does not exist: %s', search_path),
     }
   end
 
   -- Security check: verify path is allowed
-  if not util.is_allowed_path(search_directory, ctx.session) then
+  if not util.is_allowed_path(search_path, ctx.session) then
     return {
       error = string.format(
         'Cannot search in non-allowed path: %s',
-        search_directory
+        search_path
       ),
     }
   end
@@ -138,21 +157,24 @@ function M.search_text(action, ctx)
 
   -- Hide other sessions' private workspaces: the gate above stops a tool from
   -- *addressing* one, but a search rooted at a shared ancestor would still
-  -- walk into it and return its matching lines.
-  for _, glob in ipairs(require('chat.session_paths').session_exclude_globs(
-    search_directory, ctx.session
-  )) do
-    table.insert(cmd, '--glob')
-    table.insert(cmd, glob)
+  -- walk into it and return its matching lines. A single-file target never
+  -- walks anywhere, so it needs no glob.
+  if is_directory then
+    for _, glob in ipairs(require('chat.session_paths').session_exclude_globs(
+      search_path, ctx.session
+    )) do
+      table.insert(cmd, '--glob')
+      table.insert(cmd, glob)
+    end
   end
 
   -- Output format: JSON for better parsing
   table.insert(cmd, '--json')
   table.insert(cmd, '--sort=path')
 
-  -- Search pattern and directory
+  -- Search pattern and target
   table.insert(cmd, action.pattern)
-  table.insert(cmd, search_directory)
+  table.insert(cmd, search_path)
 
   local stdout = {}
   local stderr = {}
@@ -217,11 +239,11 @@ function M.search_text(action, ctx)
         local file_count = vim.tbl_count(file_set)
 
         local summary = string.format(
-          'Found %d matches in %d files for "%s" in directory "%s"\n',
+          'Found %d matches in %d files for "%s" in "%s"\n',
           match_count,
           file_count,
           action.pattern,
-          search_directory
+          search_path
         )
 
         if action.file_types then
@@ -268,15 +290,15 @@ function M.search_text(action, ctx)
       elseif code == 1 then
         ctx.callback({
           content = string.format(
-            'No matches found for "%s" in directory "%s"\n\n'
+            'No matches found for "%s" in "%s"\n\n'
               .. 'Search parameters:\n'
-              .. '  Directory: %s\n'
+              .. '  Path: %s\n'
               .. '  Case sensitive: %s\n'
               .. '  Regex: %s\n'
               .. '  Max results: %d',
             action.pattern,
-            search_directory,
-            search_directory,
+            search_path,
+            search_path,
             action.ignore_case and 'no' or 'yes',
             action.regex == false and 'no' or 'yes',
             max_results
@@ -319,8 +341,7 @@ function M.scheme()
     type = 'function',
     ['function'] = {
       name = 'search_text',
-      description = [[
-Advanced text search tool using ripgrep (rg) to search text content in directories.
+      description = [[Advanced text search tool using ripgrep (rg) to search text content in a directory or a single file.
 Supports regex, file type filtering, exclusion patterns, context lines, and other advanced features.
 
 before using this function, you need to setup allowed_path in chat.nvim config. for example:
@@ -343,9 +364,9 @@ IMPORTANT:
             type = 'string',
             description = 'Text pattern to search for (supports regex)',
           },
-          directory = {
+          path = {
             type = 'string',
-            description = 'Directory path to search in (default: current working directory)',
+            description = 'File or directory path to search in (default: current working directory)',
           },
           file_types = {
             type = 'array',
@@ -395,12 +416,10 @@ end
 function M.info(action, ctx)
   local ok, arguments = pcall(vim.json.decode, action)
   if ok and arguments then
+    local target = arguments.path or arguments.directory
     local info_parts = {
       string.format('search_text "%s"', arguments.pattern),
-      string.format(
-        'directory: %s',
-        util.resolve(arguments.directory, ctx.cwd) or ctx.cwd
-      ),
+      string.format('path: %s', util.resolve(target, ctx.cwd) or ctx.cwd),
     }
 
     local options = {}

@@ -1612,7 +1612,9 @@ Examples:
 
 **search_text**                                          *chat-tool-search_text*
 
-Advanced text search using ripgrep (rg) with regex support.
+Advanced text search using ripgrep (rg) with regex support. The target is a
+directory or a single file, so searching inside one file works the same way as
+searching a tree.
 
 Usage:
 >
@@ -1620,14 +1622,16 @@ Usage:
 <
 Parameters:
 - `pattern` - Text pattern to search for (supports regex)
-- `directory` - Directory path to search in
+- `path` - File or directory to search in (default: current working directory)
 - `ignore_case` - Whether to ignore case (default: false)
 - `regex` - Whether to use regex (default: true)
 - `max_results` - Maximum number of results (default: 100)
-- `context_lines` - Number of context lines to show (default: 0)
+- `context_lines` - Number of context lines to show around matches (default: 0)
 - `whole_word` - Whether to match whole words only (default: false)
 - `file_types` - File type filter, e.g., `["*.py", "*.md"]`
 - `exclude_patterns` - Exclude file patterns, e.g., `["*.log", "node_modules/*"]`
+
+`directory` is accepted as a deprecated alias of `path`.
 
 **find_tool**                                              *chat-tool-find_tool*
 

@@ -7,7 +7,7 @@ nav_order: 2
 
 # search_text
 
-Advanced text search tool using ripgrep (rg) to search text content in directories with regex support, file type filtering, exclusion patterns, and other advanced features.
+Advanced text search tool using ripgrep (rg) to search text content in a directory or a single file, with regex support, file type filtering, exclusion patterns, and other advanced features.
 
 ## Usage
 
@@ -26,7 +26,13 @@ Advanced text search tool using ripgrep (rg) to search text content in directori
 For more complex searches, you can provide a JSON object with multiple parameters:
 
 ```
-@search_text {"pattern": "function.*test", "directory": "./src", "file_types": ["*.lua", "*.vim"], "ignore_case": true, "max_results": 50}
+@search_text {"pattern": "function.*test", "path": "./src", "file_types": ["*.lua", "*.vim"], "ignore_case": true, "max_results": 50}
+```
+
+To search inside one file, point `path` at the file:
+
+```
+@search_text {"pattern": "TODO", "path": "./src/main.lua"}
 ```
 
 ## Parameters
@@ -34,7 +40,7 @@ For more complex searches, you can provide a JSON object with multiple parameter
 | Parameter          | Type    | Description                                                      |
 | ------------------ | ------- | ---------------------------------------------------------------- |
 | `pattern`          | string  | **Required**. Text pattern to search for (supports regex)        |
-| `directory`        | string  | Directory path to search in (default: current working directory) |
+| `path`             | string  | File or directory to search in (default: current working directory) |
 | `ignore_case`      | boolean | Whether to ignore case (default: false)                          |
 | `regex`            | boolean | Whether to use regex (default: true)                             |
 | `max_results`      | integer | Maximum number of results (default: 100)                         |
@@ -49,7 +55,16 @@ For more complex searches, you can provide a JSON object with multiple parameter
 
 > - Uses ripgrep (rg) for fast, powerful text searching
 > - Supports full regex syntax for complex pattern matching
+> - `path` accepts a directory or a single file; omitted, it searches the session cwd
 > - Search is restricted to the session's allowed paths
 > - Returns matching lines with file paths and line numbers
 > - Particularly useful for code analysis, debugging, and finding references
+
+---
+
+{: .note }
+
+> `directory` is accepted as a deprecated alias of `path`, so prompts and
+> sessions recorded before the rename keep working. New prompts should use
+> `path`.
 
