@@ -232,6 +232,79 @@ function TestSessionPaths:test_session_without_roots_reaches_nothing()
   lu.assertFalse(util.is_allowed_path(self.root .. '/file.txt'))
 end
 
+-- ── the session list is the authority for a tool call ────────────────────
+
+function TestSessionPaths:test_is_allowed_path_takes_the_session_explicitly()
+  -- The tool passes its own session, so the answer must not depend on the
+  -- scope being set: `is_allowed_path(path, ctx.session)` is the call shape.
+  local ws_a = self.root .. '/lark-a'
+  local ws_b = self.root .. '/lark-b'
+  add_session('a', ws_a, true)
+  add_session('b', ws_b, true)
+
+  session_paths.set_session_scope(nil)
+  lu.assertIsNil(session_paths.get_session_scope())
+  lu.assertTrue(util.is_allowed_path(ws_a .. '/notes.txt', 'a'))
+  lu.assertFalse(util.is_allowed_path(ws_b .. '/secret.txt', 'a'))
+  lu.assertTrue(util.is_allowed_path(ws_b .. '/secret.txt', 'b'))
+end
+
+function TestSessionPaths:test_configured_tree_grants_nothing_inside_a_session()
+  -- `allowed_path` only decides what a session may be granted when it is
+  -- created. A directory the configured tree covers but the session's own list
+  -- does not hold is refused.
+  local ws = self.root .. '/project'
+  add_session('s', ws, true)
+  storage.sessions['s'].allowed_paths = { ws }
+
+  session_paths.set_session_scope(nil)
+  lu.assertTrue(util.is_allowed_path(ws .. '/main.lua', 's'))
+  lu.assertFalse(util.is_allowed_path(self.root .. '/other.txt', 's'))
+  lu.assertFalse(util.is_allowed_path(ws:gsub('/project$', '/project2'), 's'))
+end
+
+function TestSessionPaths:test_session_list_is_exactly_its_own_directory()
+  -- The documented example: a session created in `<root>/foo/abc` carries
+  -- `{'<root>/foo/abc'}` and therefore reaches that subtree only.
+  local abc = self.root .. '/foo/abc'
+  vim.fn.mkdir(abc, 'p')
+  vim.fn.mkdir(self.root .. '/foo/other', 'p')
+  vim.fn.writefile({ 'mine' }, abc .. '/mine.txt')
+  vim.fn.writefile({ 'theirs' }, self.root .. '/foo/other/theirs.txt')
+
+  local id = require('chat.sessions').new_with_id('session-abc', abc)
+  lu.assertEquals({ abc }, storage.sessions[id].allowed_paths)
+
+  session_paths.set_session_scope(nil)
+  lu.assertTrue(util.is_allowed_path(abc .. '/mine.txt', id))
+  lu.assertFalse(util.is_allowed_path(self.root .. '/foo/other/theirs.txt', id))
+  lu.assertFalse(util.is_allowed_path(self.root .. '/foo', id))
+end
+
+function TestSessionPaths:test_empty_list_denies_everything()
+  -- A cwd outside the configured roots yields an empty list, and an empty list
+  -- is a real answer: the configured tree is not a fallback for the session.
+  local outside = vim.fs.normalize(self.test_dir .. 'outside')
+  add_session('o', outside, false)
+  storage.sessions['o'].allowed_paths = {}
+
+  session_paths.set_session_scope(nil)
+  lu.assertFalse(util.is_allowed_path(self.root .. '/file.txt', 'o'))
+  lu.assertFalse(util.is_allowed_path(outside .. '/file.txt', 'o'))
+end
+
+function TestSessionPaths:test_no_session_falls_back_to_the_configured_tree()
+  -- Only the absence of a session leaves the tree in charge (config
+  -- validation, startup, `add_allowed_path`).
+  local ws = self.root .. '/lark-a'
+  add_session('a', ws, true)
+
+  session_paths.set_session_scope(nil)
+  lu.assertTrue(util.is_allowed_path(self.root .. '/file.txt'))
+  lu.assertTrue(util.is_allowed_path(self.root .. '/file.txt', nil))
+  lu.assertTrue(util.is_allowed_path(self.root .. '/file.txt', 'no-such-session'))
+end
+
 function TestSessionPaths:test_recorded_roots_win_over_a_derived_answer()
   -- A stored snapshot is what the session keeps: even if the config tree grows
   -- later, a session does not silently inherit it.

@@ -66,7 +66,7 @@ Write, modify, or delete file content.
 {: .info }
 > - Line numbers are 1-indexed (first line is line 1)
 > - `line_start` and `line_to` are both inclusive (e.g., line_start=5 line_to=10 deletes lines 5-10, including both)
-> - Filepath must be within working directory (cwd) and allowed_path config
+> - Filepath must be within the working directory (cwd) and the session's allowed paths
 > - For insert: line_start can be #lines+1 to append at end
 > - For str_replace: `old_str` uses literal string matching (no regex/patterns), supports multi-line matching
 > - For str_replace: by default, `old_str` must match exactly once; use `replace_all=true` to replace all occurrences

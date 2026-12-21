@@ -40,4 +40,4 @@ Finds files in the current working directory that match a given pattern.
 > - Uses ripgrep (rg) for fast file finding with glob pattern support
 > - Smart case: lowercase patterns are case-insensitive, uppercase are case-sensitive
 > - Searches are limited to the current working directory
-> - File searching is restricted by the `allowed_path` configuration setting
+> - File searching is restricted to the session's allowed paths

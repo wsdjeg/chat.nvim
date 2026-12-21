@@ -982,7 +982,9 @@ function TestHTTPRoutes:test_set_upload_dir_outside_allowed()
 end
 
 function TestHTTPRoutes:test_set_upload_dir_outside_session_cwd()
-  -- inside allowed_path (repo cwd) but outside the session cwd
+  -- Inside the configured tree (the repo cwd) but outside the directory the
+  -- session may use. The session's own list is the authority now, so the
+  -- refusal comes from the allowed_path check rather than the later cwd check.
   local other = vim.fn.getcwd() .. '/.tmp_other_dir_' .. os.time()
   vim.fn.mkdir(other, 'p')
   sessions.change_cwd(self.sid, upload_root)
@@ -992,7 +994,7 @@ function TestHTTPRoutes:test_set_upload_dir_outside_session_cwd()
     vim.json.encode({ upload_dir = other })
   )
   lu.assertEquals(status, 400)
-  lu.assertStrContains(body, 'session cwd')
+  lu.assertStrContains(body, 'allowed_path')
   vim.fn.delete(other, 'rf')
 end
 

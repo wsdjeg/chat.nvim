@@ -33,5 +33,5 @@ Create a directory (including parent directories).
 > - Equivalent to `mkdir -p` — creates all intermediate directories as needed
 > - If the directory already exists, reports success without error
 > - If path exists as a file, returns error
-> - Path must be within working directory (cwd) and allowed_path config
+> - Path must be within the working directory (cwd) and the session's allowed paths
 

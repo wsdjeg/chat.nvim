@@ -25,7 +25,7 @@ function M.set_prompt(action, ctx)
   end
 
   -- Check if file is in allowed path
-  if not util.is_allowed_path(filepath) then
+  if not util.is_allowed_path(filepath, ctx.session) then
     return {
       error = string.format(
         'File path %s is not in allowed paths.',
@@ -71,7 +71,7 @@ Examples:
 - @set_prompt ~/.config/chat.nvim/default_prompt.md
 
 This tool reads the specified file and updates the current session's system prompt
-with its content. The file must be within the allowed_path configured in chat.nvim.]],
+with its content. The file must be within the session's allowed paths.]],
       parameters = {
         type = 'object',
         properties = {

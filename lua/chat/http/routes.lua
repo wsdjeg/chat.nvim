@@ -949,8 +949,8 @@ local function handle_set_upload_dir(client, path, body, content_length)
 
   local normalized = vim.fs.normalize(upload_dir)
 
-  -- 2. Must be within allowed_path
-  if not util.is_allowed_path(normalized) then
+  -- 2. Must be within the session's allowed paths
+  if not util.is_allowed_path(normalized, session_id) then
     response.send_json(client, 400, {
       error = 'upload_dir is not in allowed_path: ' .. normalized,
     })
@@ -1230,9 +1230,9 @@ local function handle_upload_file(client, path, headers, body, content_length)
   local session_data = all_sessions[session_id]
   local base_dir = upload_dir or session_data.cwd or vim.fn.getcwd()
 
-  -- Security: verify base_dir is within allowed_path
+  -- Security: verify base_dir is within the session's allowed paths
   local base_normalized = vim.fs.normalize(base_dir)
-  if not util.is_allowed_path(base_normalized) then
+  if not util.is_allowed_path(base_normalized, session_id) then
     response.send_json(client, 403, {
       error = 'Upload directory is not in allowed_path: ' .. base_normalized,
     })
@@ -1280,7 +1280,7 @@ local function handle_upload_file(client, path, headers, body, content_length)
   end
 
   -- Security: verify final path passes allowed_path checks (e.g. .git protection)
-  if not util.is_allowed_path(full_path) then
+  if not util.is_allowed_path(full_path, session_id) then
     response.send_json(client, 403, { error = 'Upload path is not allowed: ' .. full_path })
     return
   end

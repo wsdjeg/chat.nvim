@@ -8,6 +8,14 @@
 --- cache as `allowed_paths`, an array (empty when the session's cwd is outside
 --- the configured tree, which means the session may touch nothing).
 ---
+--- That stored list is the authority for tool calls: `util.is_allowed_path`
+--- answers from `session.allowed_paths` and consults the configured tree only
+--- when there is no session to answer for. So a session created in
+--- `/wsdjeg/abc` while the config allows `/wsdjeg/foo` carries an empty list
+--- and is refused every file tool, and a session created in `/wsdjeg/foo/abc`
+--- carries exactly `{'/wsdjeg/foo/abc'}` — its own directory, not the tree
+--- around it.
+---
 --- Narrowing is what keeps two chats apart. A private workspace
 --- (`<cwd_root>/lark-<chat_id>`, `<cwd_root>/telegram-<id>`, ...) belongs to
 --- exactly one session, and a session sitting in `<cwd_root>/lark-a` reaches
@@ -15,13 +23,9 @@
 --- snapshot lives in the cache file, so a session reopened next week keeps the
 --- jail it was created with; `/cwd` recomputes it for the new directory.
 ---
---- Two checks stay layered on top of the per-session roots:
----
----   * the configured tree (`util.is_allowed_path`), so a stale cache entry can
----     never grant more than the user's config allows today;
----   * the subtraction of workspaces another session declared private
----     (`cwd_private`), which still matters when one session's cwd is an
----     ancestor of a neighbour's workspace.
+--- On top of the per-session list, a workspace another session declared
+--- private (`cwd_private`) is subtracted, which still matters when one
+--- session's list holds an ancestor of a neighbour's workspace.
 ---
 --- Ownership is explicit, never guessed from the path shape:
 --- `sessions.new_with_id(id, cwd)` is the entry point integrations use to give
@@ -30,9 +34,11 @@
 --- itself as somebody's private workspace whenever exactly one session happens
 --- to sit there, locking the other sessions out of the whole tree.
 ---
---- The session a check runs for comes from `tools.call`, which sets the scope
---- around every dispatch. No tool has to thread the session through by hand,
---- and a new tool inherits the rule for free.
+--- The session a check runs for is passed explicitly by every tool
+--- (`util.is_allowed_path(path, ctx.session)`), and `tools.call` additionally
+--- sets the scope around every dispatch so a caller that addresses no session
+--- still gets the same answer for the walk helpers (`list_directory`,
+--- `session_exclude_globs`).
 
 local M = {}
 
@@ -153,11 +159,11 @@ end
 --- Allowed roots of a session, as stored in its cache file.
 ---
 --- A recorded value wins, so a session reopened later keeps the jail it was
---- created with. An **empty** one is treated as "not known yet" and derived
---- from the cwd against the tree as it stands now — that is what keeps a
---- workspace registered at runtime working: an integration directory that was
---- outside `allowed_path` when the session was created becomes a valid jail
---- once `util.add_allowed_path` has run.
+--- created with. An **empty** one is derived from the cwd against the tree as
+--- it stands now — that is what keeps a workspace registered at runtime
+--- working: an integration directory that was outside `allowed_path` when the
+--- session was created becomes a valid jail once `util.add_allowed_path` has
+--- run, and a cwd still outside the tree derives to nothing.
 ---
 --- `nil` means "no narrowing answer for this session", and there are two ways
 --- to get there: an unknown id, or a record that carries neither roots nor a
@@ -165,8 +171,9 @@ end
 --- needed). Narrowing such a record to the empty set would refuse every path
 --- for a session that was never given a place to work in.
 ---
---- An empty list is a real answer — that session worked in a directory the
---- config does not allow, so it may touch nothing.
+--- An empty list is therefore the "nothing recorded" state, not a stored
+--- verdict: a cwd the config does not allow derives to empty again, so such a
+--- session may still touch nothing.
 ---@param session string|nil Session id, defaults to the current scope
 ---@return string[]|nil
 function M.session_roots(session)
@@ -323,9 +330,13 @@ end
 --- lines, not just file names). Only a workspace strictly below the root needs
 --- a glob.
 ---@param dir string Search root (absolute path)
+---@param session string|nil Session to check for, defaults to the scope
 ---@return string[] patterns, sorted so the command line stays stable
-function M.session_exclude_globs(dir)
-  local active = scoped_session
+function M.session_exclude_globs(dir, session)
+  local active = session
+  if type(active) ~= 'string' or active == '' then
+    active = scoped_session
+  end
   if not active or type(dir) ~= 'string' or dir == '' then
     return {}
   end

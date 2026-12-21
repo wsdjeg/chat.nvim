@@ -35,6 +35,6 @@ Move or rename a file/directory.
 > - Works for both files and directories
 > - Rename is attempted first (same-device, instant)
 > - Falls back to copy + delete for cross-device moves
-> - Both source and destination must be within working directory (cwd) and allowed_path config
+> - Both source and destination must be within the working directory (cwd) and the session's allowed paths
 > - Unlike `copy_file`, the source is removed after a successful move
 

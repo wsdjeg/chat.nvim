@@ -12,7 +12,7 @@ local util = require('chat.util')
 ---@param ctx ChatToolContext
 function M.lsp_diagnostics(action, ctx)
   -- Security check for ctx.cwd
-  if not util.is_allowed_path(ctx.cwd) then
+  if not util.is_allowed_path(ctx.cwd, ctx.session) then
     return {
       error = string.format(
         'Access denied: cwd (%s) is outside allowed paths',
@@ -50,7 +50,7 @@ function M.lsp_diagnostics(action, ctx)
   end
 
   -- Security: check if path is allowed
-  if not util.is_allowed_path(resolved_path) then
+  if not util.is_allowed_path(resolved_path, ctx.session) then
     return {
       error = string.format(
         'Access denied: filepath (%s) is outside allowed paths',

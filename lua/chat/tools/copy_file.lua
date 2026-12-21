@@ -24,9 +24,10 @@ end
 ---@param path string
 ---@param cwd string
 ---@param label string for error messages
+---@param session string|nil Session the check runs for
 ---@return string? resolved_path
 ---@return string? error
-local function resolve_and_validate(path, cwd, label)
+local function resolve_and_validate(path, cwd, label, session)
   if
     not path
     or type(path) ~= 'string'
@@ -52,7 +53,7 @@ local function resolve_and_validate(path, cwd, label)
     )
   end
 
-  if not util.is_allowed_path(resolved) then
+  if not util.is_allowed_path(resolved, session) then
     return nil, string.format(
       'Security: %s is not in allowed_path.\n  path: %s',
       label, resolved
@@ -145,14 +146,14 @@ function M.copy_file(action, ctx)
     return { error = 'No working directory (cwd) specified in context.' }
   end
   local source, src_err = resolve_and_validate(
-    action.source, ctx.cwd, 'source'
+    action.source, ctx.cwd, 'source', ctx.session
   )
   if src_err then
     return { error = src_err }
   end
 
   local dest, dst_err = resolve_and_validate(
-    action.destination, ctx.cwd, 'destination'
+    action.destination, ctx.cwd, 'destination', ctx.session
   )
   if dst_err then
     return { error = dst_err }
@@ -240,7 +241,7 @@ Source is preserved (unlike move_file which removes source).
 
 SECURITY:
 - Both source and destination must be within working directory (cwd)
-- Both source and destination must be within allowed_path config
+- Both source and destination must be within the session's allowed paths
 
 BEHAVIOR:
 - Copies files and directories recursively

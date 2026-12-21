@@ -187,34 +187,16 @@ function M.is_git_path(path)
     or normalized:match('/%.git/') ~= nil
 end
 
---- Check if a path is within the allowed directories.
---- Ensures directory boundary to prevent path escape (e.g., /home/user/foo should not match /home/user/foobar)
---- Also blocks access to .git directories for security
+--- Is `path` inside the configured `allowed_path` tree?
 ---
---- Two layers apply, both of which must pass:
----
----   * the configured tree (`allowed_path`), the outer boundary the user
----     declared. A stale cache entry can therefore never grant more than the
----     config allows today.
----   * the roots the *session* owns. A session is created with one directory —
----     its own cwd, when that cwd sits inside a configured root — and stays
----     inside it (see chat.session_paths). Both the roots and the tree are
----     needed for a path to be usable.
----
---- On top of that, a workspace another session declared private is subtracted
---- from the tree: a session sitting in an ancestor directory would otherwise
---- reach a neighbour's `<cwd_root>/lark-<chat_id>` by the tree check alone.
---- That subtraction matters exactly for that ancestor case; the per-session
---- roots already refuse a sibling workspace.
----
---- The session a check runs for comes from the scope `tools.call` sets around
---- every dispatch; with no scope (config validation, startup) only the
---- configured tree applies.
+--- This is config membership, not a permission check: `allowed_path` decides
+--- which directories a session may be *granted* when it is created (see
+--- chat.session_paths), and `add_allowed_path` asks about it. Tools call
+--- `is_allowed_path` instead, which answers from the session's own list.
 ---@param path string The path to check (should be normalized absolute path)
 ---@return boolean
-function M.is_allowed_path(path)
-  -- Block all access to .git directories
-  if M.is_git_path(path) then
+function M.is_configured_path(path)
+  if type(path) ~= 'string' or path == '' then
     return false
   end
 
@@ -246,19 +228,58 @@ function M.is_allowed_path(path)
       or vim.startswith(normalized_path, normalized_allowed .. '/')
   end
 
-  if not allowed then
+  return allowed
+end
+
+--- Check if `path` may be used by `session`.
+--- Ensures directory boundary to prevent path escape (e.g., /home/user/foo
+--- should not match /home/user/foobar) and blocks access to .git directories.
+---
+--- The authority is the session's own `allowed_paths` list, not the config:
+--- the list is derived from `allowed_path` when the session is created and
+--- stored in its cache file (see chat.session_paths). A session created in a
+--- directory the config does not allow therefore carries an empty list and may
+--- touch nothing, and a session keeps the directories it was created with
+--- even if the config changes later.
+---
+--- On top of the list, a workspace another session declared private is
+--- subtracted: a session whose list holds an ancestor directory would
+--- otherwise reach a neighbour's `<cwd_root>/lark-<chat_id>` by the list
+--- check alone.
+---
+--- With no session at all (nil and no scope), or for a session record that
+--- carries neither a list nor a cwd, the configured tree is the only rule —
+--- that is what config validation, startup checks and `add_allowed_path` ask
+--- about.
+---@param path string The path to check (should be normalized absolute path)
+---@param session string|nil Session id, defaults to the scope tools.call set
+---@return boolean
+function M.is_allowed_path(path, session)
+  -- Block all access to .git directories
+  if M.is_git_path(path) then
     return false
   end
 
+  if type(path) ~= 'string' or path == '' then
+    return false
+  end
+
+  local normalized_path = vim.fs.normalize(path)
   local session_paths = require('chat.session_paths')
 
-  -- Inside the tree, but outside the directory this session owns.
-  if session_paths.is_outside_session_roots(normalized_path) then
+  local roots = session_paths.session_roots(session)
+  if roots == nil then
+    -- No session to answer for: the configured tree is the only rule.
+    return M.is_configured_path(normalized_path)
+  end
+
+  -- Outside the directories this session may use.
+  if session_paths.is_outside_session_roots(normalized_path, session) then
     return false
   end
 
-  -- Inside the tree, but another session's private workspace: not ours.
-  if session_paths.is_other_session_workspace(normalized_path) then
+  -- Inside its list, but another session's private workspace: not ours.
+  if session_paths.is_other_session_workspace(normalized_path, session) then
     return false
   end
 
@@ -273,11 +294,12 @@ end
 --- entry is normalised, de-duplicated, and skipped when an existing root
 --- already covers it.
 ---
---- Registering a directory into the shared tree does NOT make it reachable by
---- other sessions: a session is confined to its own cwd (see
---- chat.session_paths) and `is_allowed_path` subtracts workspaces owned by
---- exactly one other session, so the tree stays the outer boundary while
---- isolation stays per-session.
+--- Registering a directory into the tree grants nothing by itself: the tree
+--- only decides what a session may be given. A session's own list
+--- (`allowed_paths`) is the authority for tool calls, and the registering
+--- session still has to pass it — which is why an integration derives its
+--- session roots after this call (see chat.session_paths.session_roots).
+--- Other sessions never inherit the entry: their lists are their own.
 ---
 --- .git paths are refused: materialising that protection into config would
 --- otherwise let a workspace register a path the check always rejects.
@@ -294,7 +316,7 @@ function M.add_allowed_path(path)
   end
 
   -- Already covered by a configured root: nothing to add.
-  if M.is_allowed_path(normalized) then
+  if M.is_configured_path(normalized) then
     return true
   end
 

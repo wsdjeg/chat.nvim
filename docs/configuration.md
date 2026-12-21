@@ -496,8 +496,8 @@ allowed_path = {
 
 ### Session Workspace Isolation
 
-`allowed_path` is the outer boundary: the tree you declared tools may touch.
-A session does not get all of it, though. When a session is created its
+`allowed_path` is the outer boundary: the tree a session may be granted. A
+session does not get all of it, though. When a session is created its
 working directory is checked against that tree, and if it sits inside one of
 the configured roots — or is one of them — the session's own allowed
 directories are narrowed to exactly that one directory. The result is stored
@@ -514,20 +514,32 @@ in the session cache file as `allowed_paths`, an array:
 A session whose cwd is outside the configured tree gets an empty
 `allowed_paths` and may touch nothing.
 
-Both layers must pass for a path to be usable: the configured tree, and the
-session's own roots. A session sitting in `<cwd_root>/lark-a` therefore
-reaches that subtree only — neither its sibling `<cwd_root>/lark-b` nor the
-shared root above it. The narrowed snapshot lives in the cache file, so a
-session reopened next week keeps the directory it was created with.
+That list is what the file tools enforce: `read_file`, `write_file` and every
+other tool check the path against the session they run for
+(`is_allowed_path(path, ctx.session)`), not against the configured tree. A
+session sitting in `<cwd_root>/lark-a` therefore reaches that subtree only —
+neither its sibling `<cwd_root>/lark-b` nor the shared root above it — and a
+session created in `/wsdjeg/abc` while the config allows `/wsdjeg/foo` carries
+an empty list and may touch nothing.
+
+The configured tree still decides what a session may be *granted*: a recorded
+list wins over the tree, so widening `allowed_path` later does not widen a
+session that already has one. An empty list is re-derived from the session's
+cwd against the tree as it stands now, which is what keeps a workspace
+registered at runtime (an IM p2p directory) reachable after
+`add_allowed_path()`; a cwd outside the tree derives to nothing again. Only a
+session with no list and no cwd at all (config validation, startup) is answered
+from the tree alone. The snapshot lives in the cache file, so a session
+reopened next week keeps the directory it was created with.
 
 `/cwd` and `PUT /session/:id/cwd` move the jail with the directory: the roots
 are recomputed for the new path. A directory outside the tree clears them again.
 
 On top of that, the private workspace an IM integration creates for a direct
 message (`<cwd_root>/lark-<chat_id>`, `<cwd_root>/telegram-<chat_id>`,
-`<cwd_root>/discord-<channel_id>`) is subtracted from the tree for every other
-session, so a session whose cwd happens to be an ancestor of a neighbour's
-workspace still cannot address it. Recursive searches hide such workspaces too:
+`<cwd_root>/discord-<channel_id>`) is subtracted for every other session, so a
+session whose own list happens to be an ancestor of a neighbour's workspace
+still cannot address it. Recursive searches hide such workspaces too:
 `search_text`, `find_files` and `list_directory` do not descend into a
 neighbour's directory.
 
@@ -1142,7 +1154,7 @@ require('chat').setup({
 
 {: .info }
 
-> 1. **Path Security**: `allowed_path` restricts which file paths tools can access. Empty string disables all file access. Recommended to set to your current project directory for security.
+> 1. **Path Security**: `allowed_path` restricts which file paths tools can access. Empty string disables all file access. Recommended to set to your current project directory for security. Each session is narrowed to its own working directory and enforces that list (see [Session Workspace Isolation](#session-workspace-isolation)).
 > 2. **API Keys**: Only configure keys for providers you plan to use. Providers can be switched at runtime via the picker. Each key can be a single string or a list of strings; lists are rotated round-robin and failing keys are put on cooldown automatically (see [Multiple API Keys per Provider](#multiple-api-keys-per-provider-rotation)).
 > 3. **Memory System**: Enabled by default, automatically extracts facts and preferences from conversations. Can be disabled with `memory.enable = false`.
 > 4. **HTTP Server**: Configure `http.api_key` to enable the HTTP server. The server binds to localhost by default for security.

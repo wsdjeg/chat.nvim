@@ -14,7 +14,7 @@ local function is_git_available()
 end
 
 local function check_allowed_path(ctx)
-  return util.is_allowed_path(ctx.cwd)
+  return util.is_allowed_path(ctx.cwd, ctx.session)
 end
 
 ---@class ChatToolsGitRemoteAction

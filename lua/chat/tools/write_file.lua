@@ -264,8 +264,8 @@ function M.write_file(action, ctx)
     }
   end
 
-  -- Security check: filepath must be within allowed_path
-  if not util.is_allowed_path(filepath) then
+  -- Security check: filepath must be within the session's allowed paths
+  if not util.is_allowed_path(filepath, ctx.session) then
     return {
       error = string.format(
         'Security: filepath is not in allowed_path.\n  filepath: %s',
@@ -920,7 +920,7 @@ function M.scheme()
 
 SECURITY:
 - Filepath must be within working directory (cwd)
-- Filepath must be within allowed_path config
+- Filepath must be within the session's allowed paths
 
 ACTIONS:
 - create: Create new file (fails if exists)
@@ -981,7 +981,7 @@ EXAMPLES:
 NOTES:
 - Line numbers are 1-indexed (first line is line 1)
 - line_start and line_to are both inclusive (e.g., line_start=5 line_to=10 deletes lines 5-10, including both)
-- Requires allowed_path in chat.nvim config
+- Requires the path to be inside the session's allowed paths
 - For insert: line_start can be #lines+1 to append at end
 - The 'p' flag is used to automatically create parent directories if they don't exist
 - Use validate=true for code files to catch syntax errors

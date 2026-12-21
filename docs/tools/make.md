@@ -44,7 +44,7 @@ Returns make command output with exit code and status:
 
 {: .info }
 > - Requires make to be installed and available in PATH
-> - Directory must be within allowed_path configuration
+> - Directory must be within the session's allowed paths
 > - Common targets: build, test, clean, install, all
 > - Use args for make options like -j (jobs), -n (dry-run), VERBOSE=1
 

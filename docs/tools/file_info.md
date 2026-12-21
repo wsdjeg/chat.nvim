@@ -46,7 +46,7 @@ Returns the following metadata:
 
 {: .info }
 > - Lighter than `read_file` when you only need metadata, not content
-> - Path must be within working directory (cwd) and allowed_path config
+> - Path must be within the working directory (cwd) and the session's allowed paths
 > - Line count is only calculated for text files smaller than 1MB
 > - `Fileformat` is detected from the first line ending (omitted when the file has no line breaks);
 >   pass the detected value as `fileformat` to `write_file` to preserve line endings

@@ -39,7 +39,7 @@ function M.find_files(action, ctx)
   end
 
   -- Security check for ctx.cwd
-  if not util.is_allowed_path(ctx.cwd) then
+  if not util.is_allowed_path(ctx.cwd, ctx.session) then
     return {
       error = 'Cannot find files in non-allowed path.',
     }
@@ -56,7 +56,7 @@ function M.find_files(action, ctx)
     search_dir = util.resolve(action.directory, ctx.cwd)
 
     -- Security check: ensure search_dir is within allowed path
-    if not util.is_allowed_path(search_dir) then
+    if not util.is_allowed_path(search_dir, ctx.session) then
       return {
         error = 'Cannot search outside allowed path.',
       }
@@ -123,7 +123,7 @@ function M.find_files(action, ctx)
   -- *addressing* one, but a search rooted at a shared ancestor would still
   -- walk into it and return its files.
   for _, glob in ipairs(require('chat.session_paths').session_exclude_globs(
-    search_dir
+    search_dir, ctx.session
   )) do
     table.insert(cmd, '--glob')
     table.insert(cmd, glob)

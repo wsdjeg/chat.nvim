@@ -66,7 +66,7 @@ function M.officecli(action, ctx)
     }
   end
 
-  if not util.is_allowed_path(filepath) then
+  if not util.is_allowed_path(filepath, ctx.session) then
     return {
       error = 'not allowed path',
     }

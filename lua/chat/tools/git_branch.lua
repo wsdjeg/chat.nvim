@@ -24,7 +24,7 @@ end
 ---@param action ChatToolsGitBranchAction
 ---@param ctx ChatToolContext
 function M.git_branch(action, ctx)
-  if not util.is_allowed_path(ctx.cwd) then
+  if not util.is_allowed_path(ctx.cwd, ctx.session) then
     return {
       error = 'Cannot run git_branch in non-allowed path.',
     }

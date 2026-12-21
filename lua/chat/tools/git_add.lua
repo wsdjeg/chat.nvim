@@ -65,7 +65,7 @@ end
 ---@param action ChatToolsGitAddAction
 ---@param ctx ChatToolContext
 function M.git_add(action, ctx)
-  if not util.is_allowed_path(ctx.cwd) then
+  if not util.is_allowed_path(ctx.cwd, ctx.session) then
     return {
       error = 'Cannot run git_add in non-allowed path.',
     }

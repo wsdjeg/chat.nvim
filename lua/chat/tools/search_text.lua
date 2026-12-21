@@ -77,7 +77,7 @@ function M.search_text(action, ctx)
   end
 
   -- Security check: verify path is allowed
-  if not util.is_allowed_path(search_directory) then
+  if not util.is_allowed_path(search_directory, ctx.session) then
     return {
       error = string.format(
         'Cannot search in non-allowed path: %s',
@@ -140,7 +140,7 @@ function M.search_text(action, ctx)
   -- *addressing* one, but a search rooted at a shared ancestor would still
   -- walk into it and return its matching lines.
   for _, glob in ipairs(require('chat.session_paths').session_exclude_globs(
-    search_directory
+    search_directory, ctx.session
   )) do
     table.insert(cmd, '--glob')
     table.insert(cmd, glob)
@@ -329,6 +329,8 @@ require('chat').setup({
   allowed_path = 'path/to/your_project'
 })
 ```
+a session may only use the directories it was created with (its own cwd,
+when that sits inside the configured tree).
 
 IMPORTANT: 
 - file_types MUST be an array of strings. Example: ["*.py", "*.md"] - NOT a single string!

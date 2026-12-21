@@ -22,9 +22,10 @@ end
 --- Resolve and validate a path
 ---@param path string
 ---@param cwd string
+---@param session string|nil Session the check runs for
 ---@return string? resolved_path
 ---@return string? error
-local function resolve_and_validate(path, cwd)
+local function resolve_and_validate(path, cwd, session)
   if
     not path
     or type(path) ~= 'string'
@@ -50,7 +51,7 @@ local function resolve_and_validate(path, cwd)
     )
   end
 
-  if not util.is_allowed_path(resolved) then
+  if not util.is_allowed_path(resolved, session) then
     return nil, string.format(
       'Security: path is not in allowed_path.\n  path: %s',
       resolved
@@ -108,7 +109,7 @@ function M.delete_directory(action, ctx)
     return { error = 'No working directory (cwd) specified in context.' }
   end
 
-  local resolved, err = resolve_and_validate(action.path, ctx.cwd)
+  local resolved, err = resolve_and_validate(action.path, ctx.cwd, ctx.session)
   if err then
     return { error = err }
   end
@@ -191,7 +192,7 @@ Equivalent to `rm -rf`. Removes the directory and all its contents recursively.
 Cannot delete the working directory (cwd) itself for safety.
 
 SECURITY:
-- Path must be within working directory (cwd) and allowed_path config
+- Path must be within working directory (cwd) and the session's allowed paths
 - Refuses to delete the cwd itself
 
 BEHAVIOR:

@@ -39,5 +39,5 @@ PNG, JPG, JPEG, BMP, GIF, TIFF, TGA, WebP
 {: .info }
 > - Requires ffmpeg to be installed with libwebp encoder
 > - Install ffmpeg: [https://ffmpeg.org/download.html](https://ffmpeg.org/download.html)
-> - Input and output paths must be within working directory (cwd) and allowed_path config
+> - Input and output paths must be within the working directory (cwd) and the session's allowed paths
 

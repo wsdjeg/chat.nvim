@@ -35,6 +35,6 @@ Copy a file or directory (recursive).
 > - Works for both files and directories
 > - Directory copies are recursive
 > - Source is preserved (unlike `move_file` which removes source)
-> - Both source and destination must be within working directory (cwd) and allowed_path config
+> - Both source and destination must be within the working directory (cwd) and the session's allowed paths
 > - Prevents copying a directory into itself
 

@@ -48,5 +48,5 @@ Directories are shown first, sorted alphabetically within each group.
 > - Non-recursive by default (top-level entries only)
 > - Hidden files (starting with `.`) are hidden by default
 > - Results are capped at `max_results` (default 200) to prevent overflow
-> - Path must be within working directory (cwd) and allowed_path config
+> - Path must be within the working directory (cwd) and the session's allowed paths
 

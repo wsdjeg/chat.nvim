@@ -110,7 +110,9 @@ end
 --- (e.g. one directory per Lark p2p peer) instead of inheriting the Neovim
 --- working directory. Such a directory is marked `cwd_private`: it belongs to
 --- this session alone, so `is_allowed_path` refuses it for every other
---- session even though it sits inside the shared `allowed_path` tree.
+--- session even though the shared `allowed_path` tree covers it. The session's
+--- own `allowed_paths` list holds that directory alone (see
+--- chat.session_paths), and tool calls enforce that list rather than the tree.
 --- @param id string Session identifier (must be filesystem-safe)
 --- @param cwd? string Initial working directory (defaults to the Neovim cwd)
 --- @return string|nil id The session id on success

@@ -118,7 +118,7 @@ function M.fetch_web(action, ctx)
   if action.output then
     output_path = util.resolve(action.output, ctx.cwd)
 
-    if not util.is_allowed_path(output_path) then
+    if not util.is_allowed_path(output_path, ctx.session) then
       return {
         error = 'output file path is not allowed path',
       }

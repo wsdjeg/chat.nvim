@@ -22,7 +22,7 @@ end
 ---@param ctx ChatToolContext
 function M.git_diff(action, ctx)
   -- Security check for ctx.cwd
-  if not util.is_allowed_path(ctx.cwd) then
+  if not util.is_allowed_path(ctx.cwd, ctx.session) then
     return {
       error = 'Cannot run git_diff in non-allowed path.',
     }

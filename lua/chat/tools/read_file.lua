@@ -68,7 +68,7 @@ function M.read_file(action, ctx)
     }
   end
 
-  if util.is_allowed_path(filepath) then
+  if util.is_allowed_path(filepath, ctx.session) then
     local ok, content = pcall(vim.fn.readfile, filepath)
     if ok then
       -- Handle line range if specified
@@ -182,6 +182,8 @@ function M.scheme()
         allowed_path = 'path/to/your_project'
       })
       ```
+      a session may only use the directories it was created with (its own cwd,
+      when that sits inside the configured tree).
       ]],
       parameters = {
         type = 'object',

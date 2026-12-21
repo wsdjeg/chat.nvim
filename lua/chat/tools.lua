@@ -705,11 +705,11 @@ function M.normalize_arguments(name, arguments)
   return out
 end
 
---- Dispatch one tool call. `ctx.session` scopes the path checks: inside a
---- session, another session's private workspace is not part of allowed_path
---- even though the tree covers it (see chat.session_paths). Doing this here
---- means every tool - present and future - inherits the rule, instead of
---- each one threading the session id through by hand.
+--- Dispatch one tool call. Every tool passes `ctx.session` to
+--- `util.is_allowed_path()`, which answers from that session's own
+--- `allowed_paths` list. The scope set here is the second line of defence for
+--- the walk helpers (`session_exclude_globs`, `list_directory`) and for any
+--- caller that addresses no session explicitly (see chat.session_paths).
 ---@param func string Tool function name
 ---@param arguments table Decoded tool arguments
 ---@param ctx ChatToolContext

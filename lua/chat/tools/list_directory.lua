@@ -25,9 +25,10 @@ end
 --- Resolve and validate a path
 ---@param path string
 ---@param cwd string
+---@param session string|nil Session the check runs for
 ---@return string? resolved_path
 ---@return string? error
-local function resolve_and_validate(path, cwd)
+local function resolve_and_validate(path, cwd, session)
   if
     not path
     or type(path) ~= 'string'
@@ -53,7 +54,7 @@ local function resolve_and_validate(path, cwd)
     )
   end
 
-  if not util.is_allowed_path(resolved) then
+  if not util.is_allowed_path(resolved, session) then
     return nil, string.format(
       'Security: path is not in allowed_path.\n  path: %s',
       resolved
@@ -101,9 +102,16 @@ end
 ---@param recursive boolean
 ---@param show_hidden boolean
 ---@param max_results number
+---@param session string|nil Session the walk runs for
 ---@return table[] entries
 ---@return boolean truncated
-local function collect_entries(dir_path, recursive, show_hidden, max_results)
+local function collect_entries(
+  dir_path,
+  recursive,
+  show_hidden,
+  max_results,
+  session
+)
   local entries = {}
   local truncated = false
   -- Other sessions' private workspaces are not part of this listing: the
@@ -113,7 +121,7 @@ local function collect_entries(dir_path, recursive, show_hidden, max_results)
   -- non-recursive case: the table is only built when recursion happens.
   local session_paths = recursive and require('chat.session_paths') or nil
   local hidden_dirs = session_paths
-      and session_paths.exclusive_session_cwds()
+      and session_paths.exclusive_session_cwds(session)
     or {}
 
   local function is_hidden_workspace(path)
@@ -186,7 +194,7 @@ function M.list_directory(action, ctx)
     return { error = 'No working directory (cwd) specified in context.' }
   end
 
-  local resolved, err = resolve_and_validate(action.path, ctx.cwd)
+  local resolved, err = resolve_and_validate(action.path, ctx.cwd, ctx.session)
   if err then
     return { error = err }
   end
@@ -204,7 +212,7 @@ function M.list_directory(action, ctx)
   local max_results = action.max_results or 200
 
   local entries, truncated = collect_entries(
-    resolved, recursive, show_hidden, max_results
+    resolved, recursive, show_hidden, max_results, ctx.session
   )
 
   if #entries == 0 then
@@ -263,7 +271,7 @@ Displays entries with type indicator, size, and modification time.
 Directories are shown first, sorted alphabetically within each group.
 
 SECURITY:
-- Path must be within working directory (cwd) and allowed_path config
+- Path must be within working directory (cwd) and the session's allowed paths
 
 BEHAVIOR:
 - Non-recursive by default (top-level entries only)

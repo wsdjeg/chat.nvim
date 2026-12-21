@@ -59,9 +59,10 @@ end
 ---@param path string
 ---@param cwd string
 ---@param label string for error messages
+---@param session string|nil Session the check runs for
 ---@return string? resolved_path
 ---@return string? error
-local function resolve_and_validate(path, cwd, label)
+local function resolve_and_validate(path, cwd, label, session)
   if
     not path
     or type(path) ~= 'string'
@@ -87,7 +88,7 @@ local function resolve_and_validate(path, cwd, label)
     )
   end
 
-  if not util.is_allowed_path(resolved) then
+  if not util.is_allowed_path(resolved, session) then
     return nil, string.format(
       'Security: %s is not in allowed_path.\n  path: %s',
       label, resolved
@@ -106,7 +107,7 @@ function M.ffmpeg(action, ctx)
 
   -- Validate input
   local input_path, input_err =
-    resolve_and_validate(action.input, ctx.cwd, 'input')
+    resolve_and_validate(action.input, ctx.cwd, 'input', ctx.session)
   if input_err then
     return { error = input_err }
   end
@@ -131,7 +132,7 @@ function M.ffmpeg(action, ctx)
   local output_path
   if action.output and type(action.output) == 'string' and #action.output > 0 then
     local out, out_err =
-      resolve_and_validate(action.output, ctx.cwd, 'output')
+      resolve_and_validate(action.output, ctx.cwd, 'output', ctx.session)
     if out_err then
       return { error = out_err }
     end

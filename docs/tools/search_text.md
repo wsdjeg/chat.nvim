@@ -49,7 +49,7 @@ For more complex searches, you can provide a JSON object with multiple parameter
 
 > - Uses ripgrep (rg) for fast, powerful text searching
 > - Supports full regex syntax for complex pattern matching
-> - Search is restricted by the `allowed_path` configuration setting
+> - Search is restricted to the session's allowed paths
 > - Returns matching lines with file paths and line numbers
 > - Particularly useful for code analysis, debugging, and finding references
 
