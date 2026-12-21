@@ -24,6 +24,20 @@ local released = {}
 -- must not be duplicated.
 local streamed = {}
 
+--- Compose the session error text for an API error response, appending the
+--- auto-retry hint when one was claimed.
+--- @param code string Error type from the payload
+--- @param msg string Error message from the payload
+--- @param hint string|nil Auto-retry hint (see chat.sessions.retry)
+--- @return string
+local function api_error_text(code, msg, hint)
+  local text = string.format('Anthropic API Error (%s): %s', code, msg)
+  if hint then
+    text = text .. '\n' .. hint
+  end
+  return text
+end
+
 function M.on_stdout(id, data)
   -- Remember which buffer generation this chunk belongs to
   local generation = released[id] or 0
@@ -172,29 +186,38 @@ function M.on_stdout(id, data)
               local error_msg = chunk.error.message or 'Unknown error'
               local error_type = chunk.error.type or 'unknown'
               local session = sessions.get_progress_session(id)
+              local had_stream = streamed[id] ~= nil
+              local no_reason = sessions.get_progress_finish_reason(id) == nil
               -- Api-key errors (rate limit / quota / server) rotate the key
               -- and transparently re-send the request; a UI notice is
               -- shown once the rotated request starts (multi-token
               -- support).
-              local rotate = sessions.get_progress_finish_reason(id) == nil
+              local rotate = no_reason
                 and failover.should(
                   id,
                   session,
                   error_type,
                   error_msg,
-                  streamed[id] ~= nil
+                  had_stream
                 )
               -- mark() reads the job -> key binding for the notice, so it
               -- must run before report_error() consumes it
               if rotate then
                 failover.mark(id, session, error_type, error_msg)
               else
-                local message = {
-                  error = string.format(
-                    'Anthropic API Error (%s): %s',
+                -- Nowhere to rotate to: a plain rate limit still clears on
+                -- its own, so claim an auto-retry and say so in the error.
+                -- The retry itself is armed at the very end of on_exit.
+                local retry_hint = no_reason
+                  and require('chat.sessions.retry').claim_api_retry(
+                    id,
+                    session,
                     error_type,
-                    error_msg
-                  ),
+                    error_msg,
+                    had_stream
+                  )
+                local message = {
+                  error = api_error_text(error_type, error_msg, retry_hint),
                   created = os.time(),
                 }
                 sessions.append_message(session, message)
@@ -225,6 +248,7 @@ end
 
 function M.on_exit(id, code, signal)
   vim.schedule(function()
+    local retry = require('chat.sessions.retry')
     local session = sessions.get_progress_session(id)
     if not session then
       log.warn('on_exit: session not found for job ' .. id .. ', cleaning up')
@@ -234,6 +258,7 @@ function M.on_exit(id, code, signal)
       released[id] = (released[id] or 0) + 1
       streamed[id] = nil
       failover.clear(id)
+      retry.clear_api_retry(id)
       tokens.unbind(id)
       return
     end
@@ -241,6 +266,9 @@ function M.on_exit(id, code, signal)
     -- A rotation marked by the stream error handler must suppress the
     -- error message, connection retry and follow-up requests below
     local rotating = failover.is_pending(id)
+    -- Same for a rate-limit auto-retry claimed while decoding the error
+    -- payload: it is armed after cleanup, never raced into the dying job
+    local api_retrying = retry.has_api_retry(id)
     local had_stream = streamed[id] ~= nil
     streamed[id] = nil
 
@@ -256,17 +284,28 @@ function M.on_exit(id, code, signal)
         -- job -> key binding; should() reads it for the budget check
         -- and mark() for the UI notice
         local rotate = not rotating
+          and not api_retrying
           and failover.should(id, session, error_type, error_msg, had_stream)
         if rotate then
           failover.mark(id, session, error_type, error_msg)
           rotating = true
         end
-        local message = {
-          error = string.format(
-            'Anthropic API Error (%s): %s',
+        local retry_hint
+        if not rotating and not api_retrying then
+          local hint = retry.claim_api_retry(
+            id,
+            session,
             error_type,
-            error_msg
-          ),
+            error_msg,
+            had_stream
+          )
+          if hint then
+            api_retrying = true
+            retry_hint = hint
+          end
+        end
+        local message = {
+          error = api_error_text(error_type, error_msg, retry_hint),
           created = os.time(),
         }
         sessions.append_message(session, message)
@@ -303,7 +342,7 @@ function M.on_exit(id, code, signal)
         require('chat.windows').on_message(session, message)
         sessions.write_cache(session)
       end
-    elseif code == 0 and signal == 0 and not rotating then
+    elseif code == 0 and signal == 0 and not rotating and not api_retrying then
       -- Any other terminal reason: max_tokens, refusal, or a stream that
       -- ended without a stop_reason at all. The model already streamed a
       -- reply, so commit it to the history instead of dropping text the user
@@ -328,10 +367,12 @@ function M.on_exit(id, code, signal)
     end
 
     if signal == 2 then
-      -- User cancelled: drop any pending rotation, the turn belongs to
-      -- the user now
+      -- User cancelled: drop any pending rotation or retry, the turn
+      -- belongs to the user now
       failover.clear(id)
+      retry.clear_api_retry(id)
       rotating = false
+      api_retrying = false
       local message = {
         error = 'Request cancelled by user. Press r to retry.',
         created = os.time(),
@@ -341,10 +382,9 @@ function M.on_exit(id, code, signal)
       sessions.write_cache(session)
     elseif code ~= 0 then
       -- Connection-level failures keep the retry module unless a key
-      -- rotation is already pending
-      if not rotating then
+      -- rotation or a rate-limit retry is already pending
+      if not rotating and not api_retrying then
         -- Check if error is retryable (connection failure or timeout)
-        local retry = require('chat.sessions.retry')
         local retry_hint = retry.handle_exit_error(session, code)
 
         -- Always append error message (with retry hint if available)
@@ -366,7 +406,13 @@ function M.on_exit(id, code, signal)
     end
 
     -- Send tool results back to server (same as OpenAI protocol)
-    if not rotating and code == 0 and signal == 0 and reason ~= 'length' then
+    if
+      not rotating
+      and not api_retrying
+      and code == 0
+      and signal == 0
+      and reason ~= 'length'
+    then
       local session_messages = sessions.get_messages(session)
       if
         #session_messages == 0 or session_messages[#session_messages].error
@@ -402,6 +448,10 @@ function M.on_exit(id, code, signal)
     -- next api key
     if rotating then
       failover.consume(id, session)
+    end
+    -- Or the rate-limit retry claimed for this job
+    if api_retrying then
+      retry.consume_api_retry(id, session)
     end
   end)
 end
@@ -495,3 +545,4 @@ function M.convert_message(messages)
 end
 
 return M
+

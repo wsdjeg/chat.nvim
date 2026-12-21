@@ -106,6 +106,18 @@ local function retry_stub()
       return S.retry_hint
     end,
     reset_retry_count = function() end,
+    -- API rate-limit retry: default off, tests opt in via S
+    claim_api_retry = function()
+      return S.api_retry_hint
+    end,
+    has_api_retry = function()
+      return S.api_retrying == true
+    end,
+    clear_api_retry = function() end,
+    consume_api_retry = function()
+      S.api_retry_consumed = S.api_retry_consumed + 1
+      return S.api_retrying == true
+    end,
   }
 end
 
@@ -166,6 +178,10 @@ local function reset_state()
     continue_result = 99,
     continue_hint = nil,
     spinner_stopped = false,
+    -- API rate-limit auto-retry (see retry_stub): off unless a test opts in
+    api_retry_hint = nil,
+    api_retrying = false,
+    api_retry_consumed = 0,
   }
 end
 

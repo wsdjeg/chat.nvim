@@ -58,8 +58,22 @@ local windows_orig = {
 }
 local spinners_stop_orig = spinners.stop
 local continue_orig = continue_mod.continue
-local retry_orig = retry_mod.handle_exit_error
 local curl_orig = curl.get_error_message
+
+-- Every retry-module entry point the protocol handlers call must be stubbed:
+-- the real claim_api_retry() would arm a timer that fires after tearDown
+-- against the stubbed chat.sessions and crash the whole suite.
+local retry_methods = {
+  'handle_exit_error',
+  'claim_api_retry',
+  'has_api_retry',
+  'clear_api_retry',
+  'consume_api_retry',
+}
+local retry_orig = {}
+for _, m in ipairs(retry_methods) do
+  retry_orig[m] = retry_mod[m]
+end
 
 local M = TestProtocolAnthropicJobs
 
@@ -88,6 +102,10 @@ local function reset_mocks()
     marks = {},
     consumes = {},
     stop_calls = 0,
+    -- API rate-limit auto-retry (see retry_mod stubs): off unless opted in
+    api_retry_hint = nil,
+    api_retrying = false,
+    api_consumes = {},
   }
 
   sessions.get_progress_session = function()
@@ -171,6 +189,18 @@ local function reset_mocks()
   retry_mod.handle_exit_error = function()
     return captured.retry_hint
   end
+  -- API rate-limit retry: off by default, tests opt in through captured
+  retry_mod.claim_api_retry = function()
+    return captured.api_retry_hint
+  end
+  retry_mod.has_api_retry = function()
+    return captured.api_retrying == true
+  end
+  retry_mod.clear_api_retry = function() end
+  retry_mod.consume_api_retry = function(id, session)
+    table.insert(captured.api_consumes, { id = id, session = session })
+    return captured.api_retrying == true
+  end
   curl.get_error_message = function()
     return 'curl connection refused'
   end
@@ -183,11 +213,13 @@ local function restore_mocks()
   for m, orig in pairs(failover_orig) do
     failover[m] = orig
   end
+  for m, orig in pairs(retry_orig) do
+    retry_mod[m] = orig
+  end
   windows.on_message = windows_orig.on_message
   windows.current_session = windows_orig.current_session
   spinners.stop = spinners_stop_orig
   continue_mod.continue = continue_orig
-  retry_mod.handle_exit_error = retry_orig
   curl.get_error_message = curl_orig
 end
 

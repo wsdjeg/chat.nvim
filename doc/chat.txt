@@ -125,8 +125,8 @@ all within one unified environment, using a clean, floating window interface.
   configurable dimensions and borders
 - **Streaming Responses**: Real-time AI responses with cancellation support
   (`Ctrl-C`) and retry mechanism (`r`)
-- **Auto-Retry**: Automatic retry of LLM requests on connection errors and
-  timeouts with configurable retry count and delay
+- **Auto-Retry**: Automatic retry of LLM requests on connection errors,
+  timeouts and free API rate limits with configurable retry count and delay
 - **Visible Failures**: A request that cannot start (e.g. the provider has no
   `api_key`) appends its reason to the session as an error message and sends
   a `done` frame to SSE subscribers, so the chat window, `GET /messages` and
@@ -536,7 +536,7 @@ See |chat-skills-slash-commands| for the list of built-in skills.
  4.10 Auto-Retry Configuration                    *chat-auto-retry-configuration*
 
 chat.nvim automatically retries LLM requests that fail due to connection
-errors or timeouts.
+errors, timeouts, or a free API rate limit (429 "requests too frequent").
 >
     retry = {
       max_retries = 3,       -- Maximum retry attempts per request
@@ -545,12 +545,20 @@ errors or timeouts.
 <
 
 How it works:
-- When an LLM request fails with a retryable error (connection failure or
-  timeout), an error message with retry status is appended to the session
+- When an LLM request fails with a retryable error, an error message with
+  retry status is appended to the session (`Auto-retry 1/3 (2 remaining).`
+  for a connection failure, `Auto-retry 1/3 in 2s.` for a rate limit)
 - The system schedules a retry after the configured delay
 - Retry count is per-session and reset on each new user message
 - User can cancel a pending retry with `Ctrl-C`
-- HTTP errors (400, 429, 500, etc.) are **not** retried
+- Other HTTP errors (400, 401, 500, etc.) are **not** retried
+
+Rate-limit retries wait longer: the delay starts at `retry_delay` and
+doubles per attempt, capped at 60 seconds. Two cases never take this path -
+when output already streamed (re-sending would duplicate it) and when the
+error is quota exhaustion or a server error (5xx), which do not clear on
+their own; those rotate to the next api key when multiple keys are
+configured, otherwise the error is shown.
 
 Retryable curl exit codes: 6 (DNS), 7 (connect), 28 (timeout), 35 (SSL),
 52 (empty reply), 56 (receive failure), 92 (HTTP/2 stream error).
@@ -740,7 +748,7 @@ Configure instant messaging platform integrations:
         },
       },
 
-      -- Auto-retry on connection errors and timeouts
+      -- Auto-retry on connection errors, timeouts and rate limits
       retry = {
         max_retries = 3,
         retry_delay = 2000,
