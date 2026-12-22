@@ -87,7 +87,7 @@ nvim --headless -c "luafile server.lua"
 | `/skills` | GET | List all registered skills (slash commands) |
 | `/messages` | GET | Get messages for a session |
 | `/session/{id}/search` | GET | Search a session's messages (returns match count and indices) |
-| `/logs` | GET | Get runtime log lines (supports `level`, `name`, `tail` filters) |
+| `/logs` | GET | Get runtime log lines (supports `after`, `level`, `name`, `tail`) |
 | `/logs` | DELETE | Clear the runtime log |
 | `/usage-stats` | GET | Get per provider/model request & token statistics (supports `since`, `hours`, `days` windows) |
 | `/usage-stats` | DELETE | Clear all usage statistics |
@@ -543,6 +543,7 @@ Get the in-memory runtime log lines kept by [logger.nvim](https://github.com/wsd
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `after` | number | No | Line-number cursor: return only the lines after line N in the raw buffer — pass the `next` value of a previous answer to poll incrementally |
 | `level` | string | No | Severity filter: `error`, `warn`, `info` or `debug`. Keeps lines with severity >= requested (e.g., `warn` keeps warnings and errors) |
 | `name` | string | No | Substring filter on the logger name field (e.g., `chat.nvim`), useful when several plugins share the runtime log |
 | `tail` | number | No | Return only the last N lines (applied after other filters) |
@@ -555,7 +556,9 @@ Get the in-memory runtime log lines kept by [logger.nvim](https://github.com/wsd
     "[ 21:18:43:123 ] [ Info  ] [    chat.nvim ] http server started on 127.0.0.1:7777",
     "[ 21:19:02:004 ] [ Error ] [    chat.nvim ] request failed: connection refused"
   ],
-  "count": 2
+  "count": 2,
+  "total": 120,
+  "next": 120
 }
 ```
 
@@ -564,7 +567,22 @@ Get the in-memory runtime log lines kept by [logger.nvim](https://github.com/wsd
 | Field | Type | Description |
 |---|---|---|
 | `logs` | string[] | Log lines, each formatted as `[ HH:MM:SS:mmm ] [ Level ] [ name ] message` |
-| `count` | number | Number of returned lines |
+| `count` | number | Number of returned lines (after all filters) |
+| `total` | number | Total lines in the raw buffer right now |
+| `next` | number | Cursor for the next request — always the raw buffer end, unaffected by `level`, `name` or `tail` |
+| `reset` | boolean | Present only when `after` pointed past the end of the buffer (log cleared or truncated): the answer starts over from line 1 |
+
+**Incremental polling:**
+
+The cursor lives in raw buffer line numbers, never in timestamps or content hashes: log lines carry only `[ HH:MM:SS:mmm ]` with no date, and repeated messages make content matching ambiguous. Filters narrow what is returned but never move the cursor, so a client keeps advancing even when `level` or `name` drops the lines in between:
+
+```text
+next = 0
+loop:
+  GET /logs?after=<next>&level=warn   →   next = response.next
+```
+
+An empty answer with the same `next` means nothing new arrived. A `reset: true` answer means the cursor was invalidated (for example `DELETE /logs` ran); whatever it carries is the new backlog.
 
 **Response Status Codes:**
 
@@ -584,13 +602,16 @@ curl "http://127.0.0.1:7777/logs?level=warn" -H "X-API-Key: your-secret-key"
 
 # Last 50 lines of chat.nvim logs
 curl "http://127.0.0.1:7777/logs?name=chat.nvim&tail=50" -H "X-API-Key: your-secret-key"
+
+# Only the lines appended since the previous answer
+curl "http://127.0.0.1:7777/logs?after=120" -H "X-API-Key: your-secret-key"
 ```
 
 ---
 
 ### DELETE `/logs`
 
-Clear the in-memory runtime log (shared across all plugins using logger.nvim).
+Clear the in-memory runtime log (shared across all plugins using logger.nvim). Any cursor a polling client holds becomes invalid: its next `GET /logs?after=<next>` answers with `reset: true` and the full new buffer.
 
 **Response Status Codes:**
 

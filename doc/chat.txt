@@ -2575,7 +2575,10 @@ Notes on selected endpoints:
 - `/skills` - the registered slash skills (`name`, `description`, `builtin`), the
   same list `/help` prints
 - `/logs` - query `level`, `name` and `tail` narrow the answer; `DELETE /logs`
-  clears the runtime ring buffer
+  clears the runtime ring buffer. `after=N` is a line-number cursor: pass the
+  `next` value of a previous answer to get only the lines appended since. The
+  answer carries `total` and `next`, plus `reset` when the cursor fell behind
+  a cleared buffer
 - `/usage-stats` - query `since`, `hours` or `days` picks the window; the answer
   carries `window` and `stats[provider][model]`
 - `/trash` - a deleted session stays restorable until its trash file is purged;

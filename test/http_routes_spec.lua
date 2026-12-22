@@ -1626,6 +1626,191 @@ function TestHTTPRoutes:test_delete_logs_clears_runtime_log()
   lu.assertEquals(data.count, 0)
 end
 
+function TestHTTPRoutes:test_get_logs_reports_total_and_next()
+  stub_logger_base({
+    '[ 10:00:00:001 ] [ Info  ] [    chat.nvim ] line 1',
+    '[ 10:00:01:002 ] [ Info  ] [    chat.nvim ] line 2',
+    '[ 10:00:02:003 ] [ Info  ] [    chat.nvim ] line 3',
+  })
+  local _, status, body = req('GET', '/logs')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.total, 3)
+  -- Cursor always sits at the raw buffer end, filtered or not.
+  lu.assertEquals(data.next, 3)
+  lu.assertNil(data.reset)
+end
+
+function TestHTTPRoutes:test_get_logs_total_ignores_filters()
+  stub_logger_base({
+    '[ 10:00:00:001 ] [ Info  ] [    chat.nvim ] info 1',
+    '[ 10:00:01:002 ] [ Error ] [    chat.nvim ] error 1',
+    '[ 10:00:02:003 ] [ Debug ] [ other.plugin ] foreign debug',
+  })
+  local _, status, body = req('GET', '/logs?level=error&tail=1')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.count, 1)
+  lu.assertEquals(data.total, 3)
+  lu.assertEquals(data.next, 3)
+end
+
+function TestHTTPRoutes:test_get_logs_after_returns_only_newer_lines()
+  stub_logger_base({
+    '[ 10:00:00:001 ] [ Info  ] [    chat.nvim ] line 1',
+    '[ 10:00:01:002 ] [ Info  ] [    chat.nvim ] line 2',
+    '[ 10:00:02:003 ] [ Info  ] [    chat.nvim ] line 3',
+  })
+  local _, status, body = req('GET', '/logs?after=2')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.count, 1)
+  lu.assertStrContains(data.logs[1], 'line 3')
+  lu.assertEquals(data.total, 3)
+  lu.assertEquals(data.next, 3)
+  lu.assertNil(data.reset)
+end
+
+function TestHTTPRoutes:test_get_logs_after_zero_returns_every_line()
+  stub_logger_base({
+    '[ 10:00:00:001 ] [ Info  ] [    chat.nvim ] line 1',
+    '[ 10:00:01:002 ] [ Info  ] [    chat.nvim ] line 2',
+  })
+  local _, status, body = req('GET', '/logs?after=0')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.count, 2)
+  lu.assertEquals(data.next, 2)
+  lu.assertNil(data.reset)
+end
+
+function TestHTTPRoutes:test_get_logs_after_at_end_returns_nothing()
+  stub_logger_base({
+    '[ 10:00:00:001 ] [ Info  ] [    chat.nvim ] line 1',
+    '[ 10:00:01:002 ] [ Info  ] [    chat.nvim ] line 2',
+    '[ 10:00:02:003 ] [ Info  ] [    chat.nvim ] line 3',
+  })
+  local _, status, body = req('GET', '/logs?after=3')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.count, 0)
+  lu.assertEquals(data.logs, {})
+  lu.assertEquals(data.total, 3)
+  lu.assertEquals(data.next, 3)
+  -- Cursor is still valid: the buffer was not cleared.
+  lu.assertNil(data.reset)
+end
+
+function TestHTTPRoutes:test_get_logs_after_past_end_starts_over_with_reset()
+  stub_logger_base({
+    '[ 10:00:00:001 ] [ Info  ] [    chat.nvim ] line 1',
+    '[ 10:00:01:002 ] [ Info  ] [    chat.nvim ] line 2',
+    '[ 10:00:02:003 ] [ Info  ] [    chat.nvim ] line 3',
+  })
+  -- Buffer holds fewer lines than the cursor: cleared or truncated under it.
+  local _, status, body = req('GET', '/logs?after=99')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.count, 3)
+  lu.assertTrue(data.reset)
+  lu.assertEquals(data.total, 3)
+  lu.assertEquals(data.next, 3)
+end
+
+function TestHTTPRoutes:test_get_logs_after_reset_after_clear()
+  local lines = stub_logger_base({
+    '[ 10:00:00:001 ] [ Info  ] [    chat.nvim ] line 1',
+    '[ 10:00:01:002 ] [ Info  ] [    chat.nvim ] line 2',
+  })
+  local _, _, body = req('GET', '/logs')
+  local cursor = vim.json.decode(body).next
+  lu.assertEquals(cursor, 2)
+
+  req('DELETE', '/logs')
+  lines[1] = '[ 10:00:05:005 ] [ Warn  ] [    chat.nvim ] fresh line'
+
+  local _, status, body2 = req('GET', '/logs?after=' .. cursor)
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body2)
+  lu.assertTrue(data.reset)
+  lu.assertEquals(data.count, 1)
+  lu.assertStrContains(data.logs[1], 'fresh line')
+  lu.assertEquals(data.next, 1)
+end
+
+function TestHTTPRoutes:test_get_logs_after_with_level_filter()
+  stub_logger_base({
+    '[ 10:00:00:001 ] [ Info  ] [    chat.nvim ] info 1',
+    '[ 10:00:01:002 ] [ Error ] [    chat.nvim ] error 1',
+    '[ 10:00:02:003 ] [ Info  ] [    chat.nvim ] info 2',
+    '[ 10:00:03:004 ] [ Error ] [    chat.nvim ] error 2',
+  })
+  -- Window is lines 3..4; the severity filter drops info 2 inside it.
+  local _, status, body = req('GET', '/logs?after=2&level=error')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.count, 1)
+  lu.assertStrContains(data.logs[1], 'error 2')
+  -- Cursor still advances past the raw lines the filter dropped.
+  lu.assertEquals(data.total, 4)
+  lu.assertEquals(data.next, 4)
+end
+
+function TestHTTPRoutes:test_get_logs_after_with_name_filter()
+  stub_logger_base({
+    '[ 10:00:00:001 ] [ Info  ] [    chat.nvim ] line 1',
+    '[ 10:00:01:002 ] [ Info  ] [ other.plugin ] foreign line',
+    '[ 10:00:02:003 ] [ Info  ] [    chat.nvim ] line 3',
+  })
+  local _, status, body = req('GET', '/logs?after=1&name=chat.nvim')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.count, 1)
+  lu.assertStrContains(data.logs[1], 'line 3')
+  lu.assertEquals(data.next, 3)
+end
+
+function TestHTTPRoutes:test_get_logs_after_with_tail()
+  stub_logger_base({
+    '[ 10:00:00:001 ] [ Info  ] [    chat.nvim ] line 1',
+    '[ 10:00:01:002 ] [ Info  ] [    chat.nvim ] line 2',
+    '[ 10:00:02:003 ] [ Info  ] [    chat.nvim ] line 3',
+    '[ 10:00:03:004 ] [ Info  ] [    chat.nvim ] line 4',
+  })
+  -- Window is lines 3..4, tail=1 keeps only line 4.
+  local _, status, body = req('GET', '/logs?after=2&tail=1')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.count, 1)
+  lu.assertStrContains(data.logs[1], 'line 4')
+  lu.assertEquals(data.next, 4)
+end
+
+function TestHTTPRoutes:test_get_logs_polling_loop_is_incremental()
+  local lines = stub_logger_base({
+    '[ 10:00:00:001 ] [ Info  ] [    chat.nvim ] line 1',
+  })
+  local _, _, body = req('GET', '/logs')
+  local cursor = vim.json.decode(body).next
+  lu.assertEquals(cursor, 1)
+
+  -- Nothing new yet: empty answer, cursor unchanged.
+  local _, _, body2 = req('GET', '/logs?after=' .. cursor)
+  local data2 = vim.json.decode(body2)
+  lu.assertEquals(data2.count, 0)
+  lu.assertEquals(data2.next, 1)
+
+  -- Two new lines arrive: only those two come back.
+  lines[2] = '[ 10:00:01:002 ] [ Info  ] [    chat.nvim ] line 2'
+  lines[3] = '[ 10:00:02:003 ] [ Info  ] [    chat.nvim ] line 3'
+  local _, _, body3 = req('GET', '/logs?after=' .. data2.next)
+  local data3 = vim.json.decode(body3)
+  lu.assertEquals(data3.count, 2)
+  lu.assertStrContains(data3.logs[1], 'line 2')
+  lu.assertStrContains(data3.logs[2], 'line 3')
+  lu.assertEquals(data3.next, 3)
+end
+
 -- ─── /usage-stats routes ────────────────────────────────
 
 --- Seed usage_stats.json directly with a record for one provider/model.

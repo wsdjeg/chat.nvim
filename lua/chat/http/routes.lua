@@ -277,18 +277,56 @@ local function handle_list_skills(client)
   response.send_json(client, 200, result)
 end
 
+--- Split the runtime log into lines, memoized on the raw buffer content so a
+--- polling client that hits an unchanged buffer skips re-parsing it.
+local log_lines_cache = { raw = nil, lines = {} }
+
+local function read_log_lines()
+  local raw = log.view_all() or ''
+  if log_lines_cache.raw ~= raw then
+    local lines = {}
+    if raw ~= '' then
+      for line in raw:gmatch('[^\n]+') do
+        lines[#lines + 1] = line
+      end
+    end
+    log_lines_cache.raw = raw
+    log_lines_cache.lines = lines
+  end
+  return log_lines_cache.lines
+end
+
 --- GET /logs: return runtime log lines
---- Query: ?level=error|warn|info|debug (severity filter),
+--- Query: ?after=N (line-number cursor: only lines after N),
+---        ?level=error|warn|info|debug (severity filter),
 ---        ?name=substr (filter by logger name substring),
 ---        ?tail=N (return only the last N lines)
+---
+--- `after` is a cursor in raw buffer line numbers: the `next` value of a
+--- previous answer. Filters narrow what is returned but never move the cursor,
+--- so a client polling `after=<next>` keeps advancing even when `level` or
+--- `name` drops the lines in between. An `after` past the end of the buffer
+--- means the log was cleared or truncated: the answer starts over and carries
+--- `reset = true`.
 local function handle_get_logs(client, path)
   local query = path:match('^/logs%?(.*)$')
 
-  local lines = {}
-  local all = log.view_all()
-  if all and all ~= '' then
-    for line in all:gmatch('[^\n]+') do
-      lines[#lines + 1] = line
+  local lines = read_log_lines()
+  local total = #lines
+  local reset = false
+
+  -- ?after=N : keep only the lines past the cursor
+  local after = query and tonumber(query:match('after=(%d+)'))
+  if after then
+    if after > total then
+      -- Buffer cleared or truncated under the cursor: start over.
+      reset = true
+      after = 0
+    end
+    if after >= total then
+      lines = {}
+    elseif after > 0 then
+      lines = vim.list_slice(lines, after + 1)
     end
   end
 
@@ -338,7 +376,16 @@ local function handle_get_logs(client, path)
     end
   end
 
-  response.send_json(client, 200, { logs = lines, count = #lines })
+  local answer = {
+    logs = lines,
+    count = #lines,
+    total = total,
+    next = total,
+  }
+  if reset then
+    answer.reset = true
+  end
+  response.send_json(client, 200, answer)
 end
 
 --- DELETE /logs: clear the runtime log

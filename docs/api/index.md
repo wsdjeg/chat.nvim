@@ -42,7 +42,7 @@ chat.nvim offers HTTP API for external applications to interact with your chat s
 | `/skills` | GET | List registered slash commands |
 | `/messages` | GET | Get messages for a session |
 | `/session/{id}/search` | GET | Search a session's messages |
-| `/logs` | GET | Get runtime log lines |
+| `/logs` | GET | Get runtime log lines (supports `after`, `level`, `name`, `tail`) |
 | `/logs` | DELETE | Clear the runtime log |
 | `/usage-stats` | GET | Get request & token statistics |
 | `/usage-stats` | DELETE | Clear usage statistics |
