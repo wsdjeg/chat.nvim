@@ -484,7 +484,7 @@ function M.scheme()
     ['function'] = {
       name = 'plan',
       description = [[
-Plan mode for creating, managing, and reviewing task plans.
+Track multi-step tasks with plans: create steps, work them one at a time (next/done), review when done.
 
 Actions:
 - create: Create new plan with title and optional steps

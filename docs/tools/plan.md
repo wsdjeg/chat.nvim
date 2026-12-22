@@ -7,7 +7,7 @@ nav_order: 13
 
 # plan
 
-Plan mode for creating, managing, and reviewing task plans with step-by-step tracking.
+Track multi-step tasks with plans: create steps, work them one at a time (`next`/`done`), review when done.
 
 ## Usage
 

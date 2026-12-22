@@ -117,7 +117,7 @@ Here is a list of 49 built-in tools:
 | [git_status](./git_status.md)                | Show the working tree status                                       |
 | [git_tag](./git_tag.md)                      | Manage git tags                                                    |
 | [get_history](./get_history.md)              | Get conversation history messages (with search)                   |
-| [plan](./plan.md)                            | Plan mode for task management                                      |
+| [plan](./plan.md)                            | Multi-step task plans: create steps, run them one by one, review  |
 | [user_profile](./user_profile.md)            | Manage user profiles (人物画像) for personalized assistance        |
 | [schedule_task](./schedule_task.md)          | Schedule tasks to be executed at a future time (with skip_if_busy)|
 | [send_email](./send_email.md)                | Send an email via the system `mail` command                        |
