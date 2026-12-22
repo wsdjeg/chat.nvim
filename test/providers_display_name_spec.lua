@@ -1,30 +1,63 @@
 -- Coverage for the `display_name` field of the built-in providers.
 --
--- Every provider module in `lua/chat/providers/` declares a readable name, so
--- the prompt window title, the picker row, the `GET /providers` listing and
--- the `/status` reply never fall back to the module name. The module name
--- stays the key in sessions, `api_key`, key rotation, quota snapshots and the
--- `/provider <name>` argument (see chat.providers.display_name).
+-- Every provider module in this repository's `lua/chat/providers/` declares a
+-- readable name, so the prompt window title, the picker row, the
+-- `GET /providers` listing and the `/status` reply never fall back to the
+-- module name. The module name stays the key in sessions, `api_key`, key
+-- rotation, quota snapshots and the `/provider <name>` argument (see
+-- chat.providers.display_name).
 --
 -- `docs/providers.md` is checked too: its `### N. <name>` headings are what a
 -- reader sees in the table of contents, so a heading that disagrees with the
 -- field the UI prints is the same drift, one layer up.
+--
+-- The provider list comes from this checkout, not from
+-- `chat.providers.list()`: that one walks the runtime path, so a second copy
+-- of chat.nvim installed in a user's plugin directory (or a private provider
+-- dropped into `~/.config/nvim/lua/chat/providers/`) would be counted as a
+-- built-in and compared against a docs file it has no section in. The spec
+-- exists to keep *this* repository's providers and *this* repository's docs in
+-- step, so both sides are resolved from the repository root.
 local lu = require('luaunit')
 
 TestProviderDisplayNames = {}
 
---- Every provider module found on the runtime path, loaded or not.
+--- Repository root, derived from this file's own location.
+---
+--- `make test` runs from the repository root, but the specs also get run
+--- directly; anchoring on the file keeps the directory listing and the docs
+--- read independent of the working directory.
+--- @return string
+local function repo_root()
+  local src = debug.getinfo(1, 'S').source
+  if src:sub(1, 1) == '@' then
+    src = src:sub(2)
+  end
+  -- <root>/test/providers_display_name_spec.lua -> <root>
+  return vim.fs.dirname(vim.fs.dirname(vim.fn.fnamemodify(src, ':p')))
+end
+
+--- Every provider module shipped in this repository, loaded or not.
+---
+--- Enumerating the directory instead of the runtime path is the point: only
+--- files that live in this checkout are built-in providers.
 --- @return table[] { name = string, module = table|nil }
 local function built_in_providers()
-  local provider_list = require('chat.providers')
+  local dir = repo_root() .. '/lua/chat/providers'
   local entries = {}
-  for _, name in ipairs(provider_list.list()) do
-    local ok, module = pcall(require, 'chat.providers.' .. name)
-    table.insert(entries, {
-      name = name,
-      module = ok and type(module) == 'table' and module or nil,
-    })
+  for _, file in ipairs(vim.fn.glob(dir .. '/*.lua', true, true)) do
+    local name = vim.fn.fnamemodify(file, ':t:r')
+    if name ~= '' then
+      local ok, module = pcall(require, 'chat.providers.' .. name)
+      table.insert(entries, {
+        name = name,
+        module = ok and type(module) == 'table' and module or nil,
+      })
+    end
   end
+  table.sort(entries, function(a, b)
+    return a.name < b.name
+  end)
   return entries
 end
 
@@ -33,12 +66,12 @@ end
 ---
 --- The heading carries the display name, the `provider = '<module>'` line
 --- inside the section carries the module name, so the pairing has to come from
---- the document itself: the sections are not in `provider_list.list()` order.
+--- the document itself: the sections are not in alphabetical order.
 ---
 --- @return table[]|nil { number = integer, title = string, name = string } —
 ---   nil when the docs are not present (a packaged install ships no docs/)
 local function documented_providers()
-  local path = 'docs/providers.md'
+  local path = repo_root() .. '/docs/providers.md'
   if vim.fn.filereadable(path) == 0 then
     return nil
   end
@@ -67,7 +100,7 @@ end
 
 function TestProviderDisplayNames:test_every_built_in_provider_declares_a_display_name()
   local entries = built_in_providers()
-  lu.assertTrue(#entries > 0, 'no provider modules found on the runtime path')
+  lu.assertTrue(#entries > 0, 'no provider modules found in lua/chat/providers')
   for _, entry in ipairs(entries) do
     lu.assertNotNil(entry.module, entry.name .. ' should load')
     local shown = entry.module.display_name
