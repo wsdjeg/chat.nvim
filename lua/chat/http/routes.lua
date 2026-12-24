@@ -1239,6 +1239,16 @@ local function image_error_status(code)
   return 400
 end
 
+--- Map an upload/file path failure code onto an HTTP status.
+--- @param code string|nil Failure code from chat.protocol.images.resolve_upload_path
+--- @return integer status
+local function upload_path_status(code)
+  if code == 'invalid' then
+    return 400
+  end
+  return 403
+end
+
 --- POST /: push message to session (existing behavior)
 ---
 --- `images` is an optional array of references (`{ "path": "shots/err.png" }`
@@ -1342,6 +1352,37 @@ local function handle_push_message(client, body, content_length)
   response.send_response(client, 204)
 end
 
+--- Resolve a request's `?path=` (or `X-Filename` header) through the shared
+--- upload-area gate. Sends the failure response itself and returns nil.
+--- @param client table uv tcp handle
+--- @param session_id string
+--- @param query string|nil Raw query string after the endpoint name
+--- @param headers table Lowercased request headers
+--- @return string|nil full_path Normalized absolute path, or nil on rejection
+--- @return string|nil rel The relative path as supplied by the caller
+local function resolve_request_file(client, session_id, query, headers)
+  local image_mod = require('chat.protocol.images')
+
+  local file_path = nil
+  if query then
+    file_path = query:match('path=([^&]+)')
+    if file_path then
+      file_path = url_decode(file_path)
+    end
+  end
+  -- Fallback to X-Filename header (upload only; reading takes ?path=)
+  if not file_path or file_path == '' then
+    file_path = headers and headers['x-filename'] or nil
+  end
+
+  local full_path, err, code = image_mod.resolve_upload_path(session_id, file_path)
+  if not full_path then
+    response.send_json(client, upload_path_status(code), { error = err })
+    return nil, nil
+  end
+  return full_path, file_path
+end
+
 --- POST /session/:id/upload: upload file to session upload_dir (or cwd as fallback)
 --- Query: ?path=relative/path/to/file.png
 --- Or use X-Filename header for the file path
@@ -1363,64 +1404,8 @@ local function handle_upload_file(client, path, headers, body, content_length)
     return
   end
 
-  -- Get the upload directory: use upload_dir if set, otherwise cwd
-  local upload_dir = sessions.get_upload_dir(session_id)
-  local all_sessions = sessions.get()
-  local session_data = all_sessions[session_id]
-  local base_dir = upload_dir or session_data.cwd or vim.fn.getcwd()
-
-  -- Security: verify base_dir is within the session's allowed paths
-  local base_normalized = vim.fs.normalize(base_dir)
-  if not util.is_allowed_path(base_normalized, session_id) then
-    response.send_json(client, 403, {
-      error = 'Upload directory is not in allowed_path: ' .. base_normalized,
-    })
-    return
-  end
-
-  -- Parse file path from query param or X-Filename header
-  local file_path = nil
-  if query then
-    file_path = query:match('path=([^&]+)')
-    if file_path then
-      file_path = url_decode(file_path)
-    end
-  end
-
-  -- Fallback to X-Filename header
-  if not file_path or file_path == '' then
-    file_path = headers['x-filename']
-  end
-
-  if not file_path or file_path == '' then
-    response.send_json(client, 400, { error = 'Missing file path (use ?path= or X-Filename header)' })
-    return
-  end
-
-  -- Security: reject path traversal
-  if file_path:find('%.%.') then
-    response.send_json(client, 403, { error = 'Path traversal not allowed' })
-    return
-  end
-
-  -- Reject absolute paths (Unix / or Windows C:\)
-  if file_path:match('^/') or file_path:match('^%a:[/\\]') then
-    response.send_json(client, 403, { error = 'Absolute paths not allowed' })
-    return
-  end
-
-  -- Build full path and verify it's within base_dir
-  local full_path = vim.fs.normalize(base_normalized .. '/' .. file_path)
-
-  -- Verify the full path starts with base_dir (prevents symlink/traversal escape)
-  if full_path:sub(1, #base_normalized) ~= base_normalized then
-    response.send_json(client, 403, { error = 'Path must be within session upload directory' })
-    return
-  end
-
-  -- Security: verify final path passes allowed_path checks (e.g. .git protection)
-  if not util.is_allowed_path(full_path, session_id) then
-    response.send_json(client, 403, { error = 'Upload path is not allowed: ' .. full_path })
+  local full_path, file_path = resolve_request_file(client, session_id, query, headers)
+  if not full_path then
     return
   end
 
@@ -1443,6 +1428,84 @@ local function handle_upload_file(client, path, headers, body, content_length)
     full_path = full_path,
     size = #file_data,
   })
+end
+
+--- GET /session/:id/file?path=relative/path.png: read back an uploaded file.
+---
+--- The counterpart of `POST /session/:id/upload`: same directory, same path
+--- gate (`images.resolve_upload_path`), same `image.max_bytes` ceiling. A
+--- client that rendered `message.images` from `GET /messages` can fetch the
+--- bytes here instead of the reference only.
+---
+--- Extra headers: `ETag: "<mtime>-<size>"` and `Last-Modified: <mtime>`, so a
+--- client caches by ETag and notices a replaced file (new mtime/size). No
+--- `Cache-Control`: the response is authenticated private content, the
+--- client's own cache policy decides how long to keep it.
+local function handle_get_file(client, path)
+  local session_id, query = path:match('^/session/([^/]+)/file%?(.*)$')
+  if not session_id then
+    session_id = path:match('^/session/([^/]+)/file$')
+    query = nil
+  end
+  if not session_id then
+    response.send_response(client, 400)
+    return
+  end
+
+  session_id = url_decode(session_id)
+
+  if not ensure_session_exists(client, session_id) then
+    return
+  end
+
+  local full_path, _ = resolve_request_file(client, session_id, query, nil)
+  if not full_path then
+    return
+  end
+
+  local image_mod = require('chat.protocol.images')
+  local max_bytes = image_mod.max_bytes()
+  local uv_loop = vim.uv or vim.loop
+  local stat = uv_loop.fs_stat(full_path)
+  if not stat or stat.type ~= 'file' then
+    response.send_json(client, 404, { error = 'File not found: ' .. full_path })
+    return
+  end
+  if stat.size > max_bytes then
+    response.send_json(client, 413, {
+      error = string.format(
+        'File too large: %d bytes (limit %d)',
+        stat.size,
+        max_bytes
+      ),
+    })
+    return
+  end
+
+  local fd, open_err = io.open(full_path, 'rb')
+  if not fd then
+    response.send_json(client, 500, {
+      error = 'Failed to read file: ' .. (open_err or 'unknown'),
+    })
+    return
+  end
+  local data = fd:read('*a')
+  fd:close()
+  if not data then
+    response.send_json(client, 500, { error = 'Failed to read file' })
+    return
+  end
+
+  -- Extension decides Content-Type; unknown extensions fall back to
+  -- application/octet-stream so a non-image upload still round-trips.
+  local content_type = image_mod.media_type(full_path)
+    or 'application/octet-stream'
+  local mtime = stat.mtime and stat.mtime.sec or 0
+  local headers = {
+    { 'ETag', string.format('"%d-%d"', mtime, stat.size) },
+    { 'Last-Modified', os.date('!%a, %d %b %Y %H:%M:%S GMT', mtime) },
+  }
+  response.send_raw(client, 200, content_type, data, headers)
 end
 
 --------------------------------------------------
@@ -1931,6 +1994,14 @@ function M.handle_request(client, method, path, headers, body, content_length)
     handle_search(client, path)
   elseif method == 'POST' and path:match('^/session/[^/]+/upload') then
     handle_upload_file(client, path, headers, body, content_length)
+  elseif
+    method == 'GET'
+    and (
+      path:match('^/session/[^/]+/file$') ~= nil
+      or path:match('^/session/[^/]+/file%?') ~= nil
+    )
+  then
+    handle_get_file(client, path)
   elseif method == 'GET' and path:match('^/session/[^/]+/bridge$') then
     handle_get_bridges(client, path)
   elseif method == 'PUT' and path:match('^/session/[^/]+/bridge/[^/]+$') then

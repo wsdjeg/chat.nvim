@@ -1310,6 +1310,133 @@ function TestHTTPRoutes:test_upload_absolute_path_403()
   lu.assertStrContains(body, 'Absolute')
 end
 
+-- ─── GET /session/:id/file ──────────────────────────────
+
+--- Raw response head of the last request, for header assertions.
+local function resp_head(client)
+  return client.written[1]:match('^(.*)\r\n\r\n')
+end
+
+function TestHTTPRoutes:test_get_file_serves_uploaded_bytes()
+  sessions.change_cwd(self.sid, upload_root)
+  local png = '\137PNG\r\n\26\nbytes'
+  local _, up_status = req(
+    'POST',
+    '/session/' .. self.sid .. '/upload?path=img/a.png',
+    png
+  )
+  lu.assertEquals(up_status, 200)
+
+  local c, status, body = req(
+    'GET',
+    '/session/' .. self.sid .. '/file?path=img/a.png'
+  )
+  lu.assertEquals(status, 200)
+  lu.assertEquals(body, png)
+  local head = resp_head(c)
+  lu.assertStrContains(head, 'Content-Type: image/png')
+  lu.assertStrContains(head, 'Content-Length: ' .. #png)
+  lu.assertStrContains(head, 'ETag: "')
+  lu.assertStrContains(head, 'Last-Modified: ')
+  lu.assertNotStrContains(head, 'Cache-Control')
+end
+
+function TestHTTPRoutes:test_get_file_missing_path_400()
+  sessions.change_cwd(self.sid, upload_root)
+  local _, status, body = req('GET', '/session/' .. self.sid .. '/file')
+  lu.assertEquals(status, 400)
+  lu.assertStrContains(body, 'Missing file path')
+end
+
+function TestHTTPRoutes:test_get_file_unknown_session_404()
+  local _, status = req('GET', '/session/ghost/file?path=a.png')
+  lu.assertEquals(status, 404)
+end
+
+function TestHTTPRoutes:test_get_file_missing_file_404()
+  sessions.change_cwd(self.sid, upload_root)
+  local _, status, body = req(
+    'GET',
+    '/session/' .. self.sid .. '/file?path=img/nope.png'
+  )
+  lu.assertEquals(status, 404)
+  lu.assertStrContains(body, 'File not found')
+end
+
+function TestHTTPRoutes:test_get_file_traversal_403()
+  sessions.change_cwd(self.sid, upload_root)
+  local _, status, body = req(
+    'GET',
+    '/session/' .. self.sid .. '/file?path=../evil.png'
+  )
+  lu.assertEquals(status, 403)
+  lu.assertStrContains(body, 'traversal')
+end
+
+function TestHTTPRoutes:test_get_file_absolute_path_403()
+  sessions.change_cwd(self.sid, upload_root)
+  local _, status, body = req(
+    'GET',
+    '/session/' .. self.sid .. '/file?path=' .. vim.fn.tempname() .. '/evil.png'
+  )
+  lu.assertEquals(status, 403)
+  lu.assertStrContains(body, 'Absolute')
+end
+
+function TestHTTPRoutes:test_get_file_git_path_403()
+  sessions.change_cwd(self.sid, upload_root)
+  vim.fn.mkdir(upload_root .. '/.git', 'p')
+  local fd = io.open(upload_root .. '/.git/config', 'wb')
+  fd:write('secret')
+  fd:close()
+  local _, status = req(
+    'GET',
+    '/session/' .. self.sid .. '/file?path=.git/config'
+  )
+  lu.assertEquals(status, 403)
+end
+
+function TestHTTPRoutes:test_get_file_over_max_bytes_413()
+  sessions.change_cwd(self.sid, upload_root)
+  local saved = config.config.image.max_bytes
+  config.config.image.max_bytes = 4
+  local _, up_status = req(
+    'POST',
+    '/session/' .. self.sid .. '/upload?path=img/big.png',
+    '0123456789'
+  )
+  lu.assertEquals(up_status, 200)
+  local _, status, body = req(
+    'GET',
+    '/session/' .. self.sid .. '/file?path=img/big.png'
+  )
+  config.config.image.max_bytes = saved
+  lu.assertEquals(status, 413)
+  lu.assertStrContains(body, 'too large')
+end
+
+function TestHTTPRoutes:test_get_file_requires_auth()
+  local c = make_client()
+  routes.handle_request(c, 'GET', '/session/' .. self.sid .. '/file?path=a.png', {}, '', 0)
+  local status = tonumber(c.written[1]:match('^HTTP/1%.1 (%d+)'))
+  lu.assertEquals(status, 401)
+end
+
+function TestHTTPRoutes:test_get_file_etag_changes_when_replaced()
+  sessions.change_cwd(self.sid, upload_root)
+  req('POST', '/session/' .. self.sid .. '/upload?path=img/c.png', 'one')
+  local c1 = req('GET', '/session/' .. self.sid .. '/file?path=img/c.png')
+  local etag1 = resp_head(c1):match('ETag: ([^\r\n]+)')
+
+  req('POST', '/session/' .. self.sid .. '/upload?path=img/c.png', 'two-two')
+  local c2 = req('GET', '/session/' .. self.sid .. '/file?path=img/c.png')
+  local etag2 = resp_head(c2):match('ETag: ([^\r\n]+)')
+
+  lu.assertNotNil(etag1)
+  lu.assertNotNil(etag2)
+  lu.assertNotEquals(etag1, etag2)
+end
+
 -- ─── bridge routes ──────────────────────────────────────
 
 function TestHTTPRoutes:test_bridge_unknown_platform_400()

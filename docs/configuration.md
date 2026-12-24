@@ -962,7 +962,7 @@ image = {
 - Every path goes through the same `allowed_path` gate as `read_file`; `.git` and anything outside the session's roots is refused. Remote URLs are rejected — download the file first (`@fetch_web`) and reference it.
 - The extension decides the media type (no byte sniffing). An extension missing from `media_types` is refused with a readable error.
 - Exceeding `max_bytes`, an unreadable file or a disallowed path aborts the turn with an error message instead of sending the request without the picture.
-- The history keeps references only, so `GET /messages` returns `{ path, media_type }` and never base64 bytes.
+- The history keeps references only, so `GET /messages` returns `{ path, media_type }` and never base64 bytes. A client that wants the pixels asks [`GET /session/{id}/file?path=...`](./api/http/#get-sessionidfile), which serves the same upload area through the same path gate and the same `max_bytes` ceiling.
 
 ---
 

@@ -20,6 +20,10 @@
 -- `util.is_allowed_path(path, session)` -- the same gate `read_file` walks
 -- through. Remote URLs are refused outright: fetching one would let the model
 -- choose where the plugin sends requests (and leak tokens into URLs).
+--
+-- The upload area has its own gate, `M.resolve_upload_path`: `POST
+-- /session/:id/upload` writes through it and `GET /session/:id/file` reads
+-- through it, so the two directions of the same directory cannot drift.
 
 local M = {}
 
@@ -73,6 +77,32 @@ function M.max_per_message()
   return settings().max_per_message
 end
 
+--- Largest single image accepted, in bytes (`image.max_bytes`).
+---
+--- Shared by the request path (refusing an oversized attachment) and the
+--- file endpoint (refusing to serve one, so a client cannot download what
+--- it would not be allowed to send).
+--- @return integer
+function M.max_bytes()
+  return settings().max_bytes
+end
+
+--- Media type of a file path, from its extension and the configured
+--- `image.media_types` whitelist. No byte sniffing: an extension missing
+--- from the table has no media type.
+--- @param path string
+--- @return string|nil media_type
+function M.media_type(path)
+  if type(path) ~= 'string' then
+    return nil
+  end
+  local ext = path:match('%.([%w]+)$')
+  if not ext then
+    return nil
+  end
+  return settings().media_types[ext:lower()]
+end
+
 --- Human-readable size (MB) for receipts and error text.
 --- @param bytes integer
 --- @return string
@@ -105,6 +135,67 @@ function M.status_text()
   )
 end
 
+--- Resolve one caller-supplied path inside a session's upload area.
+---
+--- The single gate for both `POST /session/:id/upload` and
+--- `GET /session/:id/file`: a relative path, no `..`, resolved against the
+--- session's `upload_dir` (or its cwd) and required to stay inside that
+--- directory *and* inside `allowed_path` (which also rejects `.git`). The two
+--- endpoints answer different HTTP methods, so a duplicated check would let
+--- one of them be tightened later while the other keeps serving the file.
+--- @param session string Session id
+--- @param rel string|nil Relative path as supplied by the caller
+--- @return string|nil full Normalized absolute path
+--- @return string|nil err User-facing reason
+--- @return string|nil code 'invalid' | 'not_allowed'
+function M.resolve_upload_path(session, rel)
+  if type(rel) ~= 'string' or rel == '' then
+    return nil, 'Missing file path', 'invalid'
+  end
+
+  -- Upload area: the directory the caller configured for this session, or
+  -- the session cwd when none is set.
+  local sessions = require('chat.sessions')
+  local session_data = sessions.get()[session]
+  local base = sessions.get_upload_dir(session)
+    or (session_data and session_data.cwd)
+    or vim.fn.getcwd()
+  local base_normalized = vim.fs.normalize(base)
+
+  -- Security: the base itself must be inside the session's allowed paths.
+  if not util.is_allowed_path(base_normalized, session) then
+    return nil,
+      'Upload directory is not in allowed_path: ' .. base_normalized,
+      'not_allowed'
+  end
+
+  -- Security: reject path traversal
+  if rel:find('%.%.') then
+    return nil, 'Path traversal not allowed', 'not_allowed'
+  end
+
+  -- Reject absolute paths (Unix / or Windows C:\)
+  if rel:match('^/') or rel:match('^%a:[/\\]') or rel:match('^\\\\') then
+    return nil, 'Absolute paths not allowed', 'not_allowed'
+  end
+
+  -- Verify the resolved path stays inside the upload area (boundary
+  -- comparison, so /base/foo cannot match /base/foobar)
+  local full = vim.fs.normalize(base_normalized .. '/' .. rel)
+  if full:sub(1, #base_normalized) ~= base_normalized then
+    return nil,
+      'Path must be within session upload directory',
+      'not_allowed'
+  end
+
+  -- Security: the final path must pass allowed_path checks (.git protection)
+  if not util.is_allowed_path(full, session) then
+    return nil, 'Upload path is not allowed: ' .. full, 'not_allowed'
+  end
+
+  return full, nil, nil
+end
+
 --- Resolve the mime type of an image reference.
 ---
 --- An explicit `media_type` wins, but only when it is one the config allows;
@@ -124,11 +215,7 @@ local function resolve_media_type(ref, full)
       end
     end
   end
-  local ext = full:match('%.([%w]+)$')
-  if not ext then
-    return nil
-  end
-  return s.media_types[ext:lower()]
+  return M.media_type(full)
 end
 
 --- Validate one image reference.

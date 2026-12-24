@@ -114,17 +114,26 @@ end
 --- @param status number HTTP status code
 --- @param content_type string Content-Type header value
 --- @param data string response body
-function M.send_raw(client, status, content_type, data)
+--- @param headers table|nil Extra headers as `{ name, value }` pairs, in the
+---   order they should be written (e.g. `{ { 'ETag', '"1-2"' } }`)
+function M.send_raw(client, status, content_type, data, headers)
   if M.is_streaming(client) then
     log.debug('[http] send_raw skipped: response is already a stream')
     return
   end
+  local extra = ''
+  if type(headers) == 'table' then
+    for _, header in ipairs(headers) do
+      extra = extra .. string.format('%s: %s\r\n', header[1], header[2])
+    end
+  end
   local resp = string.format(
-    'HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s',
+    'HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n%sConnection: close\r\n\r\n%s',
     status,
     status_text(status),
     content_type,
     #data,
+    extra,
     data
   )
   log_completion(client, status, #data)

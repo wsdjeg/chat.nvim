@@ -65,6 +65,7 @@ chat.nvim offers HTTP API for external applications to interact with your chat s
 | `/session/{id}/pin` | PUT | Set the session's pin status |
 | `/session/{id}/title` | PUT | Set the session's title |
 | `/session/{id}/upload` | POST | Upload a file to the session |
+| `/session/{id}/file` | GET | Download a file previously uploaded to a session |
 | `/session/{id}/bridge` | GET | List bridged integrations |
 | `/session/{id}/bridge/{platform}` | PUT | Bridge an integration |
 | `/session/{id}/bridge/{platform}` | DELETE | Unbridge an integration |

@@ -110,6 +110,7 @@ nvim --headless -c "luafile server.lua"
 | `/session/{id}/pin` | PUT | Set the pin status for a session |
 | `/session/{id}/title` | PUT | Set the title for a session |
 | `/session/{id}/upload` | POST | Upload a file to the session's upload directory (or cwd) |
+| `/session/{id}/file` | GET | Download a file previously uploaded to a session |
 | `/session/{id}/bridge` | GET | List all bridged integrations for a session |
 | `/session/{id}/bridge/{platform}` | PUT | Bridge an integration to a session |
 | `/session/{id}/bridge/{platform}` | DELETE | Unbridge a specific integration from a session |
@@ -1598,6 +1599,56 @@ curl -X POST http://127.0.0.1:7777/session/2024-01-15-10-30-00/upload \
 curl -X POST "http://127.0.0.1:7777/session/2024-01-15-10-30-00/upload?path=docs/img/diagram.png" \
   -H "X-API-Key: your-secret-key" \
   --data-binary @diagram.png
+```
+
+---
+
+### GET `/session/{id}/file`
+
+Download a file that was previously uploaded to the session with [`POST /session/{id}/upload`](#post-sessionidupload). The body is the raw file content — no base64 — so a client can render images referenced by `GET /messages` (`{ path, media_type }`) as thumbnails.
+
+**Path Parameters:**
+
+| Parameter | Description |
+|---|---|
+| `id` | Session ID |
+
+**Query Parameters:**
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | Yes | Relative path of the uploaded file (the `path` reported by `GET /messages` and `POST /upload`) |
+
+**Response (200 OK):**
+
+The raw file bytes, with `Content-Type` picked from the extension (`png` → `image/png`, `jpg`/`jpeg` → `image/jpeg`, `webp` → `image/webp`, `gif` → `image/gif`, anything else → `application/octet-stream`), a `Content-Length`, and:
+
+```
+ETag: "<mtime>-<size>"
+Last-Modified: <RFC 1123 mtime>
+```
+
+Both change when the file is replaced, so a client can use the ETag as a cache key and skip re-downloading an unchanged picture. No `Cache-Control` is sent: the response is authenticated private content, so the client's own cache policy decides how long to keep it.
+
+**Security:** the path goes through the same gate as the upload — it must be relative, must not contain `..`, and must resolve inside the session's upload directory (or `cwd` when none is set) *and* inside `allowed_path` (which rejects `.git`).
+
+**Response Status Codes:**
+
+| Status Code | Description |
+|---|---|
+| 200 | Success - raw file body |
+| 400 | Missing `path` query parameter |
+| 401 | Invalid or missing API key |
+| 403 | Path traversal, absolute path, or path outside the upload directory / `allowed_path` / inside `.git` |
+| 404 | Session not found, or the file does not exist |
+| 413 | File exceeds `image.max_bytes`. Same limit the upload side enforces |
+
+**Example:**
+
+```bash
+curl http://127.0.0.1:7777/session/2024-01-15-10-30-00/file?path=images/photo.png \
+  -H "X-API-Key: your-secret-key" \
+  -o photo.png
 ```
 
 ---

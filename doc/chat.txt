@@ -622,7 +622,10 @@ Notes:
   turn with an error message instead of sending the request without the
   picture.
 - The history keeps references only, so `GET /messages` returns
-  `{ path, media_type }` and never base64 bytes.
+  `{ path, media_type }` and never base64 bytes. A client that wants the
+  pixels asks `GET /session/:id/file?path=...` (|chat-api-endpoints|),
+  which serves the same upload area through the same path gate and the
+  same `max_bytes` ceiling.
 
 ------------------------------------------------------------------------------
  4.11 Auto-Retry Configuration                    *chat-auto-retry-configuration*
@@ -2667,6 +2670,7 @@ configured API key (except `GET /session` HTML preview).
 | `/session/:id/pin`               | PUT    | Set pin status for a session                   |
 | `/session/:id/title`             | PUT    | Set title for a session                        |
 | `/session/:id/upload`            | POST   | Upload a file to the session upload dir        |
+| `/session/:id/file`              | GET    | Download an uploaded file of a session         |
 | `/session/:id/bridge`            | GET    | List bridged integrations of a session         |
 | `/session/:id/bridge/:platform`  | PUT    | Bridge an integration to a session             |
 | `/session/:id/bridge/:platform`  | DELETE | Unbridge one integration                       |
@@ -2695,6 +2699,13 @@ Notes on selected endpoints:
 - `/session/:id/search` - requires `q`, answers `{ count, indices }`
 - `/session/:id/upload` - the raw request body is written as-is (binary safe);
   `path=<relative>` or the `X-Filename` header names the file
+- `/session/:id/file` - reads back a file uploaded into the session's upload
+  dir (`?path=<relative>`, same gate as the upload: relative only, no `..`,
+  inside the upload dir / `allowed_path`, no `.git`). Answers the raw bytes
+  with `Content-Type` from the extension, `Content-Length`, a
+  `"<mtime>-<size>"` `ETag` and `Last-Modified` so a client can cache by
+  ETag; 400 without `path`, 403 on an escape, 404 when the session or file
+  is gone, 413 over `image.max_bytes` (see |chat-image-configuration|)
 - `/` - request body `{"session": "<id>", "content": "<text>", "images": [
   {"path": "shot.png"} ]}`; `images` is optional and is an array of local
   references (a bare path string is accepted too), `content` may be empty
