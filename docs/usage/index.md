@@ -583,7 +583,9 @@ The caption becomes the user message text; it may be empty when the picture is t
 
 The session history stores only the reference (`{ path, media_type }`), never base64 bytes: the file is read and encoded when a request body is built. That keeps the cache file and the provider prefix fingerprint small, at the cost of re-reading the file for every request that still carries the message. Rendering shows a `[image: path]` line.
 
-A message may carry several images (`image.max_per_message`, default 4) and a single file may not exceed `image.max_bytes` (default 5 MB). An unreadable, oversized or disallowed file aborts the turn with a readable error instead of sending the request without the picture. See [Image Input Configuration](../configuration/#image-input-configuration) for the options.
+A message may carry several images (`image.max_per_message`, default 4) and a single file may not exceed `image.max_bytes` (default 5 MB). Attaching checks the reference strictly, so an unreadable, oversized or disallowed file is refused with a readable error instead of being recorded.
+
+History is re-checked on every request, but it never fails the turn: a reference whose file has since been deleted (or resized, moved or re-typed out of `image.media_types`) becomes an `[image unavailable: ...]` line in the message text, so the session keeps working instead of repeating the same error on every turn. The reference stays in the history. See [Image Input Configuration](../configuration/#image-input-configuration) for the options.
 
 The same works over the API: `POST /` takes an `images` array (see [`POST /`](../api/http/#post-)), and [`GET /messages`](../api/http/#get-messages) returns the references.
 

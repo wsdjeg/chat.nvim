@@ -2,6 +2,7 @@ local M = {}
 
 local sessions = require('chat.sessions')
 local tokens = require('chat.tokens')
+local log = require('chat.log')
 
 --- Explain why a request could not be started, in user-facing words.
 ---
@@ -41,16 +42,21 @@ end
 
 --- Prepare the request messages for a provider.
 ---
---- Every image reference is validated first, whatever the dialect: a missing
---- file, an oversized picture or a path outside allowed_path must stop the
---- turn with a readable reason instead of letting the model answer a question
---- it cannot see (or letting a provider throw while encoding).
+--- Attach paths (`/image`, `POST /`) validate strictly, so a bad reference is
+--- refused before it is recorded. History is different: a reference saved
+--- weeks ago keeps pointing at a file that may since have been deleted,
+--- grown past `image.max_bytes`, moved out of the session roots, or lost its
+--- media type when `image.media_types` changed. Re-gating those on every
+--- request made the session permanently unusable -- every turn ended with the
+--- same "Image file not found" error and nothing was ever sent again.
 ---
---- Only the OpenAI-shaped dialect is expanded here. The ~28 flat providers
---- just copy `opt.messages` into their body, so doing it once in this funnel
---- covers all of them and a provider added later gets image support without
---- knowing about images. Anthropic and Gemini expand inside their own
---- converters, which need a different block shape.
+--- So the send path degrades first: an unusable reference is dropped and
+--- replaced by an `[image unavailable: ...]` line in the message text, the
+--- rest of the turn is sent. Only the OpenAI-shaped dialect is expanded here;
+--- the ~28 flat providers just copy `opt.messages` into their body, so doing
+--- it once in this funnel covers all of them and a provider added later gets
+--- image support without knowing about images. Anthropic and Gemini expand
+--- inside their own converters, which need a different block shape.
 --- @param name string Provider module name
 --- @param provider table The loaded provider module
 --- @param messages table[] Request messages
@@ -64,6 +70,25 @@ local function prepare_images(name, provider, messages, session)
   end
 
   local cwd = sessions.getcwd(session)
+
+  -- Degrade stale references instead of failing the turn. The placeholder
+  -- line tells the model a picture was attached and why it cannot see it, so
+  -- it can say so rather than answer as if the message had been text-only.
+  local degraded, dropped = images.degrade_messages(messages, cwd, session)
+  if type(dropped) == 'table' and #dropped > 0 then
+    for _, item in ipairs(dropped) do
+      log.warn(string.format(
+        'Image unavailable, dropped from request: %s (%s)',
+        tostring(item.path),
+        tostring(item.err)
+      ))
+    end
+    messages = degraded
+  end
+
+  -- Whatever the attach gate allowed, a reference that survived the degrade
+  -- pass must still be loadable; this is the last gate before a provider
+  -- starts encoding.
   local validated, err = images.validate_messages(messages, cwd, session)
   if not validated then
     return nil, err
@@ -99,9 +124,10 @@ function M.request(opt)
     local messages, expand_err =
       prepare_images(name, provider, opt.messages, opt.session)
     if not messages then
-      -- An unreadable / oversized / disallowed image must stop the turn
-      -- with a readable reason: sending the request without the picture
-      -- would make the model answer a question it cannot see.
+      -- Claiming an image the model cannot see would make it answer a
+      -- question it was never shown. Stale history never reaches here (it is
+      -- degraded above); a reference that is still unreadable after that is
+      -- reported instead of silently sending the turn without the picture.
       return nil, expand_err
     end
 

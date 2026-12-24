@@ -210,6 +210,95 @@ function TestProtocolImages:test_validate_messages_accepts_plain_history()
   lu.assertTrue(images.validate_messages(nil))
 end
 
+--------------------------------------------------------------------
+-- degrade_messages: stale history must not end the turn
+--
+-- A reference recorded earlier keeps pointing at a file that may since have
+-- been deleted. Re-gating it on every request made the session unusable:
+-- every turn ended with the same "Image file not found" error and nothing
+-- was ever sent again. The send path therefore degrades the reference into a
+-- placeholder line and keeps the turn (and the session) alive.
+--------------------------------------------------------------------
+
+function TestProtocolImages:test_degrade_drops_missing_file_and_keeps_turn()
+  local messages = {
+    { role = 'user', content = 'look', images = { { path = 'nope.png' } } },
+  }
+  local out, dropped = images.degrade_messages(messages, self.tmp, self.sid)
+  lu.assertEquals(#dropped, 1)
+  lu.assertStrContains(dropped[1].err, 'not found')
+  lu.assertEquals(dropped[1].path, 'nope.png')
+  lu.assertNil(out[1].images)
+  lu.assertStrContains(out[1].content, '[image unavailable:')
+  -- the input is never mutated: the history keeps its reference
+  lu.assertNotNil(messages[1].images)
+  lu.assertEquals(messages[1].content, 'look')
+end
+
+function TestProtocolImages:test_degrade_leaves_loadable_image_alone()
+  local messages = {
+    { role = 'user', content = 'x', images = { { path = 'shot.png' } } },
+  }
+  local out, dropped = images.degrade_messages(messages, self.tmp, self.sid)
+  lu.assertEquals(#dropped, 0)
+  lu.assertEquals(out, messages)
+end
+
+function TestProtocolImages:test_degrade_keeps_the_good_image_of_a_pair()
+  local messages = {
+    {
+      role = 'user',
+      content = 'x',
+      images = { { path = 'shot.png' }, { path = 'ghost.png' } },
+    },
+  }
+  local out = images.degrade_messages(messages, self.tmp, self.sid)
+  lu.assertEquals(#out[1].images, 1)
+  lu.assertEquals(out[1].images[1].path, 'shot.png')
+  lu.assertStrContains(out[1].content, '[image unavailable:')
+end
+
+function TestProtocolImages:test_degrade_picture_only_turn_gets_placeholder()
+  local messages = {
+    { role = 'user', content = '', images = { { path = 'ghost.png' } } },
+  }
+  local out = images.degrade_messages(messages, self.tmp, self.sid)
+  lu.assertNil(out[1].images)
+  lu.assertStrContains(out[1].content, '[image unavailable:')
+end
+
+function TestProtocolImages:test_degrade_enforces_max_per_message()
+  -- image.max_per_message is 2 here: the third reference cannot be sent, and
+  -- a lowered limit must not turn an old message into a failed request.
+  local messages = {
+    {
+      role = 'user',
+      content = 'x',
+      images = {
+        { path = 'shot.png' },
+        { path = 'shot.png' },
+        { path = 'shot.png' },
+      },
+    },
+  }
+  local out, dropped = images.degrade_messages(messages, self.tmp, self.sid)
+  lu.assertEquals(#dropped, 1)
+  lu.assertStrContains(dropped[1].err, 'more than 2 image')
+  lu.assertEquals(#out[1].images, 2)
+end
+
+function TestProtocolImages:test_degrade_keeps_dropped_reason_for_every_class()
+  -- An attachment that became unusable for another reason (here: it grew past
+  -- max_bytes after it was recorded) degrades instead of failing the turn.
+  local messages = {
+    { role = 'user', content = 'x', images = { { path = 'big.png' } } },
+  }
+  local out, dropped = images.degrade_messages(messages, self.tmp, self.sid)
+  lu.assertEquals(#dropped, 1)
+  lu.assertStrContains(dropped[1].err, 'too large')
+  lu.assertNil(out[1].images)
+end
+
 function TestProtocolImages:test_status_text_reports_configuration()
   local text = images.status_text()
   lu.assertStrContains(text, 'enabled')
@@ -400,6 +489,110 @@ function TestProtocolImages:test_get_history_returns_image_metadata()
   lu.assertEquals(entry.role, 'user')
   lu.assertEquals(entry.images[1].path, 'shot.png')
   lu.assertEquals(entry.images[1].media_type, 'image/png')
+end
+
+--------------------------------------------------------------------
+-- protocol.request funnel: a deleted history image must not lock the session
+--------------------------------------------------------------------
+
+-- Messages handed to the provider's `request`, per test.
+local captured_messages = nil
+
+TestRequestImageDegrade = {}
+
+function TestRequestImageDegrade:setUp()
+  self.tmp = vim.fn.tempname() .. '_images_degrade/'
+  vim.fn.mkdir(self.tmp, 'p')
+  config.setup({
+    storage_dir = self.tmp,
+    memory = { enable = true, storage_dir = self.tmp .. 'memory/' },
+    allowed_path = self.tmp,
+    image = { enable = true, max_bytes = 1024, max_per_message = 2 },
+  })
+  sessions.set_cache_dir(self.tmp .. 'sessions/')
+  self.sid = sessions.new()
+  sessions.change_cwd(self.sid, self.tmp)
+  write_file(self.tmp .. 'shot.png', PNG_BYTES)
+
+  self.saved_provider = sessions.get_session_provider
+  self.saved_api_key = config.config.api_key
+  config.config.api_key = { degreetest = 'key' }
+  sessions.get_session_provider = function()
+    return 'degreetest'
+  end
+
+  captured_messages = nil
+  package.preload['chat.providers.degreetest'] = function()
+    return {
+      protocol = 'openai',
+      request = function(opt)
+        captured_messages = opt.messages
+        return 4321
+      end,
+    }
+  end
+  package.loaded['chat.providers.degreetest'] = nil
+  package.loaded['chat.protocol.degreetest'] = nil
+end
+
+function TestRequestImageDegrade:tearDown()
+  sessions.get_session_provider = self.saved_provider
+  config.config.api_key = self.saved_api_key
+  package.preload['chat.providers.degreetest'] = nil
+  package.loaded['chat.providers.degreetest'] = nil
+  package.loaded['chat.protocol.degreetest'] = nil
+  captured_messages = nil
+  if self.tmp and vim.fn.isdirectory(self.tmp) == 1 then
+    vim.fn.delete(self.tmp, 'rf')
+  end
+end
+
+function TestRequestImageDegrade:test_request_starts_when_history_image_is_gone()
+  local protocol = require('chat.protocol')
+  local messages = {
+    { role = 'user', content = 'look', images = { { path = 'ghost.png' } } },
+    { role = 'assistant', content = 'I see a cat.' },
+    { role = 'user', content = 'and now?' },
+  }
+
+  local jobid, err = protocol.request({ session = self.sid, messages = messages })
+  lu.assertNil(err)
+  lu.assertEquals(jobid, 4321)
+
+  -- The picture is gone from the request, a placeholder takes its place, and
+  -- the rest of the turn is sent untouched.
+  lu.assertNotNil(captured_messages)
+  lu.assertNil(captured_messages[1].images)
+  lu.assertStrContains(captured_messages[1].content, '[image unavailable:')
+  lu.assertStrContains(captured_messages[1].content, 'look')
+  lu.assertEquals(captured_messages[2].content, 'I see a cat.')
+  lu.assertEquals(captured_messages[3].content, 'and now?')
+  -- The caller's list is never mutated (it is the session history).
+  lu.assertNotNil(messages[1].images)
+  lu.assertEquals(messages[1].content, 'look')
+end
+
+function TestRequestImageDegrade:test_request_still_sends_surviving_image()
+  local protocol = require('chat.protocol')
+  local messages = {
+    {
+      role = 'user',
+      content = 'two pictures',
+      images = { { path = 'shot.png' }, { path = 'ghost.png' } },
+    },
+  }
+
+  local jobid, err = protocol.request({ session = self.sid, messages = messages })
+  lu.assertNil(err)
+  lu.assertEquals(jobid, 4321)
+
+  -- The loadable image is still expanded into the openai content-part array;
+  -- only the missing one became a placeholder line.
+  local parts = captured_messages[1].content
+  lu.assertIsTable(parts)
+  lu.assertEquals(parts[1].type, 'text')
+  lu.assertStrContains(parts[1].text, '[image unavailable:')
+  lu.assertEquals(parts[2].type, 'image_url')
 end
 
 --------------------------------------------------------------------

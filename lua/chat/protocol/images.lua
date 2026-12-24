@@ -9,6 +9,17 @@
 -- (see `chat.sessions.cache_probe`), at the cost of re-reading the file for
 -- every request that still carries the message.
 --
+-- Attach path vs send path: a reference is gated strictly when it is
+-- attached (`/image`, `POST /`), so a typo, an oversized file or a remote
+-- URL is refused before it is recorded. History is different -- a reference
+-- recorded weeks ago keeps pointing at a file that may have been deleted,
+-- grown past `max_bytes`, moved out of the session roots, or lost its media
+-- type when `image.media_types` changed. Re-gating those on every request
+-- made such a session unusable (every turn ended with the same "Image file
+-- not found" error and nothing was ever sent again), so the send path calls
+-- `M.degrade_messages`: an unusable reference becomes an
+-- `[image unavailable: ...]` line and the turn keeps going.
+--
 -- Wire shapes differ per dialect, so the expansion lives here and every
 -- producer calls one of the three builders:
 --
@@ -451,6 +462,10 @@ end
 --- turn with a readable reason for every dialect. Without it, Anthropic and
 --- Gemini would only discover the problem while encoding and could not
 --- report it as a message.
+---
+--- This is the *attach* gate (`POST /` calls it before queueing). The send
+--- path degrades history first (see M.degrade_messages), so a reference that
+--- went stale after it was recorded never reaches this check.
 --- @param messages table[]
 --- @param cwd string|nil
 --- @param session string|nil
@@ -484,6 +499,89 @@ function M.validate_messages(messages, cwd, session)
     end
   end
   return true
+end
+
+--- Drop unusable image references from a request, keeping the turn alive.
+---
+--- The attach paths (`/image`, `POST /`) validate strictly, so a typo, an
+--- oversized file or a remote URL is refused before it is recorded. History
+--- is different: a `{ path, media_type }` reference recorded weeks ago keeps
+--- pointing at a file that may have been deleted, grown past `max_bytes`,
+--- moved out of the session roots, or lost its media type when
+--- `image.media_types` changed. Re-gating those on every request made the
+--- session unusable -- every turn ended with the same "Image file not found"
+--- error and nothing was ever sent again.
+---
+--- So a reference that no longer loads is dropped from `images` and replaced
+--- by an `[image unavailable: ...]` line in the message text: the model
+--- learns a picture was attached and why it cannot see it, and the rest of
+--- the turn (and the session) keeps working. The same limit that M.parts
+--- enforces is applied here, so a lowered `max_per_message` cannot fail a
+--- request either.
+---
+--- The input list is never mutated: the session history and the cache file
+--- must keep the reference, only the request sees the placeholder.
+--- @param messages table[]
+--- @param cwd string|nil
+--- @param session string|nil
+--- @return table[] messages Copy with the unusable references removed (the
+---   same table back when every reference still loads)
+--- @return table[] dropped `{ path, err }` per reference that was dropped
+function M.degrade_messages(messages, cwd, session)
+  if type(messages) ~= 'table' then
+    return messages, {}
+  end
+
+  local limit = M.max_per_message()
+  local dropped = {}
+  local changed = false
+  local out = {}
+
+  for i, msg in ipairs(messages) do
+    local refs = type(msg) == 'table' and msg.images or nil
+    if type(refs) ~= 'table' or #refs == 0 then
+      out[i] = msg
+    else
+      local kept = {}
+      local unavailable = {}
+      for index, ref in ipairs(refs) do
+        local path = type(ref) == 'table' and ref.path or ref
+        local info, err
+        if limit > 0 and index > limit then
+          err = string.format('more than %d image(s) in one message', limit)
+        else
+          info, err = M.validate(ref, cwd, session)
+        end
+        if info then
+          kept[#kept + 1] = ref
+        else
+          dropped[#dropped + 1] = { path = path, err = err }
+          unavailable[#unavailable + 1] =
+            util.sanitize_utf8('[image unavailable: ' .. tostring(err) .. ']')
+        end
+      end
+
+      if #unavailable == 0 then
+        out[i] = msg
+      else
+        changed = true
+        local copy = {}
+        for k, v in pairs(msg) do
+          copy[k] = v
+        end
+        copy.images = #kept > 0 and kept or nil
+        local text = M.text(msg)
+        local note = table.concat(unavailable, '\n')
+        copy.content = text == '' and note or (text .. '\n' .. note)
+        out[i] = copy
+      end
+    end
+  end
+
+  if not changed then
+    return messages, {}
+  end
+  return out, dropped
 end
 
 --- Expand every message that carries images into the openai dialect.
