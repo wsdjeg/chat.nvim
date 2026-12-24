@@ -456,9 +456,22 @@ function M.on_exit(id, code, signal)
   end)
 end
 
-function M.convert_message(messages)
+--- Convert internal messages into the Anthropic wire shape.
+---
+--- User turns carrying `images` references are expanded here: the files are
+--- read and base64-encoded at request time (see chat.protocol.images), so
+--- the session history and the cache file keep only references.
+---
+--- @param messages table[] Internal request messages
+--- @param session string|nil Session id, used for the image cwd and the
+---   allowed-path check
+--- @return string|nil system_prompt
+--- @return table[] anthropic_messages
+function M.convert_message(messages, session)
   local system_prompt = nil
   local anthropic_messages = {}
+  local images = require('chat.protocol.images')
+  local cwd = session and require('chat.sessions').getcwd(session) or nil
   for _, msg in ipairs(messages) do
     if msg.role == 'system' then
       -- Multiple system messages (session prompt + user profile) must be
@@ -469,14 +482,44 @@ function M.convert_message(messages)
         system_prompt = msg.content
       end
     elseif msg.role == 'user' then
+      local content = {}
+      -- Text block first, then the image blocks: the same order the OpenAI
+      -- and Gemini dialects use (see chat.protocol.images.apply), so a
+      -- message looks the same in every provider's debug dump.
+      if type(msg.content) == 'string' and msg.content ~= '' then
+        table.insert(content, {
+          type = 'text',
+          text = msg.content,
+        })
+      end
+      local refs = type(msg.images) == 'table' and msg.images or nil
+      if refs and #refs > 0 then
+        local parts, err = images.parts(refs, 'anthropic', cwd, session)
+        if parts then
+          for _, block in ipairs(parts) do
+            table.insert(content, block)
+          end
+        else
+          -- Validation runs in the protocol funnel before the provider is
+          -- called, so this only fires when the file vanished in between.
+          -- Keeping the turn alive with a note beats throwing out of the
+          -- request builder, which would leave the user with no reply.
+          log.error('Failed to load image: ' .. tostring(err))
+          table.insert(content, {
+            type = 'text',
+            text = '[image unavailable: ' .. tostring(err) .. ']',
+          })
+        end
+      end
+      if #content == 0 then
+        table.insert(content, {
+          type = 'text',
+          text = '',
+        })
+      end
       table.insert(anthropic_messages, {
         role = msg.role,
-        content = {
-          {
-            type = 'text',
-            text = msg.content,
-          },
-        },
+        content = content,
       })
     elseif msg.role == 'assistant' then
       local content = {}

@@ -27,8 +27,9 @@ local function sanitize_value(value)
   return value
 end
 
---- Sanitize a message's string fields in place: content, reasoning_content
---- and tool_calls arguments. Runs at most once per message table.
+--- Sanitize a message's string fields in place: content, reasoning_content,
+--- tool_calls arguments and image references. Runs at most once per message
+--- table.
 ---@param message table
 local function ensure_sanitized(message)
   if sanitized[message] then
@@ -36,6 +37,17 @@ local function ensure_sanitized(message)
   end
   message.content = sanitize_value(message.content)
   message.reasoning_content = sanitize_value(message.reasoning_content)
+  -- Images are references only (`path`, `media_type`); a filename from a
+  -- GBK filesystem would otherwise make every request that resends the
+  -- message fail to encode.
+  if type(message.images) == 'table' then
+    for _, image in ipairs(message.images) do
+      if type(image) == 'table' then
+        image.path = sanitize_value(image.path)
+        image.media_type = sanitize_value(image.media_type)
+      end
+    end
+  end
   if type(message.tool_calls) == 'table' then
     for _, tool_call in ipairs(message.tool_calls) do
       if
@@ -110,10 +122,11 @@ end
 function M.get_messages(session_id)
   local message = {}
   for _, m in ipairs(storage.sessions[session_id].messages) do
-    table.insert(message, {
+    local copy = {
       role = m.role,
       content = m.content,
       reasoning_content = m.reasoning_content,
+      images = m.images,
       tool_calls = m.tool_calls,
       tool_call_id = m.tool_call_id,
       created = m.created,
@@ -122,7 +135,8 @@ function M.get_messages(session_id)
       error = m.error,
       notice = m.notice,
       tool_call_state = m.tool_call_state,
-    })
+    }
+    table.insert(message, copy)
   end
   return message
 end
@@ -150,6 +164,11 @@ end
 --- reasoning_content is intentionally excluded: providers ignore or reject
 --- reasoning on input, and resending it inflates token counts and breaks the
 --- prefix cache (see the inline comment in the copy loop)
+---
+--- `images` travels as references (`{ path, media_type }`): the bytes are
+--- read and base64-encoded by the protocol layer when it builds the request
+--- body, so the history, the cache file and the prefix fingerprint all stay
+--- tiny (see chat.protocol.images).
 --- @param session_id string The session identifier
 --- @return table Array of messages formatted for API request (system, user, assistant, tool roles only)
 function M.get_request_messages(session_id)
@@ -194,6 +213,7 @@ function M.get_request_messages(session_id)
       table.insert(message, {
         role = m.role,
         content = m.content,
+        images = m.images,
         tool_calls = m.tool_calls,
         tool_call_id = m.tool_call_id,
       })
@@ -250,3 +270,4 @@ function M.search_messages(session_id, query)
 end
 
 return M
+

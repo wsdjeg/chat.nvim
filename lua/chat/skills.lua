@@ -792,6 +792,68 @@ M._builtin_title = {
   end,
 }
 
+--- /image <path> [caption] - Attach a local image and send a turn
+---
+--- Content-type on purpose (not a state receipt): the picture IS the message
+--- the model has to see, so it goes through the same content channel as a
+--- normal user turn. Nothing is sent here directly - the result table asks
+--- `windows.dispatch_skill` to append the user message and trigger the
+--- request, exactly like a typed message would.
+---
+--- Paths are stored resolved (absolute): a later `/cwd` must not silently
+--- point an already-sent message at a different file.
+M._builtin_image = {
+  name = 'image',
+  description = 'Send an image to the model (e.g. /image shot.png what is this?)',
+  builtin = true,
+  handler = function(args, ctx)
+    local images = require('chat.protocol.images')
+    local sessions = require('chat.sessions')
+
+    local trimmed = vim.trim(args or '')
+
+    -- No argument or `status`: report the current settings. State-type
+    -- receipt (M.notify returns nil), so nothing lands in the history.
+    if trimmed == '' or trimmed == 'status' then
+      return M.notify(ctx, images.status_text())
+    end
+
+    -- Split the path from the caption. A quoted path allows spaces in file
+    -- names: /image "my shot.png" why is this failing?
+    local path, caption
+    local quoted, after_quoted = trimmed:match('^"([^"]+)"%s*(.*)$')
+    if quoted then
+      path, caption = quoted, after_quoted
+    else
+      local first, remainder = trimmed:match('^(%S+)%s*(.*)$')
+      path, caption = first, remainder
+    end
+    caption = vim.trim(caption or '')
+
+    if not path or path == '' then
+      return M.notify(ctx, 'Usage: /image <path> [caption]', 'WarningMsg')
+    end
+
+    -- Validate through the same gate the protocol layer uses on send: an
+    -- unusable path is refused here with its reason instead of queuing a turn
+    -- that fails a second later.
+    local cwd = sessions.getcwd(ctx.session)
+    local info, err = images.validate({ path = path }, cwd, ctx.session)
+    if not info then
+      return M.notify(ctx, err or ('Invalid image: ' .. path), 'WarningMsg')
+    end
+
+    -- Content-type: the message carries the reference, the request body is
+    -- built with the base64 payload by the protocol layer.
+    return {
+      content = caption,
+      images = { { path = info.full, media_type = info.media_type } },
+      role = 'user',
+      request = true,
+    }
+  end,
+}
+
 --- /retry - Retry last request
 M._builtin_retry = {
   name = 'retry',
@@ -928,6 +990,7 @@ function M.init()
     'cwd',
     'pin',
     'title',
+    'image',
     'retry',
     'restart',
     'help',

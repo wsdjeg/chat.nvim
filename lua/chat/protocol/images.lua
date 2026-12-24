@@ -1,0 +1,462 @@
+-- lua/chat/protocol/images.lua
+-- Multimodal image input: the session keeps a *reference* per image and the
+-- bytes are read and encoded only where the request body is built.
+--
+-- A cache file is rewritten on every append, so base64 inside the history
+-- would mean megabytes of JSON per turn and a prefix fingerprint that
+-- changes whenever an image is resent. Storing `{ path, media_type }`
+-- instead keeps the history small and the provider prefix cache intact
+-- (see `chat.sessions.cache_probe`), at the cost of re-reading the file for
+-- every request that still carries the message.
+--
+-- Wire shapes differ per dialect, so the expansion lives here and every
+-- producer calls one of the three builders:
+--
+--   openai     -> { type='image_url', image_url={ url='data:<mime>;base64,<b64>' } }
+--   anthropic  -> { type='image', source={ type='base64', media_type=..., data=... } }
+--   gemini     -> { inline_data = { mime_type=..., data=... } }
+--
+-- Security: a path is resolved against the session cwd and must pass
+-- `util.is_allowed_path(path, session)` -- the same gate `read_file` walks
+-- through. Remote URLs are refused outright: fetching one would let the model
+-- choose where the plugin sends requests (and leak tokens into URLs).
+
+local M = {}
+
+local util = require('chat.util')
+
+---@class ChatMessageImage
+---@field path string File path relative to the session cwd (or absolute)
+---@field media_type? string 'image/png'|'image/jpeg'|'image/webp'|'image/gif'
+
+local DEFAULT_MAX_BYTES = 5 * 1024 * 1024
+local DEFAULT_MAX_PER_MESSAGE = 4
+
+--- Default extension -> mime table. Config `image.media_types` replaces the
+--- whole table, so a user who only wants png can express exactly that.
+M.DEFAULT_MEDIA_TYPES = {
+  png = 'image/png',
+  jpg = 'image/jpeg',
+  jpeg = 'image/jpeg',
+  webp = 'image/webp',
+  gif = 'image/gif',
+}
+
+--- Effective image settings (config values with defaults applied).
+--- @return table { enable, max_bytes, max_per_message, media_types }
+local function settings()
+  local ok, config = pcall(require, 'chat.config')
+  local c = ok and type(config.config) == 'table' and config.config.image
+    or nil
+  if type(c) ~= 'table' then
+    c = {}
+  end
+  return {
+    enable = c.enable ~= false,
+    max_bytes = tonumber(c.max_bytes) or DEFAULT_MAX_BYTES,
+    max_per_message = tonumber(c.max_per_message)
+      or DEFAULT_MAX_PER_MESSAGE,
+    media_types = type(c.media_types) == 'table' and c.media_types
+      or M.DEFAULT_MEDIA_TYPES,
+  }
+end
+
+--- Whether image input is enabled (`image.enable ~= false`).
+--- @return boolean
+function M.enabled()
+  return settings().enable
+end
+
+--- Maximum number of images one message may carry.
+--- @return integer
+function M.max_per_message()
+  return settings().max_per_message
+end
+
+--- Human-readable size (MB) for receipts and error text.
+--- @param bytes integer
+--- @return string
+local function format_size(bytes)
+  local n = tonumber(bytes) or 0
+  if n >= 1024 * 1024 then
+    return string.format('%.1f MB', n / (1024 * 1024))
+  elseif n >= 1024 then
+    return string.format('%.0f KB', n / 1024)
+  end
+  return string.format('%d B', n)
+end
+
+--- One-line description of the current image configuration, for `/image
+--- status` (state-type receipt: it describes settings, not session content).
+--- @return string
+function M.status_text()
+  local s = settings()
+  local pairs_list = {}
+  for ext, mime in pairs(s.media_types) do
+    pairs_list[#pairs_list + 1] = string.format('%s=%s', ext, mime)
+  end
+  table.sort(pairs_list)
+  return string.format(
+    'Image input: %s · max %s per image · up to %d image(s) per message · %s',
+    s.enable and 'enabled' or 'disabled',
+    format_size(s.max_bytes),
+    s.max_per_message,
+    #pairs_list > 0 and table.concat(pairs_list, ' ') or 'no types allowed'
+  )
+end
+
+--- Resolve the mime type of an image reference.
+---
+--- An explicit `media_type` wins, but only when it is one the config allows;
+--- otherwise the file extension decides and an unknown one is refused. No
+--- byte sniffing: a mislabelled file is the caller's problem, and sniffing
+--- would guess wrong on the truncated fixtures tests use.
+--- @param ref ChatMessageImage|string
+--- @param full string Normalized absolute path
+--- @return string|nil media_type
+local function resolve_media_type(ref, full)
+  local s = settings()
+  local explicit = type(ref) == 'table' and ref.media_type or nil
+  if type(explicit) == 'string' and explicit ~= '' then
+    for _, value in pairs(s.media_types) do
+      if value == explicit then
+        return explicit
+      end
+    end
+  end
+  local ext = full:match('%.([%w]+)$')
+  if not ext then
+    return nil
+  end
+  return s.media_types[ext:lower()]
+end
+
+--- Validate one image reference.
+---
+--- Returns a descriptor on success, or nil plus a user-facing reason and a
+--- machine code the HTTP layer maps to a status:
+---   'disabled'    image input is switched off       -> 400
+---   'invalid'     unusable reference (not a path)   -> 400
+---   'bad_type'    extension not in `media_types`    -> 400
+---   'not_found'   file missing / not a regular file -> 400
+---   'not_allowed' outside allowed_path / .git       -> 403
+---   'too_large'   over `max_bytes`                  -> 413
+--- @param ref ChatMessageImage|string
+--- @param cwd string|nil Session cwd for relative paths
+--- @param session string|nil Session whose allowed paths apply
+--- @return table|nil info { full, media_type, size }
+--- @return string|nil err
+--- @return string|nil code
+function M.validate(ref, cwd, session)
+  local s = settings()
+  if not s.enable then
+    return nil, 'Image input is disabled (image.enable = false).', 'disabled'
+  end
+
+  local path = type(ref) == 'table' and ref.path or ref
+  if type(path) ~= 'string' or path == '' then
+    return nil, 'Image reference needs a non-empty path.', 'invalid'
+  end
+
+  -- Remote URLs are a hard no: the plugin would be fetching a location the
+  -- caller chose. Download it first (`@fetch_web`) and reference the file.
+  if path:match('^%a[%w+.-]*://') then
+    return nil,
+      'Remote image URLs are not supported; download the file and reference it.',
+      'invalid'
+  end
+
+  local dir = cwd or vim.fn.getcwd()
+  local full = util.resolve(path, dir)
+  if not full then
+    return nil, 'Invalid image path: ' .. path, 'invalid'
+  end
+
+  if not util.is_allowed_path(full, session) then
+    return nil,
+      'Image path is not in allowed_path: ' .. full,
+      'not_allowed'
+  end
+
+  local media_type = resolve_media_type(ref, full)
+  if not media_type then
+    return nil, 'Unsupported image type: ' .. full, 'bad_type'
+  end
+
+  local uv = vim.uv or vim.loop
+  local stat = uv.fs_stat(full)
+  if not stat or stat.type ~= 'file' then
+    return nil, 'Image file not found: ' .. full, 'not_found'
+  end
+  if stat.size > s.max_bytes then
+    return nil,
+      string.format(
+        'Image too large: %s (%d bytes, limit %d).',
+        full,
+        stat.size,
+        s.max_bytes
+      ),
+      'too_large'
+  end
+
+  return { full = full, media_type = media_type, size = stat.size }
+end
+
+--- Read one image and return its base64 payload.
+--- @param ref ChatMessageImage|string
+--- @param cwd string|nil
+--- @param session string|nil
+--- @return string|nil data Base64 payload
+--- @return string|nil media_type
+--- @return string|nil err
+function M.load(ref, cwd, session)
+  local info, err = M.validate(ref, cwd, session)
+  if not info then
+    return nil, nil, err
+  end
+
+  local fd = io.open(info.full, 'rb')
+  if not fd then
+    return nil, nil, 'Cannot read image file: ' .. info.full
+  end
+  local data = fd:read('*a')
+  fd:close()
+
+  if not data or data == '' then
+    return nil, nil, 'Image file is empty: ' .. info.full
+  end
+
+  return vim.base64.encode(data), info.media_type, nil
+end
+
+--- Build the wire part for a dialect from an already-encoded payload.
+--- @param dialect '"openai"'|'"anthropic"'|'"gemini"'
+--- @param data string Base64 payload
+--- @param media_type string
+--- @return table|nil
+local function build_part(dialect, data, media_type)
+  if dialect == 'openai' then
+    return {
+      type = 'image_url',
+      image_url = {
+        url = string.format('data:%s;base64,%s', media_type, data),
+      },
+    }
+  elseif dialect == 'anthropic' then
+    return {
+      type = 'image',
+      source = {
+        type = 'base64',
+        media_type = media_type,
+        data = data,
+      },
+    }
+  elseif dialect == 'gemini' then
+    return {
+      inline_data = {
+        mime_type = media_type,
+        data = data,
+      },
+    }
+  end
+  return nil
+end
+
+--- Expand a message's image references into dialect parts.
+---
+--- All images of one message are loaded in a single pass, so the file is read
+--- once per request even though the part shape differs per dialect.
+--- @param refs ChatMessageImage[]
+--- @param dialect '"openai"'|'"anthropic"'|'"gemini"'
+--- @param cwd string|nil
+--- @param session string|nil
+--- @return table[]|nil parts
+--- @return string|nil err Why the expansion failed
+function M.parts(refs, dialect, cwd, session)
+  if type(refs) ~= 'table' or #refs == 0 then
+    return nil, nil
+  end
+
+  local limit = M.max_per_message()
+  if limit > 0 and #refs > limit then
+    return nil,
+      string.format(
+        'Too many images in one message: %d (limit %d).',
+        #refs,
+        limit
+      )
+  end
+
+  local parts = {}
+  for _, ref in ipairs(refs) do
+    local data, media_type, err = M.load(ref, cwd, session)
+    if not data then
+      return nil, err
+    end
+    local part = build_part(dialect, data, media_type)
+    if not part then
+      return nil, 'Unsupported image dialect: ' .. tostring(dialect)
+    end
+    parts[#parts + 1] = part
+  end
+  return parts, nil
+end
+
+--- OpenAI chat/completions image part.
+--- @param ref ChatMessageImage|string
+--- @param cwd string|nil
+--- @param session string|nil
+--- @return table|nil part
+--- @return string|nil err
+function M.openai_part(ref, cwd, session)
+  local data, media_type, err = M.load(ref, cwd, session)
+  if not data then
+    return nil, err
+  end
+  return build_part('openai', data, media_type), nil
+end
+
+--- Anthropic image content block.
+--- @param ref ChatMessageImage|string
+--- @param cwd string|nil
+--- @param session string|nil
+--- @return table|nil block
+--- @return string|nil err
+function M.anthropic_block(ref, cwd, session)
+  local data, media_type, err = M.load(ref, cwd, session)
+  if not data then
+    return nil, err
+  end
+  return build_part('anthropic', data, media_type), nil
+end
+
+--- Gemini `inline_data` part.
+--- @param ref ChatMessageImage|string
+--- @param cwd string|nil
+--- @param session string|nil
+--- @return table|nil part
+--- @return string|nil err
+function M.gemini_part(ref, cwd, session)
+  local data, media_type, err = M.load(ref, cwd, session)
+  if not data then
+    return nil, err
+  end
+  return build_part('gemini', data, media_type), nil
+end
+
+--- Text view of a message, whatever its content shape.
+---
+--- `content` stays a string in this project's history, so this only guards
+--- against a hand-built message (tests, imported session) that carries nil.
+--- @param msg table
+--- @return string
+function M.text(msg)
+  if type(msg) ~= 'table' or type(msg.content) ~= 'string' then
+    return ''
+  end
+  return msg.content
+end
+
+--- Validate every image reference carried by a request's messages.
+---
+--- Runs at the protocol funnel before any provider builds a body, so an
+--- unusable image (missing file, oversized, outside allowed_path) ends the
+--- turn with a readable reason for every dialect. Without it, Anthropic and
+--- Gemini would only discover the problem while encoding and could not
+--- report it as a message.
+--- @param messages table[]
+--- @param cwd string|nil
+--- @param session string|nil
+--- @return boolean|nil ok True when everything is usable
+--- @return string|nil err First failure reason
+--- @return string|nil code Failure class of `err` (see M.validate), so an
+---   HTTP caller can answer 403 / 413 instead of a flat 400
+function M.validate_messages(messages, cwd, session)
+  if type(messages) ~= 'table' then
+    return true
+  end
+  local limit = M.max_per_message()
+  for _, msg in ipairs(messages) do
+    local refs = type(msg) == 'table' and msg.images or nil
+    if type(refs) == 'table' and #refs > 0 then
+      if limit > 0 and #refs > limit then
+        return nil,
+          string.format(
+            'Too many images in one message: %d (limit %d).',
+            #refs,
+            limit
+          ),
+          'invalid'
+      end
+      for _, ref in ipairs(refs) do
+        local info, err, code = M.validate(ref, cwd, session)
+        if not info then
+          return nil, err, code
+        end
+      end
+    end
+  end
+  return true
+end
+
+--- Expand every message that carries images into the openai dialect.
+---
+--- This is the funnel for the ~28 flat OpenAI-compatible providers: none of
+--- them knows about `images`, they all put `opt.messages` into the body
+--- verbatim, so converting once in `chat.protocol.request` covers all of
+--- them and new providers get image support for free. Anthropic and Gemini
+--- have their own converters (they need a different block shape) and call
+--- `M.parts` themselves.
+---
+--- The returned list is a copy: the session history (and the cache file) must
+--- never see the expanded form, only the reference.
+--- @param messages table[]
+--- @param dialect '"openai"'|'"anthropic"'|'"gemini"'
+--- @param cwd string|nil
+--- @param session string|nil
+--- @return table[]|nil messages Expanded copy, or nil on failure
+--- @return string|nil err Why the expansion failed
+function M.apply(messages, dialect, cwd, session)
+  if type(messages) ~= 'table' then
+    return messages
+  end
+
+  local changed = false
+  local out = {}
+  for i, msg in ipairs(messages) do
+    local images = type(msg) == 'table' and msg.images or nil
+    if type(images) == 'table' and #images > 0 then
+      local parts, err = M.parts(images, dialect, cwd, session)
+      if not parts then
+        return nil, err
+      end
+      local copy = {}
+      for k, v in pairs(msg) do
+        copy[k] = v
+      end
+      copy.images = nil
+
+      local blocks = {}
+      local text = M.text(msg)
+      if text ~= '' then
+        blocks[#blocks + 1] = { type = 'text', text = text }
+      end
+      for _, part in ipairs(parts) do
+        blocks[#blocks + 1] = part
+      end
+      copy.content = blocks
+      out[i] = copy
+      changed = true
+    else
+      out[i] = msg
+    end
+  end
+
+  if not changed then
+    return messages
+  end
+  return out
+end
+
+return M
+

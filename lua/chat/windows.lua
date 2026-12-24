@@ -133,10 +133,13 @@ local function dispatch_skill(session, text, origin)
   end
 
   -- Table return: full control over message role and LLM request
-  if type(output) == 'table' and output.content then
+  if type(output) == 'table' and (output.content or output.images) then
     local msg = {
       role = output.role or 'assistant',
-      content = output.content,
+      content = output.content or '',
+      -- Image references travel with the message; the bytes are read and
+      -- encoded by the protocol layer when the request body is built.
+      images = output.images,
       created = os.time(),
     }
     sessions.append_message(session, msg)
@@ -443,8 +446,11 @@ function M.send_message(session, content, entry)
 
   -- Whitespace-only content would append an empty user message and start a
   -- pointless request. Report it as handled so the queue drops it instead of
-  -- retrying.
-  if vim.trim(content) == '' then
+  -- retrying. A message carrying image references is never empty, even when
+  -- the caption is blank: the picture is the message.
+  local images = entry and entry.images or nil
+  local has_images = type(images) == 'table' and #images > 0
+  if vim.trim(content) == '' and not has_images then
     log.debug('Skip empty message for session: ' .. session)
     return true
   end
@@ -461,6 +467,9 @@ function M.send_message(session, content, entry)
   local msg = {
     role = 'user',
     content = content,
+    -- Image references ride along with the user turn; the protocol layer
+    -- reads and base64-encodes the files when it builds the request body.
+    images = has_images and images or nil,
     created = os.time(),
   }
   sessions.append_message(session, msg)

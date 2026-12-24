@@ -41,6 +41,7 @@ unified environment.
 - **🧠 Memory & User Profiles** - Three-tier memory (working, daily, long-term) plus per-user preferences
 - **🛠️ 49 Built-in Tools** - Files, Git, search, web, email, scheduling, and more
 - **🧩 Slash Commands** - Built-in skills plus your own via `register_skill()`
+- **🖼️ Multimodal Image Input** - `/image` or `images` in `POST /` sends local pictures to vision models; history keeps only the reference
 - **🔍 Lazy Tool Discovery** - Only essential tools per request; the rest activate on demand
 - **🔄 Parallel Sessions** - Multiple conversations, each with its own model and cwd
 - **🔌 MCP Protocol** - Native Model Context Protocol over stdio and HTTP

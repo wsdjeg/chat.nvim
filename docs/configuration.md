@@ -937,6 +937,35 @@ continuation = {
 
 ---
 
+## Image Input Configuration
+
+Session history stores only a *reference* per image (`path` + `media_type`); the file is read and base64-encoded when a request body is built. That keeps the session cache file and the prefix fingerprint small, at the cost of re-reading the file on every request that still carries the message.
+
+```lua
+image = {
+  enable = true,                       -- Set false to reject image input
+  max_bytes = 5 * 1024 * 1024,         -- Largest single image (default: 5 MB)
+  max_per_message = 4,                 -- Most images one message may carry
+  media_types = {                      -- Extension -> media type whitelist
+    png = 'image/png',
+    jpg = 'image/jpeg',
+    jpeg = 'image/jpeg',
+    webp = 'image/webp',
+    gif = 'image/gif',
+  },
+}
+```
+
+### Notes
+
+- Images are attached with [`/image <path> [caption]`](./usage/#skills-slash-commands) or the `images` field of [`POST /`](./api/http/#post-). A message may carry a picture with no caption.
+- Every path goes through the same `allowed_path` gate as `read_file`; `.git` and anything outside the session's roots is refused. Remote URLs are rejected — download the file first (`@fetch_web`) and reference it.
+- The extension decides the media type (no byte sniffing). An extension missing from `media_types` is refused with a readable error.
+- Exceeding `max_bytes`, an unreadable file or a disallowed path aborts the turn with an error message instead of sending the request without the picture.
+- The history keeps references only, so `GET /messages` returns `{ path, media_type }` and never base64 bytes.
+
+---
+
 ## system_prompt Usage Examples
 
 Here are different ways to use the `system_prompt` option:
@@ -1116,6 +1145,13 @@ require('chat').setup({
         return 'Hello, ' .. (args or 'world') .. '!'
       end,
     },
+  },
+
+  -- Multimodal image input
+  image = {
+    enable = true,
+    max_bytes = 5 * 1024 * 1024,
+    max_per_message = 4,
   },
 
   -- MCP servers (optional)

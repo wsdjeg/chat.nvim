@@ -51,10 +51,15 @@ end
 
 M.hash_string = hash_string
 
---- Fingerprint one request message: role, content, tool call names and
---- arguments, tool_call_id. reasoning_content is deliberately excluded -
---- most providers do not resend it, so counting it would report phantom
---- breaks.
+--- Fingerprint one request message: role, content, image references, tool
+--- call names and arguments, tool_call_id. reasoning_content is deliberately
+--- excluded - most providers do not resend it, so counting it would report
+--- phantom breaks.
+---
+--- `images` participates through its reference (path, media type and file
+--- size), not its bytes: the history stores references only (see
+--- chat.protocol.images), so a swapped or resized file is still detected
+--- without hashing a multi-megabyte payload.
 ---@param m table
 ---@return string
 local function hash_message(m)
@@ -64,6 +69,25 @@ local function hash_message(m)
   end
   if type(m.tool_call_id) == 'string' then
     parts[#parts + 1] = m.tool_call_id
+  end
+  if type(m.images) == 'table' then
+    local refs = {}
+    for _, image in ipairs(m.images) do
+      if type(image) == 'table' then
+        local path = type(image.path) == 'string' and image.path or ''
+        refs[#refs + 1] = path
+        refs[#refs + 1] = tostring(image.media_type or '')
+        local size = 0
+        if path ~= '' then
+          local ok, stat = pcall(vim.uv.fs_stat, path)
+          if ok and stat and type(stat.size) == 'number' then
+            size = stat.size
+          end
+        end
+        refs[#refs + 1] = tostring(size)
+      end
+    end
+    parts[#parts + 1] = table.concat(refs, '\3')
   end
   if type(m.tool_calls) == 'table' then
     local tcs = {}

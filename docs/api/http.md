@@ -136,7 +136,8 @@ Push a message to a session's message queue. The message will be delivered once 
 ```json
 {
   "session": "2024-01-15-10-30-00",
-  "content": "Hello from external app!"
+  "content": "What does this error mean?",
+  "images": [ { "path": "screenshots/err.png" } ]
 }
 ```
 
@@ -145,23 +146,41 @@ Push a message to a session's message queue. The message will be delivered once 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `session` | string | Yes | Target session ID |
-| `content` | string | Yes | Message content |
+| `content` | string | No* | Message content (may be empty when `images` is set) |
+| `images` | array | No | Local image references to attach (see below) |
+
+\* At least one of `content` (non-empty) or `images` must be present.
+
+**Image references:** each entry is `{ "path": "relative/or/absolute.png" }` or a bare path string. Upload the file first with [`POST /session/{id}/upload`](#post-sessionidupload), then reference its relative path — the plugin only reads local files (remote URLs are rejected) and checks `allowed_path` plus `image.max_bytes`.
 
 **Response Status Codes:**
 
 | Status Code | Description |
 |---|---|
 | 204 | Success - message queued |
-| 400 | Invalid JSON body or missing required fields |
+| 400 | Invalid JSON body, missing required fields, or unusable image reference |
 | 401 | Invalid or missing API key |
+| 403 | Image path outside `allowed_path` (or inside `.git`) |
+| 413 | Image exceeds `image.max_bytes` |
 
 **Example:**
 
 ```bash
+# Plain text message
 curl -X POST http://127.0.0.1:7777/ \
   -H "X-API-Key: your-secret-key" \
   -H "Content-Type: application/json" \
   -d '{"session": "2024-01-15-10-30-00", "content": "What is the weather today?"}'
+
+# Upload a screenshot, then send it as a turn
+curl -X POST "http://127.0.0.1:7777/session/2024-01-15-10-30-00/upload?path=screenshots/err.png" \
+  -H "X-API-Key: your-secret-key" \
+  --data-binary @err.png
+
+curl -X POST http://127.0.0.1:7777/ \
+  -H "X-API-Key: your-secret-key" \
+  -H "Content-Type: application/json" \
+  -d '{"session": "2024-01-15-10-30-00", "content": "What does this error mean?", "images": [{"path": "screenshots/err.png"}]}'
 ```
 
 ---
@@ -449,6 +468,7 @@ Get the message list for a specific session, with optional pagination.
 | `role` | string | Message role: `user` / `assistant` / `tool`. Absent for UI-only messages (see note below) |
 | `content` | string | Message content; absent for tool-call-only messages and UI-only messages |
 | `reasoning_content` | string | Reasoning content (for thinking models) |
+| `images` | array | Image references attached to the message (`{ path, media_type }`); references only — never base64 bytes |
 | `tool_calls` | array | Tool calls made by assistant |
 | `tool_call_id` | string | Tool call ID (for `tool` role messages) |
 | `created` | number | Unix timestamp |

@@ -317,6 +317,25 @@ local function generate_message(msg)
       .. '</div>'
   end
 
+  -- Image references: the share page shows which file was attached. The
+  -- preview is a single self-contained HTML file, so the bytes (which the
+  -- history does not carry anyway) are not embedded.
+  if type(msg.images) == 'table' and #msg.images > 0 then
+    html = html .. '<div class="message-images">'
+    for _, image in ipairs(msg.images) do
+      local path = type(image) == 'table' and image.path
+        or (type(image) == 'string' and image or nil)
+      if type(path) == 'string' and path ~= '' then
+        html = html
+          .. string.format(
+            '<div class="message-image">[image: %s]</div>',
+            escape_html(path)
+          )
+      end
+    end
+    html = html .. '</div>'
+  end
+
   -- On complete message
   if msg.on_complete then
     html = html

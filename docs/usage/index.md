@@ -537,6 +537,7 @@ chat.nvim includes a built-in skill system that lets you type `/name [args]` in 
 | `/cwd <path>`     | Change working directory                             |
 | `/pin`            | Toggle pin status of current session                 |
 | `/title [text]`   | Set session title (shows input UI if no text given)  |
+| `/image <path> [caption]` | Send a local image to the model (see [Images](#images)) |
 | `/retry`          | Retry last request                                   |
 | `/restart`        | Restart Neovim via `:restart` (Neovim 0.12+); refused only while a request is in flight |
 | `/toggle-force-push` | Toggle force push protection for current session |
@@ -566,6 +567,24 @@ When no arguments are provided for `/model` and `/provider`, a selection UI (`vi
 `/reasoning <level>` stores the reasoning effort in the session and shows it as its own pill in the input window title. Only the portable levels (`low`, `medium`, `high`) are accepted; `off`, `none` or `default` clear it and remove the pill. The value is stored verbatim and each provider translates — or ignores — it when building the request body, so the pill describes intent, not a guarantee that the provider honours it. New sessions start at the config default, which is `high`.
 
 Sessions saved before this field existed have no reasoning effort stored. Loading such a session fills it in from the current config default (and rewrites the cache file once), so every loaded session reports a level. A session that explicitly cleared the level keeps `''` — only a genuinely absent field is backfilled.
+
+### Images
+
+Attach a local picture to a turn with `/image`:
+
+```
+/image screenshots/err.png What does this error mean?
+/image "my shot.png"          # quoted path, no caption
+/image status                 # show the current limits
+```
+
+The caption becomes the user message text; it may be empty when the picture is the whole message. The reference is resolved against the session's `cwd` and must pass the same `allowed_path` gate as `read_file` — remote URLs are rejected (download the file first with `@fetch_web`). The extension picks the media type (no byte sniffing); anything outside `image.media_types` is refused.
+
+The session history stores only the reference (`{ path, media_type }`), never base64 bytes: the file is read and encoded when a request body is built. That keeps the cache file and the provider prefix fingerprint small, at the cost of re-reading the file for every request that still carries the message. Rendering shows a `[image: path]` line.
+
+A message may carry several images (`image.max_per_message`, default 4) and a single file may not exceed `image.max_bytes` (default 5 MB). An unreadable, oversized or disallowed file aborts the turn with a readable error instead of sending the request without the picture. See [Image Input Configuration](../configuration/#image-input-configuration) for the options.
+
+The same works over the API: `POST /` takes an `images` array (see [`POST /`](../api/http/#post-)), and [`GET /messages`](../api/http/#get-messages) returns the references.
 
 ### Completion
 

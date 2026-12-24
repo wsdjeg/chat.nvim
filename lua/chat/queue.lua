@@ -18,6 +18,7 @@ local MAX_RETRIES = 3
 --- slot, so a retried message keeps its origin.
 ---@class ChatQueueEntry
 ---@field content string message content
+---@field images? ChatMessageImage[] image references (paths, not bytes)
 ---@field origin? 'local'|'http'|'integration'|'scheduler' message source
 
 -- Stop timer when no messages

@@ -39,6 +39,47 @@ local function failure_reason(name, provider_ok, provider)
   return 'Failed to start the request. Press r to retry.'
 end
 
+--- Prepare the request messages for a provider.
+---
+--- Every image reference is validated first, whatever the dialect: a missing
+--- file, an oversized picture or a path outside allowed_path must stop the
+--- turn with a readable reason instead of letting the model answer a question
+--- it cannot see (or letting a provider throw while encoding).
+---
+--- Only the OpenAI-shaped dialect is expanded here. The ~28 flat providers
+--- just copy `opt.messages` into their body, so doing it once in this funnel
+--- covers all of them and a provider added later gets image support without
+--- knowing about images. Anthropic and Gemini expand inside their own
+--- converters, which need a different block shape.
+--- @param name string Provider module name
+--- @param provider table The loaded provider module
+--- @param messages table[] Request messages
+--- @param session string Session id
+--- @return table[]|nil messages Messages ready for the provider body
+--- @return string|nil err Why the preparation failed
+local function prepare_images(name, provider, messages, session)
+  local ok, images = pcall(require, 'chat.protocol.images')
+  if not ok then
+    return messages, nil
+  end
+
+  local cwd = sessions.getcwd(session)
+  local validated, err = images.validate_messages(messages, cwd, session)
+  if not validated then
+    return nil, err
+  end
+
+  if (provider.protocol or 'openai') ~= 'openai' then
+    return messages, nil
+  end
+
+  local expanded, expand_err = images.apply(messages, 'openai', cwd, session)
+  if not expanded then
+    return nil, expand_err or 'Failed to load image'
+  end
+  return expanded, nil
+end
+
 --- Start an LLM request for a session.
 --- @param opt table { session = string, messages = table }
 --- @return integer|nil jobid Job id of the started request
@@ -55,6 +96,15 @@ function M.request(opt)
   local ok, provider = pcall(require, 'chat.providers.' .. tostring(name))
 
   if ok and type(provider) == 'table' and type(provider.request) == 'function' then
+    local messages, expand_err =
+      prepare_images(name, provider, opt.messages, opt.session)
+    if not messages then
+      -- An unreadable / oversized / disallowed image must stop the turn
+      -- with a readable reason: sending the request without the picture
+      -- would make the model answer a question it cannot see.
+      return nil, expand_err
+    end
+
     local ok2, std =
       pcall(require, 'chat.protocol.' .. (provider.protocol or 'openai'))
     if ok2 then
@@ -63,7 +113,7 @@ function M.request(opt)
         on_stderr = std.on_stderr,
         on_exit = std.on_exit,
         session = opt.session,
-        messages = opt.messages,
+        messages = messages,
       })
       if jobid and jobid > 0 then
         return jobid

@@ -108,6 +108,11 @@ nav_order: 1
     <h3>⚡ Streaming Responses</h3>
     <p>Real-time AI responses with cancellation support, RenderMarkdown rendering, auto-continuation, and token usage tracking.</p>
   </div>
+
+  <div class="feature-card">
+    <h3>🖼️ Multimodal Image Input</h3>
+    <p>Attach local pictures with <code>/image</code> or the <code>images</code> field of <code>POST /</code>; the model sees them through OpenAI, Anthropic and Gemini protocols while the history keeps only the reference.</p>
+  </div>
 </div>
 
 ---

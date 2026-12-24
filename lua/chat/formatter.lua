@@ -126,7 +126,11 @@ function M.generate_message(message, session)
     end
     return msg
   elseif message.role == 'user' then
-    local content = vim.split(message.content, '\n')
+    -- `content` is always a string in the history (images are references),
+    -- but a hand-built message (test fixture, imported session) may carry
+    -- nil; splitting nil would throw and hide the rest of the page.
+    local text = type(message.content) == 'string' and message.content or ''
+    local content = vim.split(text, '\n')
     local msg = {
       '['
         .. os.date(config.config.strftime, message.created)
@@ -138,6 +142,18 @@ function M.generate_message(message, session)
     if #content > 1 then
       for i = 2, #content do
         table.insert(msg, content[i])
+      end
+    end
+    -- Image references are rendered as a plain `[image: path]` line: the
+    -- window never decodes the picture, it only says which file was
+    -- attached, and the model sees the actual bytes via the protocol layer.
+    if type(message.images) == 'table' then
+      for _, image in ipairs(message.images) do
+        local path = type(image) == 'table' and image.path
+          or (type(image) == 'string' and image or nil)
+        if type(path) == 'string' and path ~= '' then
+          table.insert(msg, '[image: ' .. path .. ']')
+        end
       end
     end
     table.insert(msg, '')

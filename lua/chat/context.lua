@@ -145,16 +145,18 @@ function M.truncate_messages(messages, config)
         end
       end
       if #valid_tool_calls == 0 then
-        -- No valid tool_calls remain; keep message only if it has text content
-        if
-          msg.content
-          and type(msg.content) == 'string'
-          and #msg.content > 0
-        then
+        -- No valid tool_calls remain; keep the message only if it still
+        -- carries something to show the model: text or image references. A
+        -- picture-only turn has an empty caption and would otherwise be
+        -- dropped here.
+        local has_text = type(msg.content) == 'string' and #msg.content > 0
+        local has_images =
+          type(msg.images) == 'table' and #msg.images > 0
+        if has_text or has_images then
           msg.tool_calls = nil
           table.insert(cleaned2, msg)
         end
-        -- else: remove message entirely (only had tool_calls, no text)
+        -- else: remove message entirely (only had tool_calls, no payload)
       else
         msg.tool_calls = valid_tool_calls
         table.insert(cleaned2, msg)

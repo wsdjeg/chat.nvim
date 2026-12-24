@@ -1227,7 +1227,25 @@ local function handle_search(client, path)
   response.send_json(client, 200, sessions.search_messages(session_id, q))
 end
 
+--- Map an image validation failure code onto an HTTP status.
+--- @param code string|nil Failure code from chat.protocol.images
+--- @return integer status
+local function image_error_status(code)
+  if code == 'not_allowed' then
+    return 403
+  elseif code == 'too_large' then
+    return 413
+  end
+  return 400
+end
+
 --- POST /: push message to session (existing behavior)
+---
+--- `images` is an optional array of references (`{ "path": "shots/err.png" }`
+--- or a bare path string). Only the reference is queued; the file is read and
+--- base64-encoded when the request body is built, so the history and the cache
+--- file stay small. Upload the picture first with
+--- `POST /session/:id/upload?path=...`.
 local function handle_push_message(client, body, content_length)
   local ok, obj = pcall(vim.json.decode, body:sub(1, content_length))
   if not ok or type(obj) ~= 'table' then
@@ -1237,14 +1255,88 @@ local function handle_push_message(client, body, content_length)
 
   local session = obj.session
   local content = obj.content
+  local raw_images = obj.images
 
-  if type(session) ~= 'string' or type(content) ~= 'string' then
+  if type(session) ~= 'string' then
     response.send_response(client, 400)
     return
   end
 
+  -- `images` is optional; when present it must be a list of references.
+  local images = nil
+  if raw_images ~= nil and raw_images ~= vim.NIL then
+    if type(raw_images) ~= 'table' then
+      response.send_json(client, 400, {
+        error = 'images must be an array of references',
+      })
+      return
+    end
+    images = {}
+    for _, entry in ipairs(raw_images) do
+      if type(entry) == 'string' then
+        images[#images + 1] = { path = entry }
+      elseif type(entry) == 'table' and type(entry.path) == 'string' then
+        images[#images + 1] = {
+          path = entry.path,
+          media_type = type(entry.media_type) == 'string'
+              and entry.media_type
+            or nil,
+        }
+      else
+        response.send_json(client, 400, {
+          error = 'each image needs a string path',
+        })
+        return
+      end
+    end
+    if #images == 0 then
+      images = nil
+    end
+  end
+
+  -- Content may be omitted for a picture-only turn, but one of the two has to
+  -- carry something: a request with neither is a mistake, not an empty turn.
+  if content == vim.NIL then
+    content = nil
+  end
+  if content == nil then
+    content = ''
+  end
+  if type(content) ~= 'string' then
+    response.send_response(client, 400)
+    return
+  end
+  if content == '' and not images then
+    response.send_response(client, 400)
+    return
+  end
+
+  -- Validate the references now so the caller gets a real status code instead
+  -- of a request that is queued and then fails after the reply was already
+  -- sent (202/204 gives the client nothing to react to).
+  if images then
+    local ok_images, image_mod = pcall(require, 'chat.protocol.images')
+    if not ok_images then
+      response.send_json(client, 500, { error = 'Image support unavailable' })
+      return
+    end
+    local cwd = sessions.getcwd(session)
+    local validated, err, code = image_mod.validate_messages(
+      { { images = images } },
+      cwd,
+      session
+    )
+    if not validated then
+      response.send_json(client, image_error_status(code), {
+        error = err or 'Invalid image reference',
+      })
+      return
+    end
+  end
+
   require('chat.queue').push(session, {
     content = content,
+    images = images,
     origin = 'http',
   })
   response.send_response(client, 204)

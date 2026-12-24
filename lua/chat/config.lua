@@ -49,6 +49,7 @@ local M = {}
 ---@field cache? table Prefix cache probe configuration
 ---@field usage_stats? table Per provider/model request & token accounting
 ---@field skills? table[] User-defined skills
+---@field image? table Multimodal image input options
 ---@field tools? table Tool discovery configuration
 
 --- Pristine UI glyph defaults.
@@ -249,6 +250,30 @@ local default = {
     enable = true,
     -- Maximum number of continuation requests per response (default: 3).
     max_continuations = 3,
+  },
+  -- Multimodal image input. Session history stores only a reference
+  -- (`{ path, media_type }`) per image; the file is read and base64-encoded
+  -- when a request body is built (see chat.protocol.images), so the cache
+  -- file stays small and the provider prefix stays stable.
+  image = {
+    -- Set false to reject every image reference (`/image`, `POST /` with
+    -- `images`) instead of sending it.
+    enable = true,
+    -- Largest single image accepted, in bytes (default: 5 MB). OpenAI caps
+    -- a single image at 20 MB, Anthropic at 5 MB; an oversized file is
+    -- refused locally with a readable error instead of a confusing 400.
+    max_bytes = 5 * 1024 * 1024,
+    -- Most images one message may carry (default: 4).
+    max_per_message = 4,
+    -- Extension -> media type whitelist. The extension is the only signal
+    -- (no byte sniffing); anything not listed here is refused.
+    media_types = {
+      png = 'image/png',
+      jpg = 'image/jpeg',
+      jpeg = 'image/jpeg',
+      webp = 'image/webp',
+      gif = 'image/gif',
+    },
   },
   -- Result window paging. A long session is rendered one page at a time
   -- instead of formatting the whole history on every redraw, and the first

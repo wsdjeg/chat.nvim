@@ -196,6 +196,24 @@ local function build_entry(idx, m, kind)
     entry.tool_calls = names
   end
 
+  -- Image references travel as metadata only: the model already receives
+  -- the bytes through the protocol layer, and base64 in a history reply
+  -- would blow the byte budget this tool exists to respect.
+  if type(m.images) == 'table' and #m.images > 0 then
+    local refs = {}
+    for _, image in ipairs(m.images) do
+      if type(image) == 'table' and type(image.path) == 'string' then
+        refs[#refs + 1] = {
+          path = image.path,
+          media_type = image.media_type,
+        }
+      end
+    end
+    if #refs > 0 then
+      entry.images = refs
+    end
+  end
+
   -- A tool result is meaningless without the tool that produced it; older
   -- caches may lack tool_call_state, so the field is optional.
   if m.role == 'tool' and type(m.tool_call_state) == 'table' then

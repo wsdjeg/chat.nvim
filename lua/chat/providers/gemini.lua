@@ -60,6 +60,8 @@ function M.request(opt)
   local messages = opt.messages
   local gemini_contents = {}
   local system_instruction = nil
+  local images = require('chat.protocol.images')
+  local cwd = sessions.getcwd(opt.session)
 
   -- Convert OpenAI message format to Gemini format
   for _, msg in ipairs(messages) do
@@ -78,21 +80,50 @@ function M.request(opt)
         }
       end
     elseif msg.role == 'user' then
+      -- Image references are expanded here (Gemini wants `inline_data`
+      -- parts next to the text part); the history only carries references.
+      local parts = {}
+      local text = images.text(msg)
+      if text ~= '' then
+        table.insert(parts, { text = text })
+      end
+      local refs = type(msg.images) == 'table' and msg.images or nil
+      if refs and #refs > 0 then
+        local image_parts, err = images.parts(refs, 'gemini', cwd, opt.session)
+        if image_parts then
+          for _, part in ipairs(image_parts) do
+            table.insert(parts, part)
+          end
+        else
+          -- Validation runs in the protocol funnel before the provider is
+          -- called, so this only fires when the file vanished in between.
+          -- Keep the turn alive with the text part and say why the picture
+          -- is missing instead of throwing out of the request builder.
+          log.error('Failed to load image: ' .. tostring(err))
+          table.insert(parts, {
+            text = '[image unavailable: ' .. tostring(err) .. ']',
+          })
+        end
+      end
+      if #parts == 0 then
+        -- A part without a usable field makes the whole request fail with a
+        -- 400 from the Gemini API.
+        table.insert(parts, { text = '' })
+      end
       table.insert(gemini_contents, {
         role = 'user',
-        parts = {
-          { text = msg.content },
-        },
+        parts = parts,
       })
     elseif msg.role == 'assistant' then
       -- Skip empty assistant turns (reasoning-only truncated responses have
       -- nil content): a part without a usable field makes the whole request
       -- fail with a 400 from the Gemini API.
-      if type(msg.content) == 'string' and #msg.content > 0 then
+      local text = images.text(msg)
+      if #text > 0 then
         table.insert(gemini_contents, {
           role = 'model', -- Gemini uses 'model' instead of 'assistant'
           parts = {
-            { text = msg.content },
+            { text = text },
           },
         })
       end

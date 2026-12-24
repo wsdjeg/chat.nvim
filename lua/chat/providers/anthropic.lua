@@ -27,7 +27,7 @@ function M.request(opt)
     return nil
   end
 
-  local system_prompt, anthropic_messages = require('chat.protocol.anthropic').convert_message(opt.messages)
+  local system_prompt, anthropic_messages = require('chat.protocol.anthropic').convert_message(opt.messages, opt.session)
 
   -- Build request body
   local body = {

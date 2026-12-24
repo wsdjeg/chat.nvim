@@ -24,6 +24,7 @@ CONTENTS                                                                *chat*
       Memory System Configuration                  |chat-memory-system-configuration|
       User Profile Configuration                    |chat-user-profile-configuration|
       Skills Configuration                            |chat-skills-configuration|
+      Image Input Configuration                  |chat-image-configuration|
       Auto-Retry Configuration                      |chat-auto-retry-configuration|
       system_prompt Usage Examples                |chat-system_prompt-usage-examples|
       MCP Server Configuration                    |chat-mcp-server-configuration|
@@ -100,10 +101,17 @@ all within one unified environment, using a clean, floating window interface.
 - **Skills (Slash Commands)**: Type `/name [args]` in the prompt window to
   invoke built-in and custom commands without LLM round-trips. Built-in skills
   include `/clear`, `/new`, `/delete`, `/trash`, `/restore`, `/model`,
-  `/provider`, `/reasoning`, `/cwd`, `/pin`, `/title`, `/retry`, `/restart`,
-  `/toggle-force-push`, `/nvim-messages`, `/setup-nvim-plugin-test`, and
-  `/help`. Custom skills can be registered via configuration, Lua API, or
-  file-based auto-load
+  `/provider`, `/reasoning`, `/cwd`, `/pin`, `/title`, `/image`, `/retry`,
+  `/restart`, `/toggle-force-push`, `/nvim-messages`,
+  `/setup-nvim-plugin-test`, and `/help`. Custom skills can be registered via
+  configuration, Lua API, or file-based auto-load
+- **Multimodal Image Input**: Attach local pictures with `/image <path>
+  [caption]` or the `images` field of `POST /`; the model sees them through
+  OpenAI, Anthropic and Gemini protocols. The history stores only the
+  reference (`path` + media type) - the file is read and base64-encoded when
+  a request body is built - so the cache file and the prompt-cache prefix
+  stay small. Paths pass the same `allowed_path` gate as `read_file` and
+  remote URLs are refused
 - **User Profiles (人物画像)**: Store user preferences, skills, and background
   as markdown files for personalized AI assistance
 - **Zettelkasten Integration**: Note-taking support via `@zettelkasten_create`
@@ -579,7 +587,44 @@ fields.
 See |chat-skills-slash-commands| for the list of built-in skills.
 
 ------------------------------------------------------------------------------
- 4.10 Auto-Retry Configuration                    *chat-auto-retry-configuration*
+ 4.10 Image Input Configuration                     *chat-image-configuration*
+
+Session history stores only a reference per image (`path` + `media_type`);
+the file is read and base64-encoded when a request body is built. That keeps
+the session cache file and the prompt-cache prefix small, at the cost of
+re-reading the file on every request that still carries the message.
+>
+    image = {
+      enable = true,                  -- Set false to reject image input
+      max_bytes = 5 * 1024 * 1024,    -- Largest single image (default 5 MB)
+      max_per_message = 4,            -- Most images one message may carry
+      media_types = {                 -- Extension -> media type whitelist
+        png = 'image/png',
+        jpg = 'image/jpeg',
+        jpeg = 'image/jpeg',
+        webp = 'image/webp',
+        gif = 'image/gif',
+      },
+    }
+<
+
+Notes:
+- Images are attached with |chat-skills-slash-commands| (`/image <path>
+  [caption]`) or the `images` field of `POST /` (see |chat-api-endpoints|).
+  A message may carry a picture with no caption.
+- Every path passes the same `allowed_path` gate as `read_file`; `.git` and
+  anything outside the session's roots is refused. Remote URLs are rejected -
+  download the file first (`@fetch_web`) and reference it.
+- The extension decides the media type (no byte sniffing); an extension
+  missing from `media_types` is refused with a readable error.
+- Exceeding `max_bytes`, an unreadable file or a disallowed path aborts the
+  turn with an error message instead of sending the request without the
+  picture.
+- The history keeps references only, so `GET /messages` returns
+  `{ path, media_type }` and never base64 bytes.
+
+------------------------------------------------------------------------------
+ 4.11 Auto-Retry Configuration                    *chat-auto-retry-configuration*
 
 chat.nvim automatically retries LLM requests that fail due to connection
 errors, timeouts, or a free API rate limit (429 "requests too frequent").
@@ -610,7 +655,7 @@ Retryable curl exit codes: 6 (DNS), 7 (connect), 28 (timeout), 35 (SSL),
 52 (empty reply), 56 (receive failure), 92 (HTTP/2 stream error).
 
 ------------------------------------------------------------------------------
- 4.11 system_prompt Usage Examples                |chat-system_prompt-usage-examples*
+ 4.12 system_prompt Usage Examples                |chat-system_prompt-usage-examples*
 
 Here are different ways to use the `system_prompt` option:
 
@@ -644,7 +689,7 @@ Here are different ways to use the `system_prompt` option:
 <
 
 ------------------------------------------------------------------------------
- 4.12 MCP Server Configuration                    *chat-mcp-server-configuration*
+ 4.13 MCP Server Configuration                    *chat-mcp-server-configuration*
 
 chat.nvim supports Model Context Protocol (MCP) servers for extended tool
 capabilities. MCP allows you to connect external tool servers that provide
@@ -689,7 +734,7 @@ MCP tools are automatically prefixed with `mcp_<server>_<tool>` format:
 <
 
 ------------------------------------------------------------------------------
- 4.13 IM Integration Configuration                *chat-im-integration-configuration*
+ 4.14 IM Integration Configuration                *chat-im-integration-configuration*
 
 Configure instant messaging platform integrations:
 >
@@ -732,7 +777,7 @@ Configure instant messaging platform integrations:
 <
 
 ------------------------------------------------------------------------------
- 4.14 Complete Configuration Example              *chat-complete-configuration-example*
+ 4.15 Complete Configuration Example              *chat-complete-configuration-example*
 
 >
     require('chat').setup({
@@ -815,6 +860,13 @@ Configure instant messaging platform integrations:
             return 'Hello, ' .. (args or 'world') .. '!'
           end,
         },
+      },
+
+      -- Multimodal image input
+      image = {
+        enable = true,
+        max_bytes = 5 * 1024 * 1024,
+        max_per_message = 4,
       },
 
       -- MCP servers configuration
@@ -932,6 +984,7 @@ window to invoke commands without sending a message to the LLM.
 | `/cwd <path>`      | Change working directory                             |
 | `/pin`             | Toggle pin status of current session                 |
 | `/title [text]`    | Set session title (shows input UI if no text given)  |
+| `/image <path> [caption]` | Send a local image to the model (see |chat-image-configuration|) |
 | `/retry`           | Retry last request                                   |
 | `/restart`         | Restart Neovim via `:restart` (Neovim 0.12+); refused only while a request is in flight |
 | `/toggle-force-push` | Toggle force push protection for current session   |
@@ -2587,6 +2640,15 @@ Notes on selected endpoints:
 - `/session/:id/search` - requires `q`, answers `{ count, indices }`
 - `/session/:id/upload` - the raw request body is written as-is (binary safe);
   `path=<relative>` or the `X-Filename` header names the file
+- `/` - request body `{"session": "<id>", "content": "<text>", "images": [
+  {"path": "shot.png"} ]}`; `images` is optional and is an array of local
+  references (a bare path string is accepted too), `content` may be empty
+  when `images` is non-empty. References are validated before queueing, so an
+  unusable picture answers 400 (`403` outside `allowed_path`, `413` over
+  `image.max_bytes`) instead of failing silently later. See
+  |chat-image-configuration|
+- `/messages` - every message may carry `images`, an array of
+  `{ path, media_type }` references; never base64 bytes
 - `/session/:id/bridge` - a bridge covers every chat the platform addresses, so
   binding drops whatever that platform pointed at before
 - `/stream` - Server-Sent Events carrying `snapshot`, `delta`, `tool_call`,
