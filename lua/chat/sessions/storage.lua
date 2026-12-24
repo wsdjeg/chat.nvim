@@ -27,6 +27,7 @@
 ---@field prompt? string
 ---@field usage? ChatMessageUsage
 ---@field pin? boolean session pin status
+---@field allowed_sessions? string[] session ids allowed to read and message this session
 ---@field last_user_message_time? integer timestamp of the last user message
 ---@field cleared_at? integer timestamp when session was cleared
 ---@field deleted_at? integer timestamp when the session was moved to the trash
@@ -254,6 +255,18 @@ function M.iter_sessions()
             -- to `vim.NIL`, which is truthy but not a table.
             if type(obj.allowed_paths) ~= 'table' then
               obj.allowed_paths = derive_allowed_paths(obj.cwd)
+              need_save = true
+            end
+            -- Compatibility: old version without allowed_sessions field
+            --
+            -- The access whitelist starts empty, so a cache file written
+            -- before the field existed grants nobody access - exactly what a
+            -- freshly created session does (see `M.new()`).
+            --
+            -- Type-checked like allowed_paths above: a `null` in JSON decodes
+            -- to `vim.NIL`, which is truthy but not a table.
+            if type(obj.allowed_sessions) ~= 'table' then
+              obj.allowed_sessions = {}
               need_save = true
             end
 

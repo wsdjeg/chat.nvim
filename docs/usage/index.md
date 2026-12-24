@@ -537,6 +537,7 @@ chat.nvim includes a built-in skill system that lets you type `/name [args]` in 
 | `/cwd <path>`     | Change working directory                             |
 | `/pin`            | Toggle pin status of current session                 |
 | `/title [text]`   | Set session title (shows input UI if no text given)  |
+| `/session-allow [session-id]` | Allow another session to read this one and send messages into it; with no argument lists the current whitelist |
 | `/image <path> [caption]` | Send a local image to the model (see [Images](#images)) |
 | `/retry`          | Retry last request                                   |
 | `/restart`        | Restart Neovim via `:restart` (Neovim 0.12+); refused only while a request is in flight |
@@ -865,6 +866,7 @@ Each session is stored as a JSON file with the following structure:
 | `prompt`                  | string  | System prompt for this session                       |
 | `title`                   | string  | Session title (shown in window title bar)            |
 | `pin`                     | boolean | Whether the session is pinned                        |
+| `allowed_sessions`        | array   | Session IDs allowed to access this session (empty by default; granted with `/session-allow <id>`) |
 | `messages`                | array   | Array of message objects                             |
 | `messages[].role`         | string  | Message role (`user`, `assistant`, `tool`)           |
 | `messages[].content`      | string  | Message content                                      |
@@ -872,6 +874,31 @@ Each session is stored as a JSON file with the following structure:
 | `messages[].usage`        | object  | Raw provider usage payload (assistant messages only, optional); cache hits may appear under provider-specific fields (e.g., `prompt_tokens_details.cached_tokens` / `prompt_cache_hit_tokens` / `cache_read_input_tokens`) |
 | `usage`                   | object  | Cumulative token usage for the session (`total_tokens`, `prompt_tokens`, `completion_tokens`, `cached_tokens`) |
 | `last_user_message_time`  | integer | Unix timestamp of last user message (optional)       |
+
+### Session Access
+
+A session can be reached by other sessions only when its own
+`allowed_sessions` whitelist lists the caller. The whitelist is **empty by
+default**, so a fresh session is invisible to — and unreachable by — every
+other session until it opts in.
+
+| Task | How |
+| --- | --- |
+| Grant access to another session | `/session-allow <session-id>` inside the session being accessed |
+| Show the current whitelist | `/session-allow` with no argument |
+| List the sessions that allow this one | `@get_accessible_sessions` |
+| Send a message into one of them | `@send_message_to_session session_id="..." content="..."` |
+
+The whitelist belongs to the session being accessed: `/session-allow <id>`
+edits the current session's list, never the other session's, and a caller
+cannot grant itself access. Self-access is refused, and the current session
+never appears in the accessible list.
+
+`@send_message_to_session` checks the **target** session's whitelist before
+queueing the message, so a session that has not opted in refuses the message.
+Queued messages travel through `chat.queue`, so a busy target defers them
+until its running request finishes, and a message starting with `/` is
+dispatched as a slash skill in the target session.
 
 ### Session Commands
 
@@ -1015,7 +1042,7 @@ chat.nvim provides powerful features beyond basic chatting:
 
 - **Memory System**: Three-tier memory for context retention
 - **MCP Protocol**: Extended tool capabilities via external servers
-- **Tools**: 49 built-in tools for file operations, Git, web search, etc.
+- **Tools**: 51 built-in tools for file operations, Git, web search, etc.
 - **Skills**: Slash commands for quick actions without LLM round-trips
 
 ---
@@ -1043,7 +1070,7 @@ Learn more: [MCP](../mcp/)
 
 ### Built-in Tools
 
-49 built-in tools for various operations:
+51 built-in tools for various operations:
 
 - File: `read_file`, `write_file`, `find_files`, `search_text`
 - Git: `git_add`, `git_commit`, `git_diff`, `git_log`, etc.

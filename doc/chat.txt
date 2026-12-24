@@ -91,7 +91,7 @@ all within one unified environment, using a clean, floating window interface.
   BigModel, Volcengine, OpenAI, Anthropic Claude, Google Gemini, Ollama,
   LongCat, CherryIN, Yuanjing, Baidu, Xiaomi, Alibaba Cloud, OpenCode,
   MiniMax, MiniMax M Plan, and custom providers
-- **Tool Call Integration**: 49 built-in tools for file operations
+- **Tool Call Integration**: 51 built-in tools for file operations
   (`@read_file`, `@write_file`, `@find_files`, `@search_text`, `@copy_file`,
   `@move_file`, `@create_directory`, `@list_directory`, `@file_info`),
   version control (`@git_diff`, `@git_log`, `@git_status`, `@git_show`,
@@ -101,7 +101,8 @@ all within one unified environment, using a clean, floating window interface.
 - **Skills (Slash Commands)**: Type `/name [args]` in the prompt window to
   invoke built-in and custom commands without LLM round-trips. Built-in skills
   include `/clear`, `/new`, `/delete`, `/trash`, `/restore`, `/model`,
-  `/provider`, `/reasoning`, `/cwd`, `/pin`, `/title`, `/image`, `/retry`,
+  `/provider`, `/reasoning`, `/cwd`, `/pin`, `/title`, `/session-allow`,
+  `/image`, `/retry`,
   `/restart`, `/toggle-force-push`, `/nvim-messages`,
   `/setup-nvim-plugin-test`, and `/help`. Custom skills can be registered via
   configuration, Lua API, or file-based auto-load
@@ -984,6 +985,7 @@ window to invoke commands without sending a message to the LLM.
 | `/cwd <path>`      | Change working directory                             |
 | `/pin`             | Toggle pin status of current session                 |
 | `/title [text]`    | Set session title (shows input UI if no text given)  |
+| `/session-allow [session-id]` | Allow another session to read this one and send messages into it; with no argument lists the current whitelist |
 | `/image <path> [caption]` | Send a local image to the model (see |chat-image-configuration|) |
 | `/retry`           | Retry last request                                   |
 | `/restart`         | Restart Neovim via `:restart` (Neovim 0.12+); refused only while a request is in flight |
@@ -2368,6 +2370,59 @@ Notes:
 - Needs the `docx:document` app scope (plus `drive:drive` for `create` in a
   folder); the bot must be a collaborator of the document
 - Credentials are shared with the `bitable` and `lark_sheets` tools
+
+**get_accessible_sessions**              *chat-tool-get_accessible_sessions*
+
+List the other sessions that allow this session to access them.
+
+A session appears in the result only when its own `allowed_sessions`
+whitelist contains the current session's id. The whitelist is empty by
+default, so a fresh session returns an empty list until the target session
+grants access with `/session-allow <session-id>`.
+
+Sessions listed here are exactly the ones `send_message_to_session` accepts.
+
+Usage:
+>
+    @get_accessible_sessions
+    @get_accessible_sessions limit=5
+    @get_accessible_sessions include_preview=false
+<
+
+Parameters:
+- `include_preview` - Include a truncated last-message preview (default: true)
+- `limit` - Maximum number of sessions to return (default: 20)
+
+Each entry carries `id`, `title`, `cwd`, `provider`, `model`,
+`message_count`, `in_progress` and - unless `include_preview=false` - a
+truncated `last_message` preview. The current session is never listed.
+
+**send_message_to_session**            *chat-tool-send_message_to_session*
+
+Send a message to another session.
+
+The target session must have the current session on its `allowed_sessions`
+whitelist (see |chat-tool-get_accessible_sessions|). The message is queued
+into the target session's message queue: an idle target processes it
+immediately, while a target streaming a request waits until that request
+finishes. A `content` starting with `/` is dispatched as a slash skill in
+the target session, the same as typing it in that session's prompt window.
+
+Usage:
+>
+    @send_message_to_session session_id="2024-01-15-10-30-00" content="Summarize the API refactor"
+    @send_message_to_session session_id="2024-01-15-10-30-00" content="/clear"
+<
+
+Parameters:
+- `session_id` - Target session id whose whitelist contains this session
+- `content` - Message content to send
+
+Notes:
+- The whitelist is checked against the target session's own list; a session
+  that has not opted in refuses the message with an error naming
+  `/session-allow`
+- Sending to the current session itself is refused
 
 ------------------------------------------------------------------------------
  7.3 Third-party Tools                                |chat-third-party-tools*

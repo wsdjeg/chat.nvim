@@ -90,6 +90,10 @@ function M.new()
     -- The directory this session may work in, narrowed from the configured
     -- tree at creation time and stored in the cache file.
     allowed_paths = roots_for(cwd),
+    -- Sessions allowed to access this one (see list_accessible_sessions).
+    -- Empty by default: nothing can read or send into a fresh session until
+    -- it opts in with `/session-allow <session-id>`.
+    allowed_sessions = {},
     upload_dir = nil,
   }
   return id
@@ -158,6 +162,8 @@ function M.new_with_id(id, cwd)
     -- registers the directory into the tree and the derived answer follows
     -- (see chat.session_paths.session_roots).
     allowed_paths = roots_for(session_cwd),
+    -- Same default as `M.new()`: the access whitelist starts empty.
+    allowed_sessions = {},
     upload_dir = nil,
   }
   return id
@@ -631,6 +637,141 @@ function M.set_session_title(session_id, title)
   storage.sessions[session_id].title = title
   storage.write_cache(session_id)
   return true
+end
+
+--- Gets the session access whitelist of a session.
+---
+--- A session id listed here may read this session's metadata
+--- (`get_accessible_sessions`) and send messages into it
+--- (`send_message_to_session`). The list is empty by default, so a fresh
+--- session is reachable by no other session until it opts in with
+--- `/session-allow <session-id>`.
+--- @param session_id string The session identifier
+--- @return string[]|nil copy of the whitelist, nil when the session is missing
+function M.get_session_allowed_sessions(session_id)
+  local session = storage.sessions[session_id]
+  if not session then
+    return nil
+  end
+  local list = session.allowed_sessions
+  if type(list) ~= 'table' then
+    return {}
+  end
+  return vim.list_slice(list, 1, #list)
+end
+
+--- Grants a session access to this session (adds it to the whitelist).
+---
+--- Idempotent: granting an already-allowed id succeeds without duplicating
+--- the entry, so `/session-allow` can be re-run safely. Self-access is
+--- refused: a session reaches itself without a whitelist entry, and listing
+--- itself as accessible would only confuse the model.
+--- @param session_id string The session identifier whose whitelist is edited
+--- @param allowed_id string The session id granted access
+--- @return boolean True if granted (or already granted), false on validation failure
+function M.allow_session_access(session_id, allowed_id)
+  if type(allowed_id) ~= 'string' or allowed_id == '' then
+    return false
+  end
+  if not session_id or session_id == allowed_id then
+    return false
+  end
+  local session = storage.sessions[session_id]
+  if not session then
+    return false
+  end
+  if type(session.allowed_sessions) ~= 'table' then
+    session.allowed_sessions = {}
+  end
+  for _, id in ipairs(session.allowed_sessions) do
+    if id == allowed_id then
+      return true
+    end
+  end
+  table.insert(session.allowed_sessions, allowed_id)
+  storage.write_cache(session_id)
+  return true
+end
+
+--- Revokes a session's access to this session.
+--- @param session_id string The session identifier whose whitelist is edited
+--- @param allowed_id string The session id to remove
+--- @return boolean True if removed, false if the session is missing or the id was not listed
+function M.revoke_session_access(session_id, allowed_id)
+  if type(allowed_id) ~= 'string' or allowed_id == '' then
+    return false
+  end
+  local session = storage.sessions[session_id]
+  if not session then
+    return false
+  end
+  local list = session.allowed_sessions
+  if type(list) ~= 'table' then
+    return false
+  end
+  for i, id in ipairs(list) do
+    if id == allowed_id then
+      table.remove(list, i)
+      storage.write_cache(session_id)
+      return true
+    end
+  end
+  return false
+end
+
+--- True when `requester` is allowed to access `session_id`.
+---
+--- The check reads the *target's* whitelist: access is granted by the
+--- session being accessed, never claimed by the caller.
+--- @param session_id string The session being accessed
+--- @param requester string The session id asking for access
+--- @return boolean
+function M.is_session_allowed(session_id, requester)
+  if type(requester) ~= 'string' or requester == '' then
+    return false
+  end
+  local session = storage.sessions[session_id]
+  if not session then
+    return false
+  end
+  local list = session.allowed_sessions
+  if type(list) ~= 'table' then
+    return false
+  end
+  for _, id in ipairs(list) do
+    if id == requester then
+      return true
+    end
+  end
+  return false
+end
+
+--- Lists the sessions whose whitelist includes `requester`.
+---
+--- Sorted by id for deterministic output. `requester` itself is never
+--- listed (self-access is not granted through the whitelist).
+--- @param requester string The session id asking for access
+--- @return string[] sorted session ids
+function M.list_accessible_sessions(requester)
+  local result = {}
+  if type(requester) ~= 'string' or requester == '' then
+    return result
+  end
+  for id, session in pairs(storage.sessions) do
+    if id ~= requester then
+      local list = session.allowed_sessions
+      if type(list) == 'table' then
+        for _, allowed in ipairs(list) do
+          if allowed == requester then
+            table.insert(result, id)
+            break
+          end
+        end
+      end
+    end
+  end
+  table.sort(result)
+  return result
 end
 
 --- Calculates total token usage for a session

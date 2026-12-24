@@ -59,7 +59,7 @@ local registry = {}
 
 ---@class ChatSkillContext
 ---@field session string Current session ID
----@field origin 'local'|'http'|'integration'|'scheduler' Who invoked the skill
+---@field origin 'local'|'http'|'integration'|'scheduler'|'tool' Who invoked the skill
 
 ---@class ChatSkillResult
 ---@field content string Message content to append to the session
@@ -206,7 +206,7 @@ end
 --- Dispatch a skill invocation
 --- @param input string Raw input starting with /
 --- @param session string Current session ID
---- @param origin? 'local'|'http'|'integration'|'scheduler' Who invoked it
+--- @param origin? 'local'|'http'|'integration'|'scheduler'|'tool' Who invoked it
 --- @return string|table|nil|false Returns output string, ChatSkillResult table, nil (no output), or false (not a skill)
 function M.dispatch(input, session, origin)
   local name, args = M.parse(input)
@@ -792,6 +792,61 @@ M._builtin_title = {
   end,
 }
 
+--- /session-allow <id> - Allow a session to access this session
+---
+--- The whitelist belongs to the session being accessed: it lists the session
+--- ids that may read it (`get_accessible_sessions`) and send messages into it
+--- (`send_message_to_session`). It starts empty, so nothing reaches a fresh
+--- session until it opts in here.
+M._builtin_session_allow = {
+  name = 'session-allow',
+  description = 'Allow a session to access this session (e.g. /session-allow 2024-01-15-10-30-00)',
+  builtin = true,
+  complete = function()
+    local ids = {}
+    for id, _ in pairs(require('chat.sessions').get()) do
+      table.insert(ids, id)
+    end
+    table.sort(ids)
+    return ids
+  end,
+  handler = function(args, ctx)
+    local sessions = require('chat.sessions')
+    local id = vim.trim(args or '')
+
+    if id == '' then
+      -- State-type receipt: listing the whitelist is a UI affordance, so it
+      -- goes through notify instead of polluting the message history.
+      local list = sessions.get_session_allowed_sessions(ctx.session) or {}
+      if #list == 0 then
+        return M.notify(
+          ctx,
+          'Session access whitelist is empty. Add with /session-allow <session-id>'
+        )
+      end
+      return M.notify(ctx, 'Allowed sessions: ' .. table.concat(list, ', '))
+    end
+
+    if id == ctx.session then
+      return M.notify(
+        ctx,
+        'Cannot allow the current session itself: ' .. id,
+        'WarningMsg'
+      )
+    end
+    if not sessions.exists(id) then
+      return M.notify(ctx, 'Unknown session: ' .. id, 'WarningMsg')
+    end
+
+    local already = sessions.is_session_allowed(ctx.session, id)
+    sessions.allow_session_access(ctx.session, id)
+    if already then
+      return M.notify(ctx, 'Session already allowed: ' .. id)
+    end
+    return M.notify(ctx, 'Session allowed: ' .. id)
+  end,
+}
+
 --- /image <path> [caption] - Attach a local image and send a turn
 ---
 --- Content-type on purpose (not a state receipt): the picture IS the message
@@ -990,6 +1045,7 @@ function M.init()
     'cwd',
     'pin',
     'title',
+    'session_allow',
     'image',
     'retry',
     'restart',

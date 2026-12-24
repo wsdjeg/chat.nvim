@@ -39,7 +39,7 @@ unified environment.
 
 - **🤖 28 AI Providers** - DeepSeek, OpenAI, Anthropic, Gemini, Ollama, and more
 - **🧠 Memory & User Profiles** - Three-tier memory (working, daily, long-term) plus per-user preferences
-- **🛠️ 49 Built-in Tools** - Files, Git, search, web, email, scheduling, and more
+- **🛠️ 51 Built-in Tools** - Files, Git, search, web, email, scheduling, and more
 - **🧩 Slash Commands** - Built-in skills plus your own via `register_skill()`
 - **🖼️ Multimodal Image Input** - `/image` or `images` in `POST /` sends local pictures to vision models; history keeps only the reference
 - **🔍 Lazy Tool Discovery** - Only essential tools per request; the rest activate on demand
@@ -213,7 +213,7 @@ Subcommands:
 
 Built-in slash commands, typed in the prompt window:
 
-`/clear` `/new` `/delete` `/trash` `/restore` `/model` `/provider` `/reasoning` `/cwd` `/pin` `/title` `/retry` `/restart` `/toggle-force-push` `/nvim-messages` `/setup-nvim-plugin-test` `/help`
+`/clear` `/new` `/delete` `/trash` `/restore` `/model` `/provider` `/reasoning` `/cwd` `/pin` `/title` `/session-allow` `/retry` `/restart` `/toggle-force-push` `/nvim-messages` `/setup-nvim-plugin-test` `/help`
 
 Register your own with `require('chat').register_skill({ name, description, handler })`.
 
@@ -243,7 +243,7 @@ priority-based ranking. See the [Memory Guide](https://nvim.chat/memory/) for de
 
 ## 🛠️ Tools
 
-49 built-in tools let AI assistants interact with your environment:
+51 built-in tools let AI assistants interact with your environment:
 
 - **File Operations** - Read, write, copy, move, create and delete files and directories
 - **Search** - Find files, grep text, list directories, inspect metadata
@@ -258,7 +258,7 @@ priority-based ranking. See the [Memory Guide](https://nvim.chat/memory/) for de
 - **Task Plans** - Create and manage task plans
 - **Office Documents** - View Excel files with multiple modes
 - **Development** - Run make targets, check LSP diagnostics, get weather and time, convert images via ffmpeg
-- **Session** - Read your own conversation history, set the session system prompt
+- **Session** - Read your own conversation history, set the session system prompt, and let whitelisted sessions message each other
 
 Tools are lazy-loaded by default: only the essential tools plus a `find_tool`
 discovery catalog are sent with each request to save prompt tokens, and other

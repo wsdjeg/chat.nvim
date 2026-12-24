@@ -123,7 +123,7 @@ end
 ---   table    -> { content=string, role="user"|"assistant", request=boolean }
 --- @param session string Session ID
 --- @param text string Raw input starting with /
---- @param origin? 'local'|'http'|'integration'|'scheduler' Who sent it
+--- @param origin? 'local'|'http'|'integration'|'scheduler'|'tool' Who sent it
 local function dispatch_skill(session, text, origin)
   local skills = require('chat.skills')
   local output = skills.dispatch(text, session, origin)

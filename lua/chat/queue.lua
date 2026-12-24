@@ -19,7 +19,7 @@ local MAX_RETRIES = 3
 ---@class ChatQueueEntry
 ---@field content string message content
 ---@field images? ChatMessageImage[] image references (paths, not bytes)
----@field origin? 'local'|'http'|'integration'|'scheduler' message source
+---@field origin? 'local'|'http'|'integration'|'scheduler'|'tool' message source
 
 -- Stop timer when no messages
 local function stop_timer()
