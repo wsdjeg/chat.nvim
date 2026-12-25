@@ -22,6 +22,16 @@
 --                    could never be removed again. `M.notify` therefore
 --                    always returns nil, so dispatch_skill appends nothing.
 --
+--   notice-type   -> `require('chat.sessions.notices').append(ctx.session, text)`
+--                    A state *query* whose answer is the information the user
+--                    asked for (/session-allow with no argument or `status`).
+--                    The handler still returns nothing, so dispatch_skill
+--                    appends nothing: the answer becomes a `notice` record -
+--                    stored in the history, visible in the result window,
+--                    `GET /messages` and `@get_history`, and never sent to the
+--                    model because it carries no role. A receipt would be
+--                    gone once the popup scrolls away.
+--
 -- `M.notify` routes that receipt by ctx.origin:
 --
 --   local          -> log.notify (transient popup), and only when the session
@@ -792,12 +802,20 @@ M._builtin_title = {
   end,
 }
 
---- /session-allow <id> - Allow a session to access this session
+--- /session-allow [id] - Allow a session to access this session
 ---
 --- The whitelist belongs to the session being accessed: it lists the session
 --- ids that may read it (`get_accessible_sessions`) and send messages into it
 --- (`send_message_to_session`). It starts empty, so nothing reaches a fresh
 --- session until it opts in here.
+---
+--- No argument or `status` reports the current whitelist as a *notice*
+--- record, not a receipt: the answer IS the information the user came for, so
+--- it has to stay readable in the result window and reachable through
+--- `GET /messages` / `@get_history`. A receipt popup would be gone as soon as
+--- it scrolls away, and an assistant message would be sent to the model and
+--- forwarded to bridged IM platforms. The notice record carries no `role`, so
+--- `get_request_messages` skips it.
 M._builtin_session_allow = {
   name = 'session-allow',
   description = 'Allow a session to access this session (e.g. /session-allow 2024-01-15-10-30-00)',
@@ -814,17 +832,21 @@ M._builtin_session_allow = {
     local sessions = require('chat.sessions')
     local id = vim.trim(args or '')
 
-    if id == '' then
-      -- State-type receipt: listing the whitelist is a UI affordance, so it
-      -- goes through notify instead of polluting the message history.
+    if id == '' or id == 'status' then
+      -- Notice-type: the whitelist listing is the answer itself, so it is
+      -- stored as a UI-only notice line (visible in the result window,
+      -- `GET /messages` and `@get_history`, never sent to the model).
       local list = sessions.get_session_allowed_sessions(ctx.session) or {}
+      local text
       if #list == 0 then
-        return M.notify(
-          ctx,
-          'Session access whitelist is empty. Add with /session-allow <session-id>'
-        )
+        text = 'Session access whitelist is empty. Add with /session-allow <session-id>'
+      else
+        text = 'Allowed sessions: ' .. table.concat(list, ', ')
       end
-      return M.notify(ctx, 'Allowed sessions: ' .. table.concat(list, ', '))
+      require('chat.sessions.notices').append(ctx.session, text)
+      -- nil: the notice record above already displays it, so dispatch_skill
+      -- must not append a second message (which would also reach the model).
+      return nil
     end
 
     if id == ctx.session then

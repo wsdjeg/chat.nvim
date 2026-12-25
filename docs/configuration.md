@@ -74,7 +74,7 @@ their own symbols.
 | `tool`    | `🔧`    | Running tool call: `🔧 Executing tool: read_file`          |
 | `success` | `✅`    | `✅ Tool execution complete: ...` and `✅ Completed`      |
 | `error`   | `❌`    | Failed tool call and error lines                          |
-| `notice`  | `🔁`    | UI-only notice lines (e.g. api key rotation)              |
+| `notice`  | `🔁`    | UI-only notice lines (api key rotation, `/session-allow` listing) |
 | `cache`   | `💾`    | Prompt cache ratio (`💾 45%`) in the footer and title pill |
 
 Each value must be a **single displayed character** (1–2 cells wide). A trailing

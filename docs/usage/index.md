@@ -537,7 +537,7 @@ chat.nvim includes a built-in skill system that lets you type `/name [args]` in 
 | `/cwd <path>`     | Change working directory                             |
 | `/pin`            | Toggle pin status of current session                 |
 | `/title [text]`   | Set session title (shows input UI if no text given)  |
-| `/session-allow [session-id]` | Allow another session to read this one and send messages into it; with no argument lists the current whitelist |
+| `/session-allow [session-id]` | Allow another session to read this one and send messages into it; with no argument (or `status`) appends the current whitelist as a notice line |
 | `/image <path> [caption]` | Send a local image to the model (see [Images](#images)) |
 | `/retry`          | Retry last request                                   |
 | `/restart`        | Restart Neovim via `:restart` (Neovim 0.12+); refused only while a request is in flight |
@@ -751,6 +751,13 @@ The handler can return:
 >   string or `ChatSkillResult`; this *is* appended and forwarded.
 > - **State-type** → `return skills.notify(ctx, ...)`, which appends nothing
 >   for every origin.
+> - **Notice-type** (`/session-allow` with no argument or `status`) →
+>   `require('chat.sessions.notices').append(ctx.session, text)`. The answer
+>   itself is the information the user asked for, so it becomes a `notice`
+>   record: stored in the history, rendered in the result window, returned by
+>   `GET /messages` and `@get_history` (`kind = "notice"`), and never sent to
+>   the model because it carries no `role`. A popup receipt would be gone as
+>   soon as it scrolled away.
 
 Both remote branches that need a Neovim UI (`vim.ui.select`, `vim.ui.input`)
 are silent rather than replying with a usage string: the caller cannot answer
@@ -887,7 +894,7 @@ other session until it opts in.
 | Task | How |
 | --- | --- |
 | Grant access to another session | `/session-allow <session-id>` inside the session being accessed |
-| Show the current whitelist | `/session-allow` with no argument |
+| Show the current whitelist | `/session-allow` with no argument (or `/session-allow status`) |
 | List the sessions that allow this one | `@get_accessible_sessions` |
 | Send a message into one of them | `@send_message_to_session session_id="..." content="..."` |
 
@@ -895,6 +902,13 @@ The whitelist belongs to the session being accessed: `/session-allow <id>`
 edits the current session's list, never the other session's, and a caller
 cannot grant itself access. Self-access is refused, and the current session
 never appears in the accessible list.
+
+`/session-allow` with no argument (or `status`) appends the listing to the
+session as a **notice** line — a UI-only record with no `role`. It stays
+readable in the result window and through `GET /messages` / `@get_history`
+(`kind = "notice"`), while `get_request_messages` skips it, so the model never
+sees the whitelist and the turn is not billed for it. Granting an id is a
+state change and answers with a transient receipt popup instead.
 
 `@send_message_to_session` checks the **target** session's whitelist before
 queueing the message, so a session that has not opted in refuses the message.

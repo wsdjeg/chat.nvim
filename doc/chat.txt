@@ -1072,7 +1072,7 @@ window to invoke commands without sending a message to the LLM.
 | `/cwd <path>`      | Change working directory                             |
 | `/pin`             | Toggle pin status of current session                 |
 | `/title [text]`    | Set session title (shows input UI if no text given)  |
-| `/session-allow [session-id]` | Allow another session to read this one and send messages into it; with no argument lists the current whitelist |
+| `/session-allow [session-id]` | Allow another session to read this one and send messages into it; with no argument (or `status`) appends the current whitelist as a notice line |
 | `/image <path> [caption]` | Send a local image to the model (see |chat-image-configuration|) |
 | `/retry`           | Retry last request                                   |
 | `/restart`         | Restart Neovim via `:restart` (Neovim 0.12+); refused only while a request is in flight |

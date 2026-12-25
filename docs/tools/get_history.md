@@ -91,7 +91,7 @@ returned entry carries a `kind`:
 | --------- | ----------------------------------------------------------------------- |
 | `message` | A real conversation turn: `role` is `user`, `assistant` or `tool`       |
 | `error`   | A UI-only failure line (cancelled request, API error). No `role`        |
-| `notice`  | A UI-only notice line (api key rotation). No `role`                     |
+| `notice`  | A UI-only notice line (api key rotation, `/session-allow` listing). No `role` |
 
 Bookkeeping markers (the `on_complete`/usage entries appended after every
 finished request) have neither role nor content; they are **not** returned

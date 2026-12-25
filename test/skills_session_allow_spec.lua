@@ -1,12 +1,18 @@
 -- test/skills_session_allow_spec.lua
 -- /session-allow <session-id>: the whitelist belongs to the session being
 -- accessed, so the skill edits the current session's own allowed_sessions.
+--
+-- Without an argument (or with `status`) the listing is appended as a
+-- UI-only `notice` record, not a popup receipt: the answer has to stay
+-- readable in the result window and reachable through GET /messages and
+-- @get_history.
 
 local lu = require('luaunit')
 
 local skills = require('chat.skills')
 local sessions = require('chat.sessions')
 local storage = require('chat.sessions.storage')
+local windows = require('chat.windows')
 local config = require('chat.config')
 local log = require('chat.log')
 
@@ -27,6 +33,14 @@ function TestSkillsSessionAllow:setUp()
   self.sessions_orig = storage.sessions
   storage.sessions = {}
 
+  -- The notice channel renders through windows.on_message; capture instead of
+  -- touching a real result buffer.
+  self.on_message_orig = windows.on_message
+  self.win_messages = {}
+  windows.on_message = function(_, msg)
+    table.insert(self.win_messages, msg)
+  end
+
   self.notified = {}
   self.log_notify_orig = log.notify
   log.notify = function(msg, color)
@@ -40,6 +54,7 @@ end
 function TestSkillsSessionAllow:tearDown()
   storage.write_cache = self.write_cache_orig
   storage.sessions = self.sessions_orig
+  windows.on_message = self.on_message_orig
   log.notify = self.log_notify_orig
   if vim.fn.isdirectory(self.dir) == 1 then
     vim.fn.delete(self.dir .. '..', 'rf')
@@ -68,6 +83,19 @@ function TestSkillsSessionAllow:notifyText()
   )
 end
 
+--- The notice records currently stored in a session's history.
+--- @param id string
+--- @return table[]
+function TestSkillsSessionAllow:noticesOf(id)
+  local list = {}
+  for _, m in ipairs(storage.sessions[id].messages) do
+    if m.notice ~= nil then
+      table.insert(list, m)
+    end
+  end
+  return list
+end
+
 function TestSkillsSessionAllow:testAllowedAddsTarget()
   add_session('current')
   add_session('target')
@@ -79,6 +107,8 @@ function TestSkillsSessionAllow:testAllowedAddsTarget()
   lu.assertNil(out)
   lu.assertEquals({ 'target' }, sessions.get_session_allowed_sessions('current'))
   lu.assertStrContains(self:notifyText(), 'Session allowed: target')
+  -- granting is a state change: a receipt, never a session message
+  lu.assertEquals(0, #storage.sessions['current'].messages)
 end
 
 function TestSkillsSessionAllow:testAlreadyAllowedReportsIt()
@@ -115,26 +145,98 @@ function TestSkillsSessionAllow:testSelfRefused()
   lu.assertStrContains(self:notifyText(), 'Cannot allow the current session')
 end
 
-function TestSkillsSessionAllow:testNoArgsListsCurrentWhitelist()
+function TestSkillsSessionAllow:testNoArgsAppendsNoticeListingWhitelist()
   add_session('current')
   add_session('target')
   sessions.allow_session_access('current', 'target')
 
-  skills._builtin_session_allow.handler('', {
+  local out = skills._builtin_session_allow.handler('', {
     session = 'current',
     origin = 'local',
   })
-  lu.assertStrContains(self:notifyText(), 'Allowed sessions: target')
+  -- content channel stays clean: the notice record below is the display
+  lu.assertNil(out)
+  local notices = self:noticesOf('current')
+  lu.assertEquals(1, #notices)
+  lu.assertStrContains(notices[1].notice, 'Allowed sessions: target')
+  -- a notice record, not a receipt popup
+  lu.assertEquals(0, #self.notified)
+  -- and the result window is told to render it
+  lu.assertEquals(1, #self.win_messages)
+  lu.assertEquals(notices[1].notice, self.win_messages[1].notice)
 end
 
-function TestSkillsSessionAllow:testNoArgsEmptyWhitelist()
+function TestSkillsSessionAllow:testNoArgsEmptyWhitelistAppendsNotice()
   add_session('current')
 
-  skills._builtin_session_allow.handler('', {
+  local out = skills._builtin_session_allow.handler('', {
     session = 'current',
     origin = 'local',
   })
-  lu.assertStrContains(self:notifyText(), 'whitelist is empty')
+  lu.assertNil(out)
+  local notices = self:noticesOf('current')
+  lu.assertEquals(1, #notices)
+  lu.assertStrContains(notices[1].notice, 'whitelist is empty')
+  lu.assertEquals(0, #self.notified)
+end
+
+function TestSkillsSessionAllow:testStatusArgumentListsWhitelist()
+  add_session('current')
+  add_session('target')
+  sessions.allow_session_access('current', 'target')
+
+  local out = skills._builtin_session_allow.handler('status', {
+    session = 'current',
+    origin = 'local',
+  })
+  lu.assertNil(out)
+  local notices = self:noticesOf('current')
+  lu.assertEquals(1, #notices)
+  lu.assertStrContains(notices[1].notice, 'Allowed sessions: target')
+end
+
+function TestSkillsSessionAllow:testStatusArgumentIsTrimmed()
+  add_session('current')
+
+  skills._builtin_session_allow.handler('  status  ', {
+    session = 'current',
+    origin = 'local',
+  })
+  local notices = self:noticesOf('current')
+  lu.assertEquals(1, #notices)
+  lu.assertStrContains(notices[1].notice, 'whitelist is empty')
+end
+
+function TestSkillsSessionAllow:testNoticeNeverReachesTheModel()
+  add_session('current')
+  add_session('target')
+  sessions.allow_session_access('current', 'target')
+
+  skills._builtin_session_allow.handler('status', {
+    session = 'current',
+    origin = 'local',
+  })
+  -- The notice carries no role, so it is dropped from the request messages:
+  -- the model must not be billed for a UI listing.
+  lu.assertEquals(0, #sessions.get_request_messages('current'))
+end
+
+function TestSkillsSessionAllow:testNoticeIsAppendedForRemoteOrigins()
+  -- Unlike a receipt, the listing answers the caller: an HTTP/IM caller has
+  -- no popup to read, so the notice record is how it learns the whitelist.
+  add_session('current')
+  add_session('target')
+  sessions.allow_session_access('current', 'target')
+
+  local out = skills._builtin_session_allow.handler('', {
+    session = 'current',
+    origin = 'http',
+  })
+  lu.assertNil(out)
+  local notices = self:noticesOf('current')
+  lu.assertEquals(1, #notices)
+  lu.assertStrContains(notices[1].notice, 'Allowed sessions: target')
+  lu.assertEquals(0, #self.notified)
 end
 
 function TestSkillsSessionAllow:testCompleteListsSessionIds()

@@ -474,7 +474,7 @@ Get the message list for a specific session, with optional pagination.
 | `tool_calls` | array | Tool calls made by assistant |
 | `tool_call_id` | string | Tool call ID (for `tool` role messages) |
 | `created` | number | Unix timestamp |
-| `notice` | string | UI-only notice text (e.g., API key rotation from provider failover); message has no `role` |
+| `notice` | string | UI-only notice text (e.g., API key rotation from provider failover, a `/session-allow` whitelist listing); message has no `role` |
 | `on_complete` | boolean | UI-only marker set to `true` when a tool-call round finishes (carries that round's `usage`); message has no `role` |
 | `usage` | object | Token usage statistics (`total_tokens`, `prompt_tokens`, `completion_tokens`; cache hits may appear under provider-specific fields, e.g. `prompt_tokens_details.cached_tokens` / `prompt_cache_hit_tokens` / `cache_read_input_tokens`) |
 | `error` | string | Error message if the request failed |

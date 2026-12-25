@@ -151,17 +151,7 @@ end
 --- @param session_id string Session identifier
 --- @param reason table { provider, key_index, class }
 local function show_notice(session_id, reason)
-  local sessions = require('chat.sessions')
-  if not sessions.exists(session_id) then
-    return
-  end
-  local message = {
-    notice = M.notice_text(reason),
-    created = os.time(),
-  }
-  sessions.append_message(session_id, message)
-  require('chat.windows').on_message(session_id, message)
-  require('chat.sessions.storage').write_cache(session_id)
+  require('chat.sessions.notices').append(session_id, M.notice_text(reason))
 end
 
 --- Start the rotated request (called on a timer after the old job exited).
