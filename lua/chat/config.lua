@@ -50,6 +50,7 @@ local M = {}
 ---@field usage_stats? table Per provider/model request & token accounting
 ---@field skills? table[] User-defined skills
 ---@field image? table Multimodal image input options
+---@field asr? table Speech recognition (ASR) engine and limits
 ---@field tools? table Tool discovery configuration
 
 --- Pristine UI glyph defaults.
@@ -274,6 +275,31 @@ local default = {
       webp = 'image/webp',
       gif = 'image/gif',
     },
+  },
+  -- Speech recognition (ASR) for `POST /asr`: a client records audio, this
+  -- side turns it into text. Engines live in `lua/chat/asr/<name>.lua` (flat
+  -- files like `providers/`, one per engine) and are named by `engine`.
+  -- Nothing here is model-reachable: no tool exposes ASR and no request
+  -- parameter picks an engine, so a caller can never choose a program.
+  asr = {
+    -- Engine name, i.e. the file name under `lua/chat/asr/`. Empty means no
+    -- engine: `POST /asr` answers 503 with the reason instead of guessing.
+    engine = '',
+    -- Language handed to the engine when the request does not carry
+    -- `?language=`. Empty leaves the choice to the engine (`auto`).
+    language = '',
+    -- Model for the configured engine: a ggml `.bin` path for whisper_cpp.
+    -- Empty means the engine's own default.
+    model = '',
+    -- Largest audio accepted, in bytes (default 25 MB, the order of the
+    -- OpenAI transcription limit). An upload above it answers 413.
+    max_bytes = 25 * 1024 * 1024,
+    -- Seconds one transcription may run before the engine is stopped
+    -- (default 120). A long sentence can take tens of seconds.
+    timeout = 120,
+    -- Per-engine overrides, e.g.
+    --   { whisper_cpp = { bin = 'whisper-cli' } }
+    engines = {},
   },
   -- Result window paging. A long session is rendered one page at a time
   -- instead of formatting the whole history on every redraw, and the first

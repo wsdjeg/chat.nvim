@@ -967,6 +967,45 @@ image = {
 
 ---
 
+## Speech Recognition Configuration
+
+`POST /asr` turns an uploaded audio clip into text. The client only records; recognition happens here, in an engine named by `asr.engine`. Engines live as flat files under `lua/chat/asr/<name>.lua` — the file name **is** the `asr.engine` value, the same convention as `lua/chat/providers/`.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `asr.engine` | string | `''` | Engine name, i.e. the file name under `lua/chat/asr/`. Empty means no engine: `POST /asr` answers `503` with the reason |
+| `asr.language` | string | `''` | Language handed to the engine when the request carries no `?language=`. Empty leaves the choice to the engine |
+| `asr.model` | string | `''` | Model for the configured engine: a ggml `.bin` path for `whisper_cpp`. Empty means the engine's own default |
+| `asr.max_bytes` | number | `26214400` (25 MB) | Largest audio accepted; an upload above it answers `413` |
+| `asr.timeout` | number | `120` | Seconds one transcription may run before the engine is stopped |
+| `asr.engines` | table | `{}` | Per-engine overrides, e.g. `{ whisper_cpp = { bin = 'whisper-cli' } }` |
+
+```lua
+asr = {
+  engine = 'whisper_cpp',
+  language = 'zh',                                -- default when ?language= is absent
+  model = '~/.cache/whisper/ggml-base.bin',
+  max_bytes = 25 * 1024 * 1024,                   -- audio ceiling (413 above it)
+  timeout = 120,                                  -- seconds per transcription
+  engines = {
+    whisper_cpp = { bin = 'whisper-cli' },        -- executable name or path
+  },
+}
+```
+
+### Notes
+
+{: .warning }
+
+> - No engine is configured out of the box. Until `asr.engine` names one, `POST /asr` answers `503` naming the setting to fix — the message is meant to be shown to the user as-is
+> - `whisper_cpp` shells out to the local `whisper-cli` binary; `available()` checks that the executable is in `PATH` and the model file is readable, and a missing one turns into a `503` with that reason
+> - The bundled engine runs a fixed argv built from config. No request parameter selects an engine or a command, and `?path=` is only a file name hint — nothing from the request ever becomes a program name (see [Security Considerations](./api/http/#security-considerations))
+> - Audio must be a WAV file (16 kHz / mono / 16-bit PCM is the canonical 44-byte header). The RIFF/WAVE container is parsed before the engine runs, so a body that is not a WAV answers `400` without writing a temp file
+> - `duration_ms` comes from the WAV header, not from the engine: it is the length of the audio, not the time recognition took
+> - See [HTTP API — POST /asr](./api/http/#post-asr) for the request/response contract and status codes
+
+---
+
 ## system_prompt Usage Examples
 
 Here are different ways to use the `system_prompt` option:
@@ -1153,6 +1192,18 @@ require('chat').setup({
     enable = true,
     max_bytes = 5 * 1024 * 1024,
     max_per_message = 4,
+  },
+
+  -- Speech recognition for POST /asr (no engine configured out of the box)
+  asr = {
+    engine = 'whisper_cpp',                       -- lua/chat/asr/<name>.lua
+    language = 'zh',                              -- default when ?language= is absent
+    model = '~/.cache/whisper/ggml-base.bin',
+    max_bytes = 25 * 1024 * 1024,                 -- audio ceiling (413 above it)
+    timeout = 120,                                -- seconds per transcription
+    engines = {
+      whisper_cpp = { bin = 'whisper-cli' },
+    },
   },
 
   -- MCP servers (optional)

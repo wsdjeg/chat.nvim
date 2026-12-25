@@ -2251,3 +2251,304 @@ function TestHTTPRoutes:test_trash_endpoints_require_auth()
   end
 end
 
+-- ─── POST /asr ──────────────────────────────────────────
+
+--- Minimal 16 kHz / mono / 16-bit PCM WAV (44-byte header + payload).
+--- @param samples integer Sample count (default 1600 = 100 ms)
+--- @return string
+local function make_wav(samples)
+  samples = samples or 1600
+  local function u16(n)
+    return string.char(n % 256, math.floor(n / 256) % 256)
+  end
+  local function u32(n)
+    return string.char(
+      n % 256,
+      math.floor(n / 256) % 256,
+      math.floor(n / 65536) % 256,
+      math.floor(n / 16777216) % 256
+    )
+  end
+  local data = string.rep('\0', samples * 2)
+  return table.concat({
+    'RIFF',
+    u32(36 + #data),
+    'WAVE',
+    'fmt ',
+    u32(16),
+    u16(1), -- PCM
+    u16(1), -- mono
+    u32(16000),
+    u32(32000), -- byte rate
+    u16(2),
+    u16(16),
+    'data',
+    u32(#data),
+    data,
+  })
+end
+
+--- Dispatch one POST /asr request and wait for the (possibly deferred) reply.
+--- @param body_str string Raw audio bytes
+--- @param headers table|nil Extra headers (`content-type` defaults to audio/wav)
+--- @param query string|nil Query string including the leading `?`
+--- @return table client
+--- @return integer|nil status
+--- @return string|nil body_text
+local function req_asr(body_str, headers, query)
+  local c = make_client()
+  local h = vim.tbl_extend('force', {
+    ['x-api-key'] = 'routes-test-key',
+    ['content-type'] = 'audio/wav',
+  }, headers or {})
+  routes.handle_request(
+    c,
+    'POST',
+    '/asr' .. (query or ''),
+    h,
+    body_str,
+    #body_str
+  )
+  -- A real engine answers later: wait for the scheduled reply.
+  vim.wait(2000, function()
+    return #c.written > 0
+  end, 20)
+  if #c.written == 0 then
+    return c, nil, nil
+  end
+  local head, body_text = c.written[1]:match('^(.-)\r\n\r\n(.*)$')
+  return c, tonumber(head:match('^HTTP/1%.1 (%d+)')), body_text
+end
+
+--- Install a fake engine as `asr.engine` for the duration of `fn`.
+--- @param mod table Engine module
+--- @param fn function Body to run with the fake engine configured
+local function with_asr_engine(mod, fn)
+  local asr = require('chat.asr')
+  local saved_engine = config.config.asr.engine
+  asr._engines = { fake = mod }
+  config.config.asr.engine = 'fake'
+  local ok, err = pcall(fn)
+  config.config.asr.engine = saved_engine
+  asr._engines = nil
+  if not ok then
+    error(err)
+  end
+end
+
+function TestHTTPRoutes:test_asr_requires_api_key()
+  local c, status = req_asr(make_wav(), { ['x-api-key'] = 'wrong' })
+  lu.assertEquals(status, 401)
+  lu.assertStrContains(c.written[1], 'Unauthorized')
+end
+
+function TestHTTPRoutes:test_asr_empty_body_400()
+  local _, status, body = req_asr('')
+  lu.assertEquals(status, 400)
+  lu.assertStrContains(body, 'Empty request body')
+end
+
+function TestHTTPRoutes:test_asr_empty_body_400_beats_content_type_415()
+  -- An empty request is reported as an empty body whatever Content-Type it
+  -- declares: the useful answer is "you sent nothing", not a media-type lecture.
+  local _, status, body = req_asr('', { ['content-type'] = 'application/json' })
+  lu.assertEquals(status, 400)
+  lu.assertStrContains(body, 'Empty request body')
+end
+
+function TestHTTPRoutes:test_asr_unparseable_audio_400()
+  local _, status, body = req_asr('this is not a wav file at all')
+  lu.assertEquals(status, 400)
+  lu.assertStrContains(body, 'not a parseable WAV')
+end
+
+function TestHTTPRoutes:test_asr_unsupported_content_type_415()
+  local _, status, body = req_asr(make_wav(), {
+    ['content-type'] = 'application/json',
+  })
+  lu.assertEquals(status, 415)
+  lu.assertStrContains(body, 'Unsupported Content-Type')
+end
+
+function TestHTTPRoutes:test_asr_missing_content_type_415()
+  local _, status = req_asr(make_wav(), { ['content-type'] = '' })
+  lu.assertEquals(status, 415)
+end
+
+function TestHTTPRoutes:test_asr_content_type_parameters_accepted()
+  -- `audio/wav; charset=binary` and the x-wav spelling are the same container.
+  with_asr_engine({
+    transcribe = function(opt)
+      opt.on_result({ text = 'ok' })
+      return true
+    end,
+  }, function()
+    local _, status = req_asr(make_wav(), {
+      ['content-type'] = 'audio/x-wav; charset=binary',
+    })
+    lu.assertEquals(status, 200)
+  end)
+end
+
+function TestHTTPRoutes:test_asr_no_engine_configured_503()
+  -- Default config: `asr.engine` is empty, so nothing can transcribe.
+  config.config.asr.engine = ''
+  local _, status, body = req_asr(make_wav())
+  lu.assertEquals(status, 503)
+  local data = vim.json.decode(body)
+  lu.assertStrContains(data.error, 'no ASR engine is configured')
+  lu.assertStrContains(data.error, 'asr.engine')
+end
+
+function TestHTTPRoutes:test_asr_engine_not_ready_503()
+  -- The engine module exists but reports itself unavailable, and its reason
+  -- reaches the client verbatim.
+  with_asr_engine({
+    available = function()
+      return false, '`whisper-cli` was not found in PATH'
+    end,
+    transcribe = function()
+      return true
+    end,
+  }, function()
+    local _, status, body = req_asr(make_wav())
+    lu.assertEquals(status, 503)
+    local data = vim.json.decode(body)
+    lu.assertStrContains(data.error, 'not ready')
+    lu.assertStrContains(data.error, 'was not found in PATH')
+  end)
+end
+
+function TestHTTPRoutes:test_asr_unknown_engine_503()
+  local asr = require('chat.asr')
+  local saved = config.config.asr.engine
+  config.config.asr.engine = 'no_such_engine'
+  local _, status, body = req_asr(make_wav())
+  config.config.asr.engine = saved
+  lu.assertEquals(status, 503)
+  local data = vim.json.decode(body)
+  lu.assertStrContains(data.error, "unknown ASR engine 'no_such_engine'")
+  -- The message lists what could be configured instead.
+  lu.assertStrContains(data.error, 'available:')
+  lu.assertNotNil(asr)
+end
+
+function TestHTTPRoutes:test_asr_200_returns_text_language_duration_ms()
+  with_asr_engine({
+    transcribe = function(opt)
+      -- The file handed to the engine must exist and hold the uploaded bytes.
+      lu.assertEquals('table', type(vim.uv.fs_stat(opt.path)), 'audio was written')
+      opt.on_result({ text = ' 你好世界 ' })
+      return true
+    end,
+  }, function()
+    -- 16000 samples at 16 kHz mono 16-bit = 1000 ms
+    local _, status, body = req_asr(make_wav(16000), nil, '?language=zh')
+    lu.assertEquals(status, 200)
+    local data = vim.json.decode(body)
+    lu.assertEquals('你好世界', data.text, 'text is trimmed')
+    lu.assertEquals('zh', data.language)
+    lu.assertEquals(1000, data.duration_ms)
+  end)
+end
+
+function TestHTTPRoutes:test_asr_200_silence_answers_empty_text()
+  -- No speech: 200 with text "" (never 204, never an error).
+  with_asr_engine({
+    transcribe = function(opt)
+      opt.on_result({ text = '' })
+      return true
+    end,
+  }, function()
+    local _, status, body = req_asr(make_wav())
+    lu.assertEquals(status, 200)
+    local data = vim.json.decode(body)
+    lu.assertEquals('', data.text)
+    lu.assertEquals(1600 * 1000 / 16000, data.duration_ms)
+  end)
+end
+
+function TestHTTPRoutes:test_asr_200_language_defaults_to_config()
+  local saved = config.config.asr.language
+  config.config.asr.language = 'en'
+  with_asr_engine({
+    transcribe = function(opt)
+      lu.assertEquals('en', opt.language, 'request without ?language= uses config')
+      opt.on_result({ text = 'hello' })
+      return true
+    end,
+  }, function()
+    local _, status, body = req_asr(make_wav())
+    lu.assertEquals(status, 200)
+    lu.assertEquals('en', vim.json.decode(body).language)
+  end)
+  config.config.asr.language = saved
+end
+
+function TestHTTPRoutes:test_asr_engine_failure_503()
+  -- The engine started but failed: the reason is reported, and the temp file
+  -- is cleaned up on the failure path too.
+  local captured
+  with_asr_engine({
+    transcribe = function(opt)
+      captured = opt.path
+      opt.on_error('whisper-cli exited with code 1: model not found')
+      return true
+    end,
+  }, function()
+    local _, status, body = req_asr(make_wav())
+    lu.assertEquals(status, 503)
+    lu.assertStrContains(vim.json.decode(body).error, 'model not found')
+  end)
+  lu.assertNotNil(captured)
+  lu.assertEquals(nil, vim.uv.fs_stat(captured), 'temp audio was removed')
+end
+
+function TestHTTPRoutes:test_asr_over_max_bytes_413()
+  local saved = config.config.asr.max_bytes
+  config.config.asr.max_bytes = 100
+  local _, status, body = req_asr(make_wav())
+  config.config.asr.max_bytes = saved
+  lu.assertEquals(status, 413)
+  lu.assertStrContains(body, 'Audio too large')
+end
+
+function TestHTTPRoutes:test_asr_invalid_language_400()
+  with_asr_engine({
+    transcribe = function(opt)
+      opt.on_result({ text = 'x' })
+      return true
+    end,
+  }, function()
+    -- A language tag that could read as a CLI flag must never reach an engine.
+    local _, status, body = req_asr(make_wav(), nil, '?language=--model')
+    lu.assertEquals(status, 400)
+    lu.assertStrContains(body, 'Invalid language')
+  end)
+end
+
+function TestHTTPRoutes:test_asr_path_parameter_is_only_a_file_name_hint()
+  local seen
+  with_asr_engine({
+    transcribe = function(opt)
+      seen = opt.path
+      opt.on_result({ text = 'ok' })
+      return true
+    end,
+  }, function()
+    local _, status = req_asr(
+      make_wav(),
+      nil,
+      '?path=' .. '%2E%2E%2F%2E%2E%2Fetc%2Fpasswd'
+    )
+    lu.assertEquals(status, 200)
+  end)
+  lu.assertNotNil(seen)
+  -- The traversal attempt collapses into a plain file name inside the temp
+  -- directory: the hint addresses something, it never names a path.
+  lu.assertStrContains(seen, '_')
+  lu.assertStrContains(seen, '.wav')
+  lu.assertNil(seen:match('%%.%.[/\\]'), 'no directory traversal in temp path')
+end
+
+

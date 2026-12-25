@@ -25,6 +25,7 @@ CONTENTS                                                                *chat*
       User Profile Configuration                    |chat-user-profile-configuration|
       Skills Configuration                            |chat-skills-configuration|
       Image Input Configuration                  |chat-image-configuration|
+      Speech Recognition Configuration            |chat-asr-configuration|
       Auto-Retry Configuration                      |chat-auto-retry-configuration|
       system_prompt Usage Examples                |chat-system_prompt-usage-examples|
       MCP Server Configuration                    |chat-mcp-server-configuration|
@@ -634,7 +635,59 @@ Notes:
   same `max_bytes` ceiling.
 
 ------------------------------------------------------------------------------
- 4.11 Auto-Retry Configuration                    *chat-auto-retry-configuration*
+ 4.11 Speech Recognition Configuration            *chat-asr-configuration*
+
+`POST /asr` turns an uploaded audio clip into text. The client only records;
+recognition happens here, in an engine named by `asr.engine`. Engines live as
+flat files under `lua/chat/asr/<name>.lua` - the file name **is** the
+`asr.engine` value, the same convention as `lua/chat/providers/`.
+>
+    asr = {
+      engine = 'whisper_cpp',                       -- lua/chat/asr/<name>.lua
+      language = 'zh',                              -- default language
+      model = '~/.cache/whisper/ggml-base.bin',      -- engine's model
+      max_bytes = 25 * 1024 * 1024,                 -- audio ceiling (413)
+      timeout = 120,                                -- seconds per request
+      engines = {                                   -- per-engine overrides
+        whisper_cpp = { bin = 'whisper-cli' },
+      },
+    }
+<
+
+Options:
+- `engine` (string, default `''`): engine name, i.e. the file name under
+  `lua/chat/asr/`. Empty means no engine - `POST /asr` answers `503` naming
+  the setting to fix.
+- `language` (string, default `''`): language handed to the engine when the
+  request carries no `?language=`. Empty leaves the choice to the engine.
+- `model` (string, default `''`): model for the configured engine - a ggml
+  `.bin` path for `whisper_cpp`. Empty means the engine's own default.
+- `max_bytes` (number, default 25 MB): largest audio accepted; an upload
+  above it answers `413`.
+- `timeout` (number, default `120`): seconds one transcription may run
+  before the engine is stopped.
+- `engines` (table, default `{}`): per-engine overrides, e.g.
+  `{ whisper_cpp = { bin = 'whisper-cli' } }`.
+
+Notes:
+- No engine is configured out of the box. Until `asr.engine` names one,
+  `POST /asr` answers `503` with the reason; that message is meant to be
+  shown to the user as-is.
+- `whisper_cpp` shells out to the local `whisper-cli` binary. Its
+  `available()` checks that the executable is in `PATH` and the model file is
+  readable, and a missing one becomes a `503` carrying that reason.
+- The engine runs a fixed argv built from config. No request parameter
+  selects an engine or a command, and `?path=` is only a file name hint -
+  nothing from the request ever becomes a program name.
+- Audio must be a WAV file (16 kHz / mono / 16-bit PCM is the canonical
+  44-byte header). The RIFF/WAVE container is parsed before the engine runs,
+  so a body that is not a WAV answers `400` without writing a temp file.
+- `duration_ms` in the answer comes from the WAV header, not from the
+  engine: it is the length of the audio, not the time recognition took.
+- See |chat-api-endpoints| for the `POST /asr` request/response contract.
+
+------------------------------------------------------------------------------
+ 4.12 Auto-Retry Configuration                    *chat-auto-retry-configuration*
 
 chat.nvim automatically retries LLM requests that fail due to connection
 errors, timeouts, or a free API rate limit (429 "requests too frequent").
@@ -665,7 +718,7 @@ Retryable curl exit codes: 6 (DNS), 7 (connect), 28 (timeout), 35 (SSL),
 52 (empty reply), 56 (receive failure), 92 (HTTP/2 stream error).
 
 ------------------------------------------------------------------------------
- 4.12 system_prompt Usage Examples                |chat-system_prompt-usage-examples*
+ 4.13 system_prompt Usage Examples                |chat-system_prompt-usage-examples*
 
 Here are different ways to use the `system_prompt` option:
 
@@ -699,7 +752,7 @@ Here are different ways to use the `system_prompt` option:
 <
 
 ------------------------------------------------------------------------------
- 4.13 MCP Server Configuration                    *chat-mcp-server-configuration*
+ 4.14 MCP Server Configuration                    *chat-mcp-server-configuration*
 
 chat.nvim supports Model Context Protocol (MCP) servers for extended tool
 capabilities. MCP allows you to connect external tool servers that provide
@@ -744,7 +797,7 @@ MCP tools are automatically prefixed with `mcp_<server>_<tool>` format:
 <
 
 ------------------------------------------------------------------------------
- 4.14 IM Integration Configuration                *chat-im-integration-configuration*
+ 4.15 IM Integration Configuration                *chat-im-integration-configuration*
 
 Configure instant messaging platform integrations:
 >
@@ -787,7 +840,7 @@ Configure instant messaging platform integrations:
 <
 
 ------------------------------------------------------------------------------
- 4.15 Complete Configuration Example              *chat-complete-configuration-example*
+ 4.16 Complete Configuration Example              *chat-complete-configuration-example*
 
 >
     require('chat').setup({
@@ -877,6 +930,18 @@ Configure instant messaging platform integrations:
         enable = true,
         max_bytes = 5 * 1024 * 1024,
         max_per_message = 4,
+      },
+
+      -- Speech recognition for POST /asr
+      asr = {
+        engine = 'whisper_cpp',                     -- lua/chat/asr/<name>.lua
+        language = 'zh',                            -- default language
+        model = '~/.cache/whisper/ggml-base.bin',
+        max_bytes = 25 * 1024 * 1024,               -- audio ceiling (413)
+        timeout = 120,                              -- seconds per request
+        engines = {
+          whisper_cpp = { bin = 'whisper-cli' },
+        },
       },
 
       -- MCP servers configuration
@@ -2677,6 +2742,7 @@ configured API key (except `GET /session` HTML preview).
 | `/session/:id/title`             | PUT    | Set title for a session                        |
 | `/session/:id/upload`            | POST   | Upload a file to the session upload dir        |
 | `/session/:id/file`              | GET    | Download an uploaded file of a session         |
+| `/asr`                           | POST   | Transcribe raw WAV audio (speech recognition)  |
 | `/session/:id/bridge`            | GET    | List bridged integrations of a session         |
 | `/session/:id/bridge/:platform`  | PUT    | Bridge an integration to a session             |
 | `/session/:id/bridge/:platform`  | DELETE | Unbridge one integration                       |
@@ -2712,6 +2778,17 @@ Notes on selected endpoints:
   `"<mtime>-<size>"` `ETag` and `Last-Modified` so a client can cache by
   ETag; 400 without `path`, 403 on an escape, 404 when the session or file
   is gone, 413 over `image.max_bytes` (see |chat-image-configuration|)
+- `/asr` - speech recognition: the raw request body is the audio itself
+  (binary safe, not JSON and not base64), `Content-Type: audio/wav`, and the
+  answer is `{"text": "...", "language": "zh", "duration_ms": 1234}` once -
+  the endpoint does not stream, so allow a generous read timeout. Query
+  `language=` pins the language (else `asr.language`), `path=` is a file
+  name hint only. 200 with `"text": ""` when the clip holds no speech (never
+  204), 400 for an empty body / a non-WAV body / a bad `language`, 413 over
+  `asr.max_bytes`, 415 for a non-WAV `Content-Type`, 503 when no engine is
+  configured, unknown or not ready (the `error` string names the setting to
+  fix and is meant to be shown to the user as-is). See
+  |chat-asr-configuration|
 - `/` - request body `{"session": "<id>", "content": "<text>", "images": [
   {"path": "shot.png"} ]}`; `images` is optional and is an array of local
   references (a bare path string is accepted too), `content` may be empty

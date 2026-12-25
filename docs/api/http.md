@@ -111,6 +111,7 @@ nvim --headless -c "luafile server.lua"
 | `/session/{id}/title` | PUT | Set the title for a session |
 | `/session/{id}/upload` | POST | Upload a file to the session's upload directory (or cwd) |
 | `/session/{id}/file` | GET | Download a file previously uploaded to a session |
+| `/asr` | POST | Transcribe raw WAV audio (speech recognition) |
 | `/session/{id}/bridge` | GET | List all bridged integrations for a session |
 | `/session/{id}/bridge/{platform}` | PUT | Bridge an integration to a session |
 | `/session/{id}/bridge/{platform}` | DELETE | Unbridge a specific integration from a session |
@@ -1653,6 +1654,76 @@ curl http://127.0.0.1:7777/session/2024-01-15-10-30-00/file?path=images/photo.pn
 
 ---
 
+### POST `/asr`
+
+Transcribe audio to text using the speech recognition engine configured in `asr.engine` (see [Speech Recognition Configuration](../configuration/#speech-recognition-configuration)).
+
+The request body is the audio itself — **binary-safe, not JSON and not base64**. The endpoint answers once with the final transcript; it does not stream, so a client should allow a generous read timeout (a long sentence can take tens of seconds).
+
+**Request Headers:**
+
+| Header | Value |
+|---|---|
+| `X-API-Key` | `http.api_key` (same as every other endpoint) |
+| `Content-Type` | `audio/wav` (also accepted: `audio/x-wav`, `audio/wave`, `audio/vnd.wave`, `audio/x-pn-wav`) |
+
+Audio format: **WAV, 16 kHz / mono / 16-bit PCM** (the canonical 44-byte RIFF header). The RIFF/WAVE container is parsed before the file is handed to the engine, so a body that is not a WAV answers `400`; extra chunks (e.g. `LIST`/`fact` written by some recorders) are walked over and accepted.
+
+**Query Parameters:**
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `language` | string | No | Pinned language, e.g. `zh` or `en`. Overrides `asr.language`; omitted means the configured default, and `''` leaves the choice to the engine. Must look like a language tag (`[A-Za-z][A-Za-z0-9_-]*`) |
+| `path` | string | No | File name hint for the temp file and the log line, e.g. `voice.wav`. Only the base name is used — it never addresses a path on the server |
+
+**Response (200 OK):**
+
+```json
+{
+  "text": "识别文本",
+  "language": "zh",
+  "duration_ms": 1234
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `text` | string | The transcript, trimmed. Empty string `""` when the audio holds no speech — a silent recording is still a `200`, never a `204` |
+| `language` | string | The language that was used (the `?language=` value, else `asr.language`, else what the engine reported) |
+| `duration_ms` | integer | Length of the audio, computed from the WAV header (`data` size ÷ byte rate) |
+
+**Response Status Codes:**
+
+| Status Code | Description |
+|---|---|
+| 200 | Success — `{ text, language, duration_ms }` |
+| 400 | Empty request body, audio that is not a parseable WAV, or an invalid `language` parameter |
+| 401 | Invalid or missing API key |
+| 413 | Audio exceeds `asr.max_bytes` (default 25 MB) |
+| 415 | Unsupported `Content-Type` — anything that is not a WAV media type |
+| 503 | No speech recognition engine available: none configured, engine unknown, engine not ready, or the engine failed. The `error` string names the setting to fix and is meant to be shown to the user as-is |
+
+A client that wants to fall back to local recognition can key on the status: `404` means an older server without this endpoint, `503` means the server has one but cannot serve it right now.
+
+**Examples:**
+
+```bash
+# Transcribe a 16 kHz mono WAV file
+curl -X POST "http://127.0.0.1:7777/asr?language=zh" \
+  -H "X-API-Key: your-secret-key" \
+  -H "Content-Type: audio/wav" \
+  --data-binary @voice.wav
+
+# Record-then-send: one request, no polling
+curl -s -X POST "http://127.0.0.1:7777/asr" \
+  -H "X-API-Key: your-secret-key" \
+  -H "Content-Type: audio/wav" \
+  --data-binary @voice.wav \
+  --max-time 120
+```
+
+---
+
 ### GET `/session/{id}/bridge`
 
 List all integrations bridged to a session.
@@ -2337,6 +2408,7 @@ These status codes apply across all endpoints:
 | 400 | Bad request (JSON parse error, missing parameters, etc.) |
 | 401 | Invalid or missing API key |
 | 404 | Resource not found or wrong method/path |
+| 415 | Unsupported `Content-Type` (`POST /asr` only accepts a WAV media type) |
 
 Error responses carry a JSON body, so clients can tell a rejection apart from a dropped connection:
 
@@ -2469,6 +2541,13 @@ curl -X DELETE http://127.0.0.1:7777/session/2024-01-15-10-30-00/bridge \
 # Logout WeChat
 curl -X DELETE http://127.0.0.1:7777/weixin/credentials \
   -H "X-API-Key: your-secret-key"
+
+# Transcribe a 16 kHz mono WAV file (POST /asr)
+curl -X POST "http://127.0.0.1:7777/asr?language=zh" \
+  -H "X-API-Key: your-secret-key" \
+  -H "Content-Type: audio/wav" \
+  --data-binary @voice.wav \
+  --max-time 120
 
 # Get HTML preview (no API key needed)
 curl "http://127.0.0.1:7777/session?id=2024-01-15-10-30-00"
@@ -2669,6 +2748,7 @@ async function uploadFile(sessionId, file, relativePath) {
 2. **Network Isolation**: The server binds to `127.0.0.1` by default (local only). If exposing externally, use an HTTPS reverse proxy
 3. **Input Validation**: All request bodies are validated for proper JSON format and field types
 4. **Rate Limiting**: Implement external rate limiting if needed for your use case
+5. **Audio Uploads**: `POST /asr` validates the RIFF/WAVE container before anything runs and caps the body at `asr.max_bytes`. No request parameter selects an engine or a command — the engine comes from `asr.engine` in your config, the `?path=` value is only a file name hint inside the temp directory, and `?language=` must look like a language tag before it reaches an engine's argv
 
 ---
 

@@ -113,6 +113,11 @@ nav_order: 1
     <h3>🖼️ Multimodal Image Input</h3>
     <p>Attach local pictures with <code>/image</code> or the <code>images</code> field of <code>POST /</code>; the model sees them through OpenAI, Anthropic and Gemini protocols while the history keeps only the reference.</p>
   </div>
+
+  <div class="feature-card">
+    <h3>🎙️ Speech Recognition</h3>
+    <p>Transcribe recorded audio with <code>POST /asr</code>: a client only records, chat.nvim hands the WAV to the configured ASR engine and answers the text with its language and duration.</p>
+  </div>
 </div>
 
 ---

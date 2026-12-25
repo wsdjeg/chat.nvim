@@ -42,6 +42,7 @@ unified environment.
 - **🛠️ 51 Built-in Tools** - Files, Git, search, web, email, scheduling, and more
 - **🧩 Slash Commands** - Built-in skills plus your own via `register_skill()`
 - **🖼️ Multimodal Image Input** - `/image` or `images` in `POST /` sends local pictures to vision models; history keeps only the reference
+- **🎙️ Speech Recognition** - `POST /asr` transcribes a recorded WAV through the configured ASR engine (whisper.cpp), so a client only records
 - **🔍 Lazy Tool Discovery** - Only essential tools per request; the rest activate on demand
 - **🔄 Parallel Sessions** - Multiple conversations, each with its own model and cwd
 - **🔌 MCP Protocol** - Native Model Context Protocol over stdio and HTTP

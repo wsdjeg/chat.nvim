@@ -1908,6 +1908,212 @@ local function handle_session_stream(client, path)
 end
 
 --------------------------------------------------
+-- Speech recognition (ASR)
+--------------------------------------------------
+
+--- Content-Type values `POST /asr` accepts as a WAV container.
+---
+--- `audio/wav` is what the contract promises; the other spellings are the
+--- ones real recorders and HTTP clients emit for the same container.
+local WAV_CONTENT_TYPES = {
+  ['audio/wav'] = true,
+  ['audio/x-wav'] = true,
+  ['audio/wave'] = true,
+  ['audio/vnd.wave'] = true,
+  ['audio/x-pn-wav'] = true,
+}
+
+--- Media type of a Content-Type header: parameters dropped, lowercased.
+--- @param value string|nil
+--- @return string '' when the header is missing or empty
+local function media_type_of(value)
+  if type(value) ~= 'string' then
+    return ''
+  end
+  local media_type = value:match('^%s*([^;]*)') or ''
+  return vim.trim(media_type):lower()
+end
+
+--- Temp path for one uploaded audio file.
+---
+--- The caller's `?path=` value is a name hint only, never a destination: the
+--- file always lands next to `vim.fn.tempname()` in the temp directory. Only
+--- the basename survives, with every character outside `[A-Za-z0-9._-]`
+--- replaced and a `.wav` suffix forced, so a hint can neither escape the temp
+--- directory nor make an engine see an extension the bytes do not have.
+--- @param hint string|nil `?path=` value as sent by the client
+--- @return string Absolute path to write the audio to
+local function temp_audio_path(hint)
+  local name = 'audio'
+  if type(hint) == 'string' and hint ~= '' then
+    local base = vim.fn.fnamemodify(hint, ':t')
+    if base ~= '' and base ~= '.' and base ~= '..' then
+      name = base:gsub('[^%w%._%-]', '_')
+    end
+  end
+  if not name:lower():match('%.wav$') then
+    name = name .. '.wav'
+  end
+  return vim.fn.tempname() .. '_' .. name
+end
+
+--- POST /asr: raw audio body -> { text, language, duration_ms }.
+---
+--- The request body is the audio itself (binary safe, not JSON and not
+--- base64), so this handler never decodes a payload: it validates the size
+--- and the container, writes the bytes to a temp file and hands the path to
+--- the configured engine (see `chat.asr`). The answer is synchronous from the
+--- caller's point of view - one response with the final transcript, no SSE -
+--- and carries `text = ""` for audio that holds no speech, never a 204.
+---
+--- Order of the rejections is deliberate: size (413), Content-Type (415) and
+--- readability (400) all come before the engine check (503). A caller that
+--- points at an unconfigured install still learns what is wrong with its own
+--- request first, and the temp file is never written for a body the parser
+--- already refused.
+---
+--- Query (`?language=zh|en`, `?path=voice.wav`):
+---   language  pinned language, overrides `asr.language`; `''` = default
+---   path      file name hint for the temp file and the log line, never a
+---             path on this machine
+local function handle_asr(client, path, headers, body, content_length)
+  local asr = require('chat.asr')
+
+  -- Byte count actually received: a declared Content-Length larger than the
+  -- body must not inflate the number reported back in the 413.
+  local size = tonumber(content_length) or 0
+  if #body < size then
+    size = #body
+  end
+
+  -- 413: over `asr.max_bytes`. Checked before anything reads the audio.
+  local max_bytes = asr.max_bytes()
+  if size > max_bytes then
+    response.send_json(client, 413, {
+      error = string.format(
+        'Audio too large: %d bytes (limit %d)',
+        size,
+        max_bytes
+      ),
+    })
+    return
+  end
+
+  -- 400: nothing to recognize. Answered before the Content-Type check so an
+  -- empty request is always reported as an empty body, never as a media-type
+  -- problem.
+  if size == 0 then
+    response.send_json(client, 400, { error = 'Empty request body' })
+    return
+  end
+
+  -- 415: only an audio Content-Type is accepted, and this endpoint only
+  -- decodes WAV. A JSON or form-encoded body is a client bug, not audio.
+  local media_type = media_type_of(headers and headers['content-type'])
+  if not WAV_CONTENT_TYPES[media_type] then
+    response.send_json(client, 415, {
+      error = string.format(
+        'Unsupported Content-Type: %s (POST /asr expects audio/wav)',
+        media_type ~= '' and media_type or '(none)'
+      ),
+    })
+    return
+  end
+
+  local data = body:sub(1, size)
+
+  -- 400: the RIFF/WAVE container is parsed here, before a temp file exists, so
+  -- a body that is not a WAV is never handed to an engine that could only
+  -- fail on it. `duration_ms` of the answer comes from the same parse.
+  local audio = asr.parse_wav(data)
+  if not audio then
+    response.send_json(client, 400, {
+      error = 'Audio is not a parseable WAV file (expected a RIFF/WAVE header)',
+    })
+    return
+  end
+
+  local query = path:match('^/asr%?(.*)$')
+
+  -- `?language=` reaches an engine's argv, so it is matched against a language
+  -- tag shape instead of being passed through: `-l --model` would otherwise be
+  -- one argument the engine reads as a flag.
+  local language = query and query:match('language=([^&]+)')
+  if language then
+    language = url_decode(language)
+    if language ~= '' and not language:match('^[A-Za-z][A-Za-z0-9_%-]*$') then
+      response.send_json(client, 400, {
+        error = 'Invalid language parameter: ' .. language,
+      })
+      return
+    end
+  end
+
+  local hint = query and query:match('path=([^&]+)')
+  if hint then
+    hint = url_decode(hint)
+  end
+
+  -- 503: no engine can serve the request. Decided before the body is written,
+  -- so an install with no ASR configured answers with the reason instead of
+  -- leaving a temp file behind for a transcription that cannot happen. The
+  -- message names the setting to fix: a client shows it to the user as-is.
+  local available, name_or_message = asr.availability()
+  if not available then
+    response.send_json(client, 503, { error = name_or_message })
+    return
+  end
+
+  local tmp = temp_audio_path(hint)
+  local fd, open_err = io.open(tmp, 'wb')
+  if not fd then
+    response.send_json(client, 500, {
+      error = 'Failed to write temp audio: ' .. (open_err or 'unknown'),
+    })
+    return
+  end
+  fd:write(data)
+  fd:close()
+
+  log.debug(string.format(
+    '[http] asr: %d bytes, %d ms, %s, temp file %s',
+    size,
+    audio.duration_ms,
+    media_type,
+    tmp
+  ))
+
+  local started, start_err = asr.transcribe({
+    path = tmp,
+    language = language,
+    on_done = function(err, result)
+      -- The temp file outlives the request only as long as the engine needs
+      -- it: removed on success and on failure alike.
+      pcall(os.remove, tmp)
+      if err then
+        response.send_json(client, 503, {
+          error = 'Speech recognition failed: ' .. err,
+        })
+        return
+      end
+      response.send_json(client, 200, {
+        text = result.text,
+        language = result.language,
+        duration_ms = audio.duration_ms,
+      })
+    end,
+  })
+
+  if not started then
+    pcall(os.remove, tmp)
+    response.send_json(client, 503, {
+      error = 'Speech recognition failed: '
+        .. (start_err or 'the engine did not start'),
+    })
+  end
+end
+
+--------------------------------------------------
 -- Main dispatcher
 --------------------------------------------------
 
@@ -2010,6 +2216,8 @@ function M.handle_request(client, method, path, headers, body, content_length)
     handle_unbridge_session(client, path)
   elseif method == 'DELETE' and path:match('^/session/[^/]+/bridge$') then
     handle_unbridge_session(client, path)
+  elseif method == 'POST' and (path == '/asr' or path:match('^/asr%?')) then
+    handle_asr(client, path, headers, body, content_length)
   elseif method == 'POST' and path == '/' then
     handle_push_message(client, body, content_length)
   elseif method == 'GET' and path == '/weixin/login/status' then
