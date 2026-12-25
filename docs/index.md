@@ -116,7 +116,7 @@ nav_order: 1
 
   <div class="feature-card">
     <h3>🎙️ Speech Recognition</h3>
-    <p>Transcribe recorded audio with <code>POST /asr</code>: a client only records, chat.nvim hands the WAV to the configured ASR engine (local whisper.cpp or the DeepSeek API) and answers the text with its language and duration.</p>
+    <p>Transcribe recorded audio with <code>POST /asr</code>: a client only records, chat.nvim hands the WAV to the configured ASR engine (the DeepSeek API by default, or local whisper.cpp) and answers the text with its language and duration.</p>
   </div>
 </div>
 

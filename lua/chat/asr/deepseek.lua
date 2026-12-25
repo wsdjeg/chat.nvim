@@ -91,8 +91,8 @@ end
 
 --- Whether a request can be sent at all: `curl` plus a DeepSeek key.
 ---
---- `asr.engine = 'deepseek'` is the user's own config decision, so the reason
---- names the setting to add rather than saying the engine is unavailable.
+--- `deepseek` is the default engine and the reason names the setting to add
+--- (`api_key.deepseek`) rather than saying the engine is unavailable.
 --- @return boolean available
 --- @return string|nil reason Told to the user inside the 503 body
 function M.available()

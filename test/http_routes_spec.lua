@@ -2391,7 +2391,7 @@ function TestHTTPRoutes:test_asr_content_type_parameters_accepted()
 end
 
 function TestHTTPRoutes:test_asr_no_engine_configured_503()
-  -- Default config: `asr.engine` is empty, so nothing can transcribe.
+  -- `asr.engine` set to empty: nothing can transcribe, and the 503 names it.
   config.config.asr.engine = ''
   local _, status, body = req_asr(make_wav())
   lu.assertEquals(status, 503)

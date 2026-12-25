@@ -655,9 +655,10 @@ flat files under `lua/chat/asr/<name>.lua` - the file name **is** the
 <
 
 Options:
-- `engine` (string, default `''`): engine name, i.e. the file name under
-  `lua/chat/asr/`. Empty means no engine - `POST /asr` answers `503` naming
-  the setting to fix.
+- `engine` (string, default 'deepseek'): engine name, i.e. the file name
+  under `lua/chat/asr/`. The default is the DeepSeek engine, which reuses
+  `api_key.deepseek` and shells out to `curl`. Empty means no engine -
+  `POST /asr` answers `503` naming the setting to fix.
 - `language` (string, default `''`): language handed to the engine when the
   request carries no `?language=`. Empty leaves the choice to the engine.
 - `model` (string, default `''`): model for the configured engine - a ggml
@@ -670,18 +671,20 @@ Options:
   `{ whisper_cpp = { bin = 'whisper-cli' } }`.
 
 Bundled engines:
-- `whisper_cpp`: shells out to the local `whisper-cli` binary and a ggml
-  model. Runs offline; the language comes from `?language=` / `asr.language`.
-- `deepseek`: uploads the audio to `https://api.deepseek.com/v1/tools/asr`
+- `deepseek` (default): uploads the audio to
+  `https://api.deepseek.com/v1/tools/asr`
   as `multipart/form-data` through `curl`, reusing `api_key.deepseek` (so
   multi-key rotation and cooldown are shared with the chat provider). The
   service detects the language itself and takes no language parameter, so
   `?language=` only labels the answer. At most 8 MiB and 120 s per request.
+- `whisper_cpp`: shells out to the local `whisper-cli` binary and a ggml
+  model. Runs offline; the language comes from `?language=` / `asr.language`.
 
 Notes:
-- No engine is configured out of the box. Until `asr.engine` names one,
-  `POST /asr` answers `503` with the reason; that message is meant to be
-  shown to the user as-is.
+- `deepseek` is the default engine, so `POST /asr` works out of the box once
+  `api_key.deepseek` and `curl` are there. Set `asr.engine = ''` to configure
+  no engine: `POST /asr` then answers `503` with the reason, and that message
+  is meant to be shown to the user as-is.
 - `whisper_cpp`'s `available()` checks that the executable is in `PATH` and
   the model file is readable, and a missing one becomes a `503` carrying that
   reason. `deepseek`'s reports a missing `api_key.deepseek` or `curl`.
@@ -945,7 +948,7 @@ Configure instant messaging platform integrations:
         max_per_message = 4,
       },
 
-      -- Speech recognition for POST /asr
+      -- Speech recognition for POST /asr (DeepSeek engine by default)
       asr = {
         engine = 'whisper_cpp',                     -- lua/chat/asr/<name>.lua
         language = 'zh',                            -- default language

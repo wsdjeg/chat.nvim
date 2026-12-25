@@ -282,9 +282,11 @@ local default = {
   -- Nothing here is model-reachable: no tool exposes ASR and no request
   -- parameter picks an engine, so a caller can never choose a program.
   asr = {
-    -- Engine name, i.e. the file name under `lua/chat/asr/`. Empty means no
-    -- engine: `POST /asr` answers 503 with the reason instead of guessing.
-    engine = '',
+    -- Engine name, i.e. the file name under `lua/chat/asr/`. Defaults to the
+    -- DeepSeek engine, which reuses `api_key.deepseek` and shells out to
+    -- `curl`. Empty means no engine: `POST /asr` answers 503 with the reason
+    -- instead of guessing.
+    engine = 'deepseek',
     -- Language handed to the engine when the request does not carry
     -- `?language=`. Empty leaves the choice to the engine (`auto`).
     language = '',

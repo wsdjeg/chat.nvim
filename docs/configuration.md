@@ -973,12 +973,12 @@ image = {
 
 | Engine | Needs | Notes |
 | --- | --- | --- |
+| `deepseek` (default) | `api_key.deepseek` (the same key the chat provider uses) and `curl` | Uploads to DeepSeek's `v1/tools/asr`; the service detects the language itself. At most 8 MiB and 120 s per request |
 | `whisper_cpp` | the local `whisper-cli` binary and a ggml model file | Runs offline; language taken from `?language=` / `asr.language` |
-| `deepseek` | `api_key.deepseek` (the same key the chat provider uses) and `curl` | Uploads to DeepSeek's `v1/tools/asr`; the service detects the language itself. At most 8 MiB and 120 s per request |
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `asr.engine` | string | `''` | Engine name, i.e. the file name under `lua/chat/asr/`. Empty means no engine: `POST /asr` answers `503` with the reason |
+| `asr.engine` | string | `'deepseek'` | Engine name, i.e. the file name under `lua/chat/asr/`. Empty means no engine: `POST /asr` answers `503` with the reason |
 | `asr.language` | string | `''` | Language handed to the engine when the request carries no `?language=`. Empty leaves the choice to the engine |
 | `asr.model` | string | `''` | Model for the configured engine: a ggml `.bin` path for `whisper_cpp`. Empty means the engine's own default |
 | `asr.max_bytes` | number | `26214400` (25 MB) | Largest audio accepted; an upload above it answers `413` |
@@ -1002,7 +1002,7 @@ asr = {
 
 {: .warning }
 
-> - No engine is configured out of the box. Until `asr.engine` names one, `POST /asr` answers `503` naming the setting to fix — the message is meant to be shown to the user as-is
+> - `deepseek` is the default engine, so `POST /asr` works out of the box once `api_key.deepseek` and `curl` are there. Set `asr.engine = ''` to configure no engine: `POST /asr` then answers `503` naming the setting to fix — the message is meant to be shown to the user as-is
 > - `whisper_cpp` shells out to the local `whisper-cli` binary; `available()` checks that the executable is in `PATH` and the model file is readable, and a missing one turns into a `503` with that reason
 > - `deepseek` uploads the audio to `POST https://api.deepseek.com/v1/tools/asr` as `multipart/form-data` with `curl`. It reuses `api_key.deepseek`, so multi-key rotation and cooldown are shared with the DeepSeek chat provider; `available()` reports a missing key or `curl` as the `503` reason
 > - `deepseek` caps a request at 8 MiB and 120 s. Both are checked before anything is sent — the byte count from the file size, the duration from the WAV header — so an oversized recording is refused with the limit named instead of the service's bare `400`/`413`
@@ -1202,7 +1202,7 @@ require('chat').setup({
     max_per_message = 4,
   },
 
-  -- Speech recognition for POST /asr (no engine configured out of the box)
+  -- Speech recognition for POST /asr (DeepSeek engine by default)
   asr = {
     engine = 'whisper_cpp',                       -- lua/chat/asr/<name>.lua
     language = 'zh',                              -- default when ?language= is absent
