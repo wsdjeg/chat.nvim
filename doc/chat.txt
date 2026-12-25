@@ -92,7 +92,7 @@ all within one unified environment, using a clean, floating window interface.
   BigModel, Volcengine, OpenAI, Anthropic Claude, Google Gemini, Ollama,
   LongCat, CherryIN, Yuanjing, Baidu, Xiaomi, Alibaba Cloud, OpenCode,
   MiniMax, MiniMax M Plan, and custom providers
-- **Tool Call Integration**: 51 built-in tools for file operations
+- **Tool Call Integration**: 52 built-in tools for file operations
   (`@read_file`, `@write_file`, `@find_files`, `@search_text`, `@copy_file`,
   `@move_file`, `@create_directory`, `@list_directory`, `@file_info`),
   version control (`@git_diff`, `@git_log`, `@git_status`, `@git_show`,
@@ -2508,11 +2508,63 @@ Parameters:
 - `session_id` - Target session id whose whitelist contains this session
 - `content` - Message content to send
 
+Returns JSON: `session_id`, `queued`, `in_progress`, `message_count` and
+`note`. The tool only queues the message; it does not wait for or return the
+answer. `message_count` is the target's message count at queue time: pass it
+as `after_index` to |chat-tool-get_session_reply| to read the reply to this
+message.
+
 Notes:
 - The whitelist is checked against the target session's own list; a session
   that has not opted in refuses the message with an error naming
   `/session-allow`
 - Sending to the current session itself is refused
+
+**get_session_reply**                    *chat-tool-get_session_reply*
+
+Read the final assistant reply of another session.
+
+The target session must have the current session on its `allowed_sessions`
+whitelist (see |chat-tool-get_accessible_sessions|). Only the final answer
+counts: the last message with role `assistant` and non-empty `content`;
+bookkeeping entries, user and tool messages are skipped, as are assistant
+rounds that only carry tool calls.
+
+Pass the `message_count` returned by |chat-tool-send_message_to_session| as
+`after_index` to read the reply to that message instead of an older one.
+
+`wait_seconds` waits for a busy target: the call returns as soon as the
+target is idle (no streaming request, no pending async tool, no armed retry,
+empty queue) or the timeout expires. Waiting runs as an asynchronous tool, so
+it never blocks Neovim, and `/stop` cancels it.
+
+Usage:
+>
+    @get_session_reply session_id="2024-01-15-10-30-00"
+    @get_session_reply session_id="2024-01-15-10-30-00" wait_seconds=60
+    @get_session_reply session_id="2024-01-15-10-30-00" after_index=12
+<
+
+Parameters:
+- `session_id` - Target session id whose whitelist contains this session
+- `after_index` - Accept only a reply whose 0-based message index is greater
+  than this (default -1: any reply)
+- `wait_seconds` - Wait up to this many seconds for the target to become idle
+  (default 0, max 300)
+- `max_bytes` - Byte budget for the returned JSON (default 32768, allowed
+  2048-204800)
+
+Returns JSON: `session_id`, `in_progress`, `waited_ms`, `timed_out`,
+`message_count`, `reply` (or null), `streaming` (partial text of an in-flight
+reply, or null) and `note`. When the reply content is cut to fit `max_bytes`,
+`content_truncated` is true and `original_bytes` carries the full size.
+
+Notes:
+- The whitelist belongs to the target session; a session that has not opted in
+  refuses the read with an error naming `/session-allow`
+- Reading the current session is refused; use |chat-tool-get_history| instead
+- A waiting session counts as in progress, so it is busy to other callers
+  until the wait ends
 
 ------------------------------------------------------------------------------
  7.3 Third-party Tools                                |chat-third-party-tools*

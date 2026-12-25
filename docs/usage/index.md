@@ -897,6 +897,7 @@ other session until it opts in.
 | Show the current whitelist | `/session-allow` with no argument (or `/session-allow status`) |
 | List the sessions that allow this one | `@get_accessible_sessions` |
 | Send a message into one of them | `@send_message_to_session session_id="..." content="..."` |
+| Read the reply from one of them | `@get_session_reply session_id="..." [wait_seconds=...]` |
 
 The whitelist belongs to the session being accessed: `/session-allow <id>`
 edits the current session's list, never the other session's, and a caller
@@ -914,7 +915,16 @@ state change and answers with a transient receipt popup instead.
 queueing the message, so a session that has not opted in refuses the message.
 Queued messages travel through `chat.queue`, so a busy target defers them
 until its running request finishes, and a message starting with `/` is
-dispatched as a slash skill in the target session.
+dispatched as a slash skill in the target session. Its JSON result carries the
+target's `message_count` at queue time; pass that as `after_index` to
+`@get_session_reply` to read the answer to that message.
+
+`@get_session_reply` reads the target's final assistant reply (the last
+`assistant` message with non-empty content, skipping bookkeeping, user and
+tool lines). With `wait_seconds` it runs as an asynchronous tool and returns
+as soon as the target is idle — no streaming request, no pending async tool,
+no armed retry, empty queue — or the timeout expires; `/stop` cancels the
+wait.
 
 ### Session Commands
 
@@ -1058,7 +1068,7 @@ chat.nvim provides powerful features beyond basic chatting:
 
 - **Memory System**: Three-tier memory for context retention
 - **MCP Protocol**: Extended tool capabilities via external servers
-- **Tools**: 51 built-in tools for file operations, Git, web search, etc.
+- **Tools**: 52 built-in tools for file operations, Git, web search, etc.
 - **Skills**: Slash commands for quick actions without LLM round-trips
 
 ---
@@ -1086,7 +1096,7 @@ Learn more: [MCP](../mcp/)
 
 ### Built-in Tools
 
-51 built-in tools for various operations:
+52 built-in tools for various operations:
 
 - File: `read_file`, `write_file`, `find_files`, `search_text`
 - Git: `git_add`, `git_commit`, `git_diff`, `git_log`, etc.
@@ -1095,6 +1105,7 @@ Learn more: [MCP](../mcp/)
 - Planning: `plan`, `schedule_task`
 - User: `user_profile`
 - Discovery: `find_tool` (look up tools by keyword, lazy loading)
+- Session: `get_history`, `get_accessible_sessions`, `send_message_to_session`, `get_session_reply`
 
 Tools are lazy-loaded by default: only essential tools are sent with each request, all other tools are discovered via `find_tool` (see [Tools](../tools/)). Tool activation resets at the end of each turn (text-only response).
 

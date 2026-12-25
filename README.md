@@ -39,7 +39,7 @@ unified environment.
 
 - **🤖 28 AI Providers** - DeepSeek, OpenAI, Anthropic, Gemini, Ollama, and more
 - **🧠 Memory & User Profiles** - Three-tier memory (working, daily, long-term) plus per-user preferences
-- **🛠️ 51 Built-in Tools** - Files, Git, search, web, email, scheduling, and more
+- **🛠️ 52 Built-in Tools** - Files, Git, search, web, email, scheduling, and more
 - **🧩 Slash Commands** - Built-in skills plus your own via `register_skill()`
 - **🖼️ Multimodal Image Input** - `/image` or `images` in `POST /` sends local pictures to vision models; history keeps only the reference
 - **🎙️ Speech Recognition** - `POST /asr` transcribes a recorded WAV through the configured ASR engine (the DeepSeek API by default, or local whisper.cpp), so a client only records
@@ -244,7 +244,7 @@ priority-based ranking. See the [Memory Guide](https://nvim.chat/memory/) for de
 
 ## 🛠️ Tools
 
-51 built-in tools let AI assistants interact with your environment:
+52 built-in tools let AI assistants interact with your environment:
 
 - **File Operations** - Read, write, copy, move, create and delete files and directories
 - **Search** - Find files, grep text, list directories, inspect metadata

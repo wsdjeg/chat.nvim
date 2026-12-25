@@ -181,11 +181,51 @@ function TestSessionAccessTools:testSendSucceedsWhenWhitelisted()
   }, { session = 'sender', cwd = vim.fn.getcwd() })
 
   lu.assertNotNil(result.content)
-  lu.assertStrContains(result.content, 'Message queued')
+  local decoded = vim.json.decode(result.content)
+  lu.assertEquals('target', decoded.session_id)
+  lu.assertEquals(true, decoded.queued)
+  lu.assertEquals(false, decoded.in_progress)
+  lu.assertEquals(0, decoded.message_count)
+  lu.assertStrContains(decoded.note, 'after_index=0')
+
   lu.assertEquals(1, #self.pushed)
   lu.assertEquals('target', self.pushed[1].session)
   lu.assertEquals('hello target', self.pushed[1].entry.content)
   lu.assertEquals('tool', self.pushed[1].entry.origin)
+end
+
+--- The baseline must be the target's message count *before* the push, so a
+--- follow-up `get_session_reply after_index=<message_count>` reads the answer
+--- to this message. A busy target is reported as such.
+function TestSessionAccessTools:testSendReportsBaselineAndBusyState()
+  add_session('sender')
+  add_session('target', {
+    allowed_sessions = { 'sender' },
+    messages = {
+      { role = 'user', content = 'q1' },
+      { role = 'assistant', content = 'a1' },
+    },
+  })
+
+  local is_in_progress_orig = sessions.is_in_progress
+  sessions.is_in_progress = function(id)
+    if id == 'target' then
+      return true
+    end
+    return is_in_progress_orig(id)
+  end
+
+  local result = tools.call('send_message_to_session', {
+    session_id = 'target',
+    content = 'hello target',
+  }, { session = 'sender', cwd = vim.fn.getcwd() })
+
+  sessions.is_in_progress = is_in_progress_orig
+
+  local decoded = vim.json.decode(result.content)
+  lu.assertEquals(2, decoded.message_count)
+  lu.assertEquals(true, decoded.in_progress)
+  lu.assertStrContains(decoded.note, 'in progress')
 end
 
 function TestSessionAccessTools:testSendValidation()

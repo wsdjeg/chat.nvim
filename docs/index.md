@@ -17,7 +17,7 @@ nav_order: 1
     <a href="https://github.com/wsdjeg/chat.nvim/releases" class="btn fs-5">Releases</a>
   </div>
   <p class="hero-stats">
-    28 AI providers · 51 built-in tools · three-tier memory · MCP · 7 IM integrations · built-in HTTP API
+    28 AI providers · 52 built-in tools · three-tier memory · MCP · 7 IM integrations · built-in HTTP API
   </p>
 </div>
 
@@ -30,7 +30,7 @@ nav_order: 1
 <div class="feature-grid">
   <div class="feature-card">
     <h3>🤖 An agent, not just a chat box</h3>
-    <p>Reads and writes files, runs Git, greps your codebase, searches the web, and drives build targets — 51 local tools plus any MCP server you plug in.</p>
+    <p>Reads and writes files, runs Git, greps your codebase, searches the web, and drives build targets — 52 local tools plus any MCP server you plug in.</p>
   </div>
 
   <div class="feature-card">
@@ -60,7 +60,7 @@ nav_order: 1
   </div>
 
   <div class="feature-card">
-    <h3>🛠️ 51 Built-in Tools</h3>
+    <h3>🛠️ 52 Built-in Tools</h3>
     <p>File operations, Git integration, web search and fetch, email, scheduling, user profiles, plans, plus your own custom tools.</p>
   </div>
 

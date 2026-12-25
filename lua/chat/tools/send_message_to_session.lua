@@ -18,6 +18,11 @@ local M = {}
 --- never claimed by the sender. The message travels through `chat.queue`, so
 --- a busy target defers it until its current request finishes, and a `/name`
 --- message is dispatched as a skill exactly like a typed one.
+---
+--- The result is JSON rather than a sentence: `message_count` is the target's
+--- history length at queue time, which is the `after_index` a follow-up
+--- `get_session_reply` needs to read the answer to *this* message instead of
+--- an older reply.
 --- @param action ChatToolsSendMessageToSessionAction
 --- @param ctx ChatToolContext
 --- @return ChatToolsSendMessageToSessionResult
@@ -62,6 +67,10 @@ function M.send_message_to_session(action, ctx)
     return { error = 'content is required.' }
   end
 
+  -- Baseline before the push: the queued message and its reply land at this
+  -- index and beyond, so the reply's 0-based index is always > message_count.
+  local message_count = #(sessions.get_messages(target) or {})
+
   -- Queued, not delivered inline: a busy target waits for its current request
   -- to finish, and the queue handles skill dispatch and the LLM request.
   require('chat.queue').push(target, {
@@ -69,13 +78,27 @@ function M.send_message_to_session(action, ctx)
     origin = 'tool',
   })
 
-  local in_progress = sessions.is_in_progress(target)
-  local content_out = string.format('Message queued to session %s.', target)
+  local in_progress = sessions.is_in_progress(target) and true or false
+
+  local note = string.format(
+    'Pass after_index=%d to get_session_reply to read the reply to this message.',
+    message_count
+  )
   if in_progress then
-    content_out = content_out
-      .. ' The session is in progress; it will be delivered when the current request finishes.'
+    note = note
+      .. ' The session is in progress; the message is delivered when the'
+      .. ' current request finishes.'
   end
-  return { content = content_out }
+
+  return {
+    content = vim.json.encode({
+      session_id = target,
+      queued = true,
+      in_progress = in_progress,
+      message_count = message_count,
+      note = note,
+    }),
+  }
 end
 
 --- Get tool schema for LLM
@@ -98,6 +121,12 @@ target is not busy the queue processes it immediately; while it is streaming
 a request the message waits until that request finishes. A message starting
 with `/` is dispatched as a skill in the target session, the same as one
 typed in its prompt window.
+
+Returns JSON: `session_id`, `queued`, `in_progress`, `message_count` and
+`note`. The tool only queues the message - it does not wait for or return the
+answer. `message_count` is the target's message count at queue time: pass it
+as `after_index` to get_session_reply (with `wait_seconds`) to read the reply
+to this message.
 
 Examples:
 - @send_message_to_session session_id="2024-01-15-10-30-00" content="Summarize what we discussed about the API refactor"

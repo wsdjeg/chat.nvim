@@ -71,7 +71,7 @@ MCP tools are automatically available when their servers are configured in the `
 
 ## Available Tools
 
-Here is a list of 51 built-in tools:
+Here is a list of 52 built-in tools:
 
 | Tool                                         | Description                                                        |
 | -------------------------------------------- | ------------------------------------------------------------------ |
@@ -126,6 +126,7 @@ Here is a list of 51 built-in tools:
 | [lark_docx](./lark_docx.md)                  | Read and write Feishu/Lark Docs (云文档) as markdown                |
 | [get_accessible_sessions](./get_accessible_sessions.md) | List other sessions that allow this session to access them       |
 | [send_message_to_session](./send_message_to_session.md) | Send a message to another session whose whitelist allows this one |
+| [get_session_reply](./get_session_reply.md)  | Read another session's final assistant reply (optionally waiting)  |
 
 ---
 
