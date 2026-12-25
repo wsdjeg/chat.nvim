@@ -70,6 +70,9 @@ end
 ---   body             string   request body (inline, embedded in command via -d)
 ---   stdin_body       boolean  if true, read body from stdin (-d @-), caller sends via job.send()
 ---   body_binary      boolean  use --data-binary instead of -d
+---   form             table    multipart/form-data fields as `{ name, value }`
+---                             pairs (-F); `value` is passed through, so a file
+---                             is `{ 'file', '@' .. path }`. Wins over `body`
 ---   silent           boolean  default true, add -s
 ---   show_error       boolean  add -S (keep error messages on stderr under -s)
 ---   no_buffer        boolean  add -N (disable output buffering for streaming)
@@ -184,8 +187,15 @@ function M.build_request(opts)
     table.insert(cmd, opts.write_out)
   end
 
-  -- Body: inline (body=) or stdin (stdin_body=true)
-  if opts.body or opts.stdin_body then
+  -- Body: multipart form (form=), inline (body=) or stdin (stdin_body=true).
+  -- `form` replaces the body: curl cannot put -F and -d in one request, and a
+  -- multipart upload has no separate payload here.
+  if opts.form then
+    for _, field in ipairs(opts.form) do
+      table.insert(cmd, '-F')
+      table.insert(cmd, field[1] .. '=' .. field[2])
+    end
+  elseif opts.body or opts.stdin_body then
     if opts.body_binary then
       table.insert(cmd, '--data-binary')
     else

@@ -971,6 +971,11 @@ image = {
 
 `POST /asr` turns an uploaded audio clip into text. The client only records; recognition happens here, in an engine named by `asr.engine`. Engines live as flat files under `lua/chat/asr/<name>.lua` — the file name **is** the `asr.engine` value, the same convention as `lua/chat/providers/`.
 
+| Engine | Needs | Notes |
+| --- | --- | --- |
+| `whisper_cpp` | the local `whisper-cli` binary and a ggml model file | Runs offline; language taken from `?language=` / `asr.language` |
+| `deepseek` | `api_key.deepseek` (the same key the chat provider uses) and `curl` | Uploads to DeepSeek's `v1/tools/asr`; the service detects the language itself. At most 8 MiB and 120 s per request |
+
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `asr.engine` | string | `''` | Engine name, i.e. the file name under `lua/chat/asr/`. Empty means no engine: `POST /asr` answers `503` with the reason |
@@ -999,7 +1004,10 @@ asr = {
 
 > - No engine is configured out of the box. Until `asr.engine` names one, `POST /asr` answers `503` naming the setting to fix — the message is meant to be shown to the user as-is
 > - `whisper_cpp` shells out to the local `whisper-cli` binary; `available()` checks that the executable is in `PATH` and the model file is readable, and a missing one turns into a `503` with that reason
-> - The bundled engine runs a fixed argv built from config. No request parameter selects an engine or a command, and `?path=` is only a file name hint — nothing from the request ever becomes a program name (see [Security Considerations](./api/http/#security-considerations))
+> - `deepseek` uploads the audio to `POST https://api.deepseek.com/v1/tools/asr` as `multipart/form-data` with `curl`. It reuses `api_key.deepseek`, so multi-key rotation and cooldown are shared with the DeepSeek chat provider; `available()` reports a missing key or `curl` as the `503` reason
+> - `deepseek` caps a request at 8 MiB and 120 s. Both are checked before anything is sent — the byte count from the file size, the duration from the WAV header — so an oversized recording is refused with the limit named instead of the service's bare `400`/`413`
+> - DeepSeek detects the language from the audio and takes no language parameter, so for that engine `?language=` / `asr.language` only labels the answer; the transcript itself is never translated
+> - The bundled engines run a fixed argv built from config. No request parameter selects an engine or a command, and `?path=` is only a file name hint — nothing from the request ever becomes a program name (see [Security Considerations](./api/http/#security-considerations))
 > - Audio must be a WAV file (16 kHz / mono / 16-bit PCM is the canonical 44-byte header). The RIFF/WAVE container is parsed before the engine runs, so a body that is not a WAV answers `400` without writing a temp file
 > - `duration_ms` comes from the WAV header, not from the engine: it is the length of the audio, not the time recognition took
 > - See [HTTP API — POST /asr](./api/http/#post-asr) for the request/response contract and status codes

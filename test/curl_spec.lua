@@ -228,5 +228,67 @@ function TestCurl:test_build_request_max_redirects_implies_follow()
   lu.assertTrue(vim.tbl_contains(cmd, '--max-redirs'))
 end
 
+------------------------------------------------- multipart form (opts.form)
+
+--- Collect the `-F` values in order, so field name and value stay paired.
+local function form_fields(cmd)
+  local out = {}
+  for i, arg in ipairs(cmd) do
+    if arg == '-F' then
+      table.insert(out, cmd[i + 1])
+    end
+  end
+  return out
+end
+
+function TestCurl:test_build_request_form_fields()
+  local cmd = curl.build_request({
+    url = 'https://api.example.com/asr',
+    method = 'POST',
+    form = {
+      { 'file', '@"/tmp/voice.wav"' },
+      { 'model', 'whisper-1' },
+    },
+  })
+  lu.assertEquals(form_fields(cmd), {
+    'file=@"/tmp/voice.wav"',
+    'model=whisper-1',
+  })
+  -- `-F` replaces the body: curl cannot mix form fields and -d in one request
+  lu.assertFalse(vim.tbl_contains(cmd, '-d'))
+  lu.assertFalse(vim.tbl_contains(cmd, '--data-binary'))
+  local count_F = 0
+  for _, arg in ipairs(cmd) do
+    if arg == '-F' then
+      count_F = count_F + 1
+    end
+  end
+  lu.assertEquals(count_F, 2)
+  lu.assertEquals(cmd[#cmd], 'https://api.example.com/asr')
+end
+
+function TestCurl:test_build_request_form_wins_over_body()
+  local cmd = curl.build_request({
+    url = 'https://api.example.com/asr',
+    form = { { 'file', '@"/tmp/voice.wav"' } },
+    body = 'IGNORED',
+    stdin_body = true,
+  })
+  lu.assertEquals(form_fields(cmd), { 'file=@"/tmp/voice.wav"' })
+  lu.assertFalse(vim.tbl_contains(cmd, 'IGNORED'))
+  lu.assertFalse(vim.tbl_contains(cmd, '@-'))
+end
+
+function TestCurl:test_build_request_form_empty_table_sends_nothing()
+  -- An empty `form` is not a body: the request must stay a plain one rather
+  -- than emit a -F without a value.
+  local cmd = curl.build_request({
+    url = 'https://example.com',
+    form = {},
+  })
+  lu.assertEquals(form_fields(cmd), {})
+  lu.assertFalse(vim.tbl_contains(cmd, '-d'))
+end
+
 return TestCurl
 

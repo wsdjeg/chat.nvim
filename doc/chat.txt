@@ -669,14 +669,27 @@ Options:
 - `engines` (table, default `{}`): per-engine overrides, e.g.
   `{ whisper_cpp = { bin = 'whisper-cli' } }`.
 
+Bundled engines:
+- `whisper_cpp`: shells out to the local `whisper-cli` binary and a ggml
+  model. Runs offline; the language comes from `?language=` / `asr.language`.
+- `deepseek`: uploads the audio to `https://api.deepseek.com/v1/tools/asr`
+  as `multipart/form-data` through `curl`, reusing `api_key.deepseek` (so
+  multi-key rotation and cooldown are shared with the chat provider). The
+  service detects the language itself and takes no language parameter, so
+  `?language=` only labels the answer. At most 8 MiB and 120 s per request.
+
 Notes:
 - No engine is configured out of the box. Until `asr.engine` names one,
   `POST /asr` answers `503` with the reason; that message is meant to be
   shown to the user as-is.
-- `whisper_cpp` shells out to the local `whisper-cli` binary. Its
-  `available()` checks that the executable is in `PATH` and the model file is
-  readable, and a missing one becomes a `503` carrying that reason.
-- The engine runs a fixed argv built from config. No request parameter
+- `whisper_cpp`'s `available()` checks that the executable is in `PATH` and
+  the model file is readable, and a missing one becomes a `503` carrying that
+  reason. `deepseek`'s reports a missing `api_key.deepseek` or `curl`.
+- `deepseek` checks its own 8 MiB / 120 s caps before anything is sent - the
+  byte count from the file size, the duration from the WAV header - so an
+  oversized recording is refused with the limit named instead of the
+  service's bare `400`/`413`.
+- The engines run a fixed argv built from config. No request parameter
   selects an engine or a command, and `?path=` is only a file name hint -
   nothing from the request ever becomes a program name.
 - Audio must be a WAV file (16 kHz / mono / 16-bit PCM is the canonical
