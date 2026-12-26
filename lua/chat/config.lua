@@ -279,8 +279,10 @@ local default = {
   -- Speech recognition (ASR) for `POST /asr`: a client records audio, this
   -- side turns it into text. Engines live in `lua/chat/asr/<name>.lua` (flat
   -- files like `providers/`, one per engine) and are named by `engine`.
-  -- Nothing here is model-reachable: no tool exposes ASR and no request
-  -- parameter picks an engine, so a caller can never choose a program.
+  -- Nothing here is model-reachable: no tool exposes ASR. `GET /asr` lists
+  -- the engines with their availability, and a client may pick one per
+  -- request (`POST /asr?engine=`) or per session (`asr_engine`); both are
+  -- matched against the installed engine files before use.
   asr = {
     -- Engine name, i.e. the file name under `lua/chat/asr/`. Defaults to the
     -- DeepSeek engine, which reuses `api_key.deepseek` and shells out to

@@ -104,6 +104,8 @@ nvim --headless -c "luafile server.lua"
 | `/session/{id}/provider` | PUT | Set the provider for a session (auto-selects the first available model when `model` is omitted) |
 | `/session/{id}/model` | PUT | Set the model for a session |
 | `/session/{id}/reasoning` | PUT | Set the reasoning effort for a session (clears with `null`) |
+| `/session/{id}/asr` | GET | Get the ASR engine of a session |
+| `/session/{id}/asr` | PUT | Set the ASR engine for a session (clears with `null`) |
 | `/session/{id}/cwd` | PUT | Set the working directory for a session |
 | `/session/{id}/upload-dir` | GET | Get the upload directory for a session |
 | `/session/{id}/upload-dir` | PUT | Set the upload directory for a session |
@@ -111,7 +113,8 @@ nvim --headless -c "luafile server.lua"
 | `/session/{id}/title` | PUT | Set the title for a session |
 | `/session/{id}/upload` | POST | Upload a file to the session's upload directory (or cwd) |
 | `/session/{id}/file` | GET | Download a file previously uploaded to a session |
-| `/asr` | POST | Transcribe raw WAV audio (speech recognition) |
+| `/asr` | GET | List the installed ASR engines with their availability |
+| `/asr` | POST | Transcribe raw WAV audio (speech recognition), optional `?engine=` |
 | `/session/{id}/bridge` | GET | List all bridged integrations for a session |
 | `/session/{id}/bridge/{platform}` | PUT | Bridge an integration to a session |
 | `/session/{id}/bridge/{platform}` | DELETE | Unbridge a specific integration from a session |
@@ -202,6 +205,7 @@ Get a list of all sessions with details.
     "provider": "openai",
     "model": "gpt-4o",
     "reasoning_effort": "high",
+    "asr_engine": "",
     "pin": false,
     "in_progress": false,
     "message_count": 5,
@@ -231,6 +235,7 @@ Get a list of all sessions with details.
 | `provider` | string | Provider name |
 | `model` | string | Model name |
 | `reasoning_effort` | string | Reasoning effort level (`''` = provider default); change it with `PUT /session/{id}/reasoning` |
+| `asr_engine` | string | ASR engine of this session (`''` = follow `asr.engine`); change it with `PUT /session/{id}/asr` |
 | `pin` | boolean | Whether the session is pinned |
 | `in_progress` | boolean | Whether generation is in progress |
 | `message_count` | number | Total number of messages |
@@ -866,6 +871,7 @@ Returned when `provider` is given but no matching provider module exists. No ses
   "provider": "openai",
   "model": "gpt-4o",
   "reasoning_effort": "high",
+  "asr_engine": "",
   "in_progress": false,
   "message_count": 0,
   "last_message": null,
@@ -888,6 +894,7 @@ Returned when `provider` is given but no matching provider module exists. No ses
 | `provider` | string | Provider name |
 | `model` | string | Model name |
 | `reasoning_effort` | string | Reasoning effort level (`''` = provider default) |
+| `asr_engine` | string | ASR engine of this session (`''` = follow `asr.engine`) |
 | `in_progress` | boolean | Generation status (false for new sessions) |
 | `message_count` | number | Message count (0 for new sessions) |
 | `last_message` | null | Last message (null for new sessions) |
@@ -1314,6 +1321,86 @@ curl -X PUT http://127.0.0.1:7777/session/2024-01-15-10-30-00/reasoning \
 
 ---
 
+### GET `/session/{id}/asr`
+
+Get the ASR engine of a session — the recognizer its uploads use.
+
+**Response (200 OK):**
+
+```json
+{
+  "asr_engine": "baidu"
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `asr_engine` | string | Engine name from `GET /asr`, or `""` when the session follows `asr.engine` |
+
+**Response Status Codes:**
+
+| Status Code | Description |
+|---|---|
+| 200 | Success |
+| 404 | Session not found |
+
+**Example:**
+
+```bash
+curl http://127.0.0.1:7777/session/2024-01-15-10-30-00/asr \
+  -H "X-API-Key: your-secret-key"
+```
+
+---
+
+### PUT `/session/{id}/asr`
+
+Set the ASR engine of a session — the HTTP equivalent of choosing a recognizer in the client's session settings.
+
+The value is validated against the installed engines exactly like `POST /asr?engine=`: the name must match `^[a-z0-9_]+$` and exist in `GET /asr`, otherwise the request answers `400` with the list of available engines. Sending JSON `null`, `""` or omitting `asr_engine` clears it, so the session follows `asr.engine` again.
+
+There is no `409` here on purpose: the ASR engine only selects the recognizer when audio is uploaded, it never touches an in-flight generation request, so a session that is currently generating may change it.
+
+**Request Body:**
+
+```json
+{
+  "asr_engine": "baidu"
+}
+```
+
+**Parameters:**
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `asr_engine` | string\|null | No | Engine name from `GET /asr`; `null`/`""`/omitted clears it (back to `asr.engine`) |
+
+**Response Status Codes:**
+
+| Status Code | Description |
+|---|---|
+| 204 | Success - engine stored (or cleared) |
+| 400 | Invalid JSON body, wrong value type, or an unknown engine |
+| 404 | Session not found |
+
+**Example:**
+
+```bash
+# Pin the session to Baidu
+curl -X PUT http://127.0.0.1:7777/session/2024-01-15-10-30-00/asr \
+  -H "X-API-Key: your-secret-key" \
+  -H "Content-Type: application/json" \
+  -d '{"asr_engine": "baidu"}'
+
+# Clear it: follow asr.engine again
+curl -X PUT http://127.0.0.1:7777/session/2024-01-15-10-30-00/asr \
+  -H "X-API-Key: your-secret-key" \
+  -H "Content-Type: application/json" \
+  -d '{"asr_engine": null}'
+```
+
+---
+
 ### PUT `/session/{id}/cwd`
 
 Set the working directory for a session.
@@ -1654,9 +1741,67 @@ curl http://127.0.0.1:7777/session/2024-01-15-10-30-00/file?path=images/photo.pn
 
 ---
 
+### GET `/asr`
+
+List the installed ASR engines with their availability, plus the limits a client needs to build a recorder UI.
+
+The list is the same one `/asr status` reads (`chat.asr.engines()`): one entry per file under `lua/chat/asr/`, sorted by name.
+
+**Response (200 OK):**
+
+```json
+{
+  "engines": [
+    { "name": "deepseek", "display_name": "DeepSeek", "available": true, "is_default": true },
+    { "name": "qwen", "display_name": "通义千问", "available": false,
+      "reason": "missing api_key.qwen (or api_key.aliyuncs)" },
+    { "name": "baidu", "display_name": "百度语音", "available": true }
+  ],
+  "default": "deepseek",
+  "engine_override": true,
+  "max_bytes": 26214400,
+  "default_language": "zh"
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `engines` | array | One entry per installed engine (see below) |
+| `default` | string | `asr.engine`, the engine used when a request names none (`''` when no engine is configured) |
+| `engine_override` | boolean | Capability flag: `true` means this server honours `POST /asr?engine=`. Key a picker on this field instead of guessing from a version |
+| `max_bytes` | number | `asr.max_bytes`, the ceiling above which `POST /asr` answers `413` |
+| `default_language` | string | `asr.language`, the language used when a request carries no `?language=` |
+
+**`engines[]` Fields:**
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | string | Engine name — the value `asr.engine` takes, and what `?engine=` and `asr_engine` accept |
+| `display_name` | string | Label for the picker (`DeepSeek`, `通义千问`, …) |
+| `available` | boolean | Whether this engine would serve a request right now |
+| `reason` | string\|null | Why it is not available — the text the `503` body would carry. JSON `null` when `available` is `true` |
+| `is_default` | boolean | `true` for the engine named by `asr.engine` |
+
+`asr.model` is **not** exposed: for `whisper_cpp` a model is a file path on the server, and handing that to a caller would turn the field into an arbitrary-file-read. A client chooses the engine, never the model.
+
+**Response Status Codes:**
+
+| Status Code | Description |
+|---|---|
+| 200 | Success |
+| 401 | Invalid or missing API key |
+
+**Example:**
+
+```bash
+curl http://127.0.0.1:7777/asr -H "X-API-Key: your-secret-key"
+```
+
+---
+
 ### POST `/asr`
 
-Transcribe audio to text using the speech recognition engine configured in `asr.engine` (see [Speech Recognition Configuration](../configuration/#speech-recognition-configuration)).
+Transcribe audio to text using a speech recognition engine (see [Speech Recognition Configuration](../configuration/#speech-recognition-configuration)). The engine is `?engine=` when the request names one, else `asr.engine`.
 
 The request body is the audio itself — **binary-safe, not JSON and not base64**. The endpoint answers once with the final transcript; it does not stream, so a client should allow a generous read timeout (a long sentence can take tens of seconds).
 
@@ -1673,8 +1818,17 @@ Audio format: **WAV, 16 kHz / mono / 16-bit PCM** (the canonical 44-byte RIFF he
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `engine` | string | No | Engine name from `GET /asr`, e.g. `baidu`. Omitted or empty follows `asr.engine`. Must match `^[a-z0-9_]+$` **and** be one of the installed engines, otherwise `400` with the list of what exists. The name is only used to look the engine up — `asr.engines.<name>` (argv, endpoints, credentials) still comes from the server's own config |
 | `language` | string | No | Pinned language, e.g. `zh` or `en`. Overrides `asr.language`; omitted means the configured default, and `''` leaves the choice to the engine. Must look like a language tag (`[A-Za-z][A-Za-z0-9_-]*`) |
 | `path` | string | No | File name hint for the temp file and the log line, e.g. `voice.wav`. Only the base name is used — it never addresses a path on the server |
+
+How `?engine=` resolves:
+
+1. `?engine=<name>` when present and non-empty — validated against the installed engines, so a typo answers `400` instead of a confusing `503`.
+2. Otherwise `asr.engine` from the server config.
+3. No engine at all → `503` naming the setting to fix.
+
+The engine name travels no further than a table key into the engines already installed: it is never a path, never part of an argv, and `asr.engines.<name>` stays server-side.
 
 **Response (200 OK):**
 
@@ -1682,7 +1836,8 @@ Audio format: **WAV, 16 kHz / mono / 16-bit PCM** (the canonical 44-byte RIFF he
 {
   "text": "识别文本",
   "language": "zh",
-  "duration_ms": 1234
+  "duration_ms": 1234,
+  "engine": "baidu"
 }
 ```
 
@@ -1691,17 +1846,22 @@ Audio format: **WAV, 16 kHz / mono / 16-bit PCM** (the canonical 44-byte RIFF he
 | `text` | string | The transcript, trimmed. Empty string `""` when the audio holds no speech — a silent recording is still a `200`, never a `204` |
 | `language` | string | The language that was used (the `?language=` value, else `asr.language`, else what the engine reported) |
 | `duration_ms` | integer | Length of the audio, computed from the WAV header (`data` size ÷ byte rate) |
+| `engine` | string | The engine that actually answered: the `?engine=` value, else `asr.engine` |
 
 **Response Status Codes:**
 
 | Status Code | Description |
 |---|---|
-| 200 | Success — `{ text, language, duration_ms }` |
-| 400 | Empty request body, audio that is not a parseable WAV, or an invalid `language` parameter |
+| 200 | Success — `{ text, language, duration_ms, engine }` |
+| 400 | Empty request body, audio that is not a parseable WAV, an invalid `language` parameter, or an unknown `engine` |
 | 401 | Invalid or missing API key |
 | 413 | Audio exceeds `asr.max_bytes` (default 25 MB) |
 | 415 | Unsupported `Content-Type` — anything that is not a WAV media type |
-| 503 | No speech recognition engine available: none configured, engine unknown, engine not ready, or the engine failed. The `error` string names the setting to fix and is meant to be shown to the user as-is |
+| 503 | No speech recognition engine available: none configured, engine unknown (as `asr.engine`), engine not ready, or the engine failed. The `error` string names the setting to fix and is meant to be shown to the user as-is |
+
+The rejection order is fixed, so a caller's own mistake is always reported before "the server is not ready": `413` (too large) → `400` (empty body) → `415` (wrong Content-Type) → `400` (not a WAV) → `400` (`language` / `engine`) → `503` (engine availability).
+
+When `?engine=` names an engine that is installed but not configured, the `503` carries that engine's own reason (`availability`), so a client can show it verbatim without guessing which engine failed.
 
 A client that wants to fall back to local recognition can key on the status: `404` means an older server without this endpoint, `503` means the server has one but cannot serve it right now.
 
@@ -1710,6 +1870,12 @@ A client that wants to fall back to local recognition can key on the status: `40
 ```bash
 # Transcribe a 16 kHz mono WAV file
 curl -X POST "http://127.0.0.1:7777/asr?language=zh" \
+  -H "X-API-Key: your-secret-key" \
+  -H "Content-Type: audio/wav" \
+  --data-binary @voice.wav
+
+# Pick a specific engine for this request
+curl -X POST "http://127.0.0.1:7777/asr?engine=baidu&language=zh" \
   -H "X-API-Key: your-secret-key" \
   -H "Content-Type: audio/wav" \
   --data-binary @voice.wav
@@ -2748,7 +2914,7 @@ async function uploadFile(sessionId, file, relativePath) {
 2. **Network Isolation**: The server binds to `127.0.0.1` by default (local only). If exposing externally, use an HTTPS reverse proxy
 3. **Input Validation**: All request bodies are validated for proper JSON format and field types
 4. **Rate Limiting**: Implement external rate limiting if needed for your use case
-5. **Audio Uploads**: `POST /asr` validates the RIFF/WAVE container before anything runs and caps the body at `asr.max_bytes`. No request parameter selects an engine or a command — the engine comes from `asr.engine` in your config, the `?path=` value is only a file name hint inside the temp directory, and `?language=` must look like a language tag before it reaches an engine's argv
+5. **Audio Uploads**: `POST /asr` validates the RIFF/WAVE container before anything runs and caps the body at `asr.max_bytes`. No request parameter selects a command: `?engine=` is the one exception that picks an engine, and it is matched against `chat.asr.list()` — the installed engine files — so it can never name a program or a path. `asr.engines.<name>` (argv, endpoint, credentials) comes from your config alone, the `?path=` value is only a file name hint inside the temp directory, and `?language=` must look like a language tag before it reaches an engine's argv
 
 ---
 

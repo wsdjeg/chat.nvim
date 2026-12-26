@@ -712,14 +712,29 @@ Notes:
   so an oversized recording is refused with the limit named instead of the
   service's bare error.
 - The engines run a fixed argv built from config. No request parameter
-  selects an engine or a command, and `?path=` is only a file name hint -
-  nothing from the request ever becomes a program name.
+  selects a command, and `?path=` is only a file name hint - nothing from
+  the request ever becomes a program name. The engine choice is the one
+  thing a request may name: `POST /asr?engine=<name>` and the per-session
+  `asr_engine` attribute are matched against `chat.asr.list()` - the
+  engines already installed - and used as a table key only, so
+  `asr.engines.<name>` (argv, endpoint, credentials) still comes from your
+  own config.
+- `GET /asr` lists the installed engines with their availability
+  (`engines`, `default`, `engine_override`, `max_bytes`,
+  `default_language`). `engine_override` is `true` when `?engine=` is
+  honoured, which is what a client keys its engine picker on. `asr.model`
+  is never exposed: for `whisper_cpp` it is a file path.
+- The engine is `?engine=` when the request names one, else `asr.engine`
+  (and a session may pin its own with `PUT /session/:id/asr`, reported as
+  `asr_engine` in `GET /sessions`). An installed but unconfigured engine
+  answers `503` carrying that engine's own `available()` reason.
 - Audio must be a WAV file (16 kHz / mono / 16-bit PCM is the canonical
   44-byte header). The RIFF/WAVE container is parsed before the engine runs,
   so a body that is not a WAV answers `400` without writing a temp file.
 - `duration_ms` in the answer comes from the WAV header, not from the
   engine: it is the length of the audio, not the time recognition took.
-- See |chat-api-endpoints| for the `POST /asr` request/response contract.
+- See |chat-api-endpoints| for the `POST /asr` request/response contract
+  (and `GET /asr`, `GET /session/:id/asr`, `PUT /session/:id/asr`).
 
 ------------------------------------------------------------------------------
  4.12 Auto-Retry Configuration                    *chat-auto-retry-configuration*
@@ -2822,6 +2837,8 @@ configured API key (except `GET /session` HTML preview).
 | `/session/:id/provider`          | PUT    | Set provider for a session                     |
 | `/session/:id/model`             | PUT    | Set model for a session                        |
 | `/session/:id/reasoning`         | PUT    | Set reasoning effort (`null` clears it)        |
+| `/session/:id/asr`               | GET    | Get the ASR engine of a session                |
+| `/session/:id/asr`               | PUT    | Set the ASR engine (`null` clears it)          |
 | `/session/:id/cwd`               | PUT    | Set working directory for a session            |
 | `/session/:id/upload-dir`        | GET    | Get upload directory of a session              |
 | `/session/:id/upload-dir`        | PUT    | Set upload directory of a session              |
@@ -2829,7 +2846,8 @@ configured API key (except `GET /session` HTML preview).
 | `/session/:id/title`             | PUT    | Set title for a session                        |
 | `/session/:id/upload`            | POST   | Upload a file to the session upload dir        |
 | `/session/:id/file`              | GET    | Download an uploaded file of a session         |
-| `/asr`                           | POST   | Transcribe raw WAV audio (speech recognition)  |
+| `/asr`                           | GET    | List ASR engines with their availability       |
+| `/asr`                           | POST   | Transcribe raw WAV audio (`?engine=` optional) |
 | `/session/:id/bridge`            | GET    | List bridged integrations of a session         |
 | `/session/:id/bridge/:platform`  | PUT    | Bridge an integration to a session             |
 | `/session/:id/bridge/:platform`  | DELETE | Unbridge one integration                       |
@@ -2867,15 +2885,33 @@ Notes on selected endpoints:
   is gone, 413 over `image.max_bytes` (see |chat-image-configuration|)
 - `/asr` - speech recognition: the raw request body is the audio itself
   (binary safe, not JSON and not base64), `Content-Type: audio/wav`, and the
-  answer is `{"text": "...", "language": "zh", "duration_ms": 1234}` once -
-  the endpoint does not stream, so allow a generous read timeout. Query
-  `language=` pins the language (else `asr.language`), `path=` is a file
-  name hint only. 200 with `"text": ""` when the clip holds no speech (never
-  204), 400 for an empty body / a non-WAV body / a bad `language`, 413 over
+  answer is `{"text": "...", "language": "zh", "duration_ms": 1234,
+  "engine": "deepseek"}` once - the endpoint does not stream, so allow a
+  generous read timeout. Query `engine=` picks one of the installed engines
+  (else `asr.engine`; must match `^[a-z0-9_]+$` and exist, otherwise 400 with
+  the list of what exists), `language=` pins the language (else
+  `asr.language`), `path=` is a file name hint only. 200 with `"text": ""`
+  when the clip holds no speech (never 204), 400 for an empty body / a
+  non-WAV body / a bad `language` / an unknown `engine`, 413 over
   `asr.max_bytes`, 415 for a non-WAV `Content-Type`, 503 when no engine is
   configured, unknown or not ready (the `error` string names the setting to
-  fix and is meant to be shown to the user as-is). See
-  |chat-asr-configuration|
+  fix and is meant to be shown to the user as-is). Rejections are ordered
+  413, 400 (empty body), 415, 400 (not a WAV), 400 (language/engine), then
+  503 - a caller's own mistake always comes before "the server is not
+  ready". See |chat-asr-configuration|
+- `/asr` (GET) - the installed engines with their availability, read from
+  `chat.asr.engines()`: `{"engines": [{"name", "display_name", "available",
+  "reason", "is_default"}], "default": "<asr.engine>", "engine_override":
+  true, "max_bytes": N, "default_language": "zh"}`. `engine_override` is the
+  capability flag a client keys its engine picker on. `asr.model` is never
+  exposed: for whisper_cpp it is a file path
+- `/session/:id/asr` - the session's ASR engine (`GET` answers
+  `{"asr_engine": "baidu"}`, `""` = follow `asr.engine`); `PUT` takes
+  `{"asr_engine": "baidu"}` and answers 204. JSON `null`, `""` or an omitted
+  field clears it. The name is validated like `?engine=` (400 with the
+  installed list on an unknown one). No 409: the ASR engine never touches an
+  in-flight generation request, so a streaming session may change it.
+  `GET /sessions` and `GET /sessions/:id` report `asr_engine` too
 - `/` - request body `{"session": "<id>", "content": "<text>", "images": [
   {"path": "shot.png"} ]}`; `images` is optional and is an array of local
   references (a bare path string is accepted too), `content` may be empty
@@ -2924,6 +2960,8 @@ GET `/sessions`:
         "cwd": "/home/user/project",
         "provider": "openai",
         "model": "gpt-4o",
+        "reasoning_effort": "high",
+        "asr_engine": "",
         "pin": false,
         "in_progress": false,
         "message_count": 15,
@@ -2946,6 +2984,8 @@ POST `/session/new`:
       "cwd": "/home/user/project",
       "provider": "openai",
       "model": "gpt-4o",
+      "reasoning_effort": "high",
+      "asr_engine": "",
       "in_progress": false,
       "message_count": 0,
       "last_message": null
@@ -2960,6 +3000,23 @@ PUT `/session/:id/model`:
 - Set the model for a session
 - **Request Body**: `{"model": "gpt-4o"}`
 - **Success**: HTTP 204 No Content
+
+GET `/session/:id/asr`:
+- Get the ASR engine of a session
+- **Success**: HTTP 200 OK, `{"asr_engine": "baidu"}` (`""` = follow
+  `asr.engine`)
+- **Session Not Found**: HTTP 404 Not Found
+
+PUT `/session/:id/asr`:
+- Set the ASR engine of a session, validated against `chat.asr.list()` like
+  `POST /asr?engine=`
+- **Request Body**: `{"asr_engine": "baidu"}`; JSON `null`, `""` or an
+  omitted field clears it
+- **Success**: HTTP 204 No Content
+- **Unknown Engine**: HTTP 400 Bad Request (lists the installed engines)
+- **Session Not Found**: HTTP 404 Not Found
+- No 409: the engine never touches an in-flight generation request, so a
+  streaming session may change it
 
 PUT `/session/:id/cwd`:
 - Set the working directory for a session

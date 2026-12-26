@@ -59,6 +59,8 @@ chat.nvim offers HTTP API for external applications to interact with your chat s
 | `/session/{id}/provider` | PUT | Set the session's provider |
 | `/session/{id}/model` | PUT | Set the session's model |
 | `/session/{id}/reasoning` | PUT | Set the session's reasoning effort |
+| `/session/{id}/asr` | GET | Get the session's ASR engine |
+| `/session/{id}/asr` | PUT | Set the session's ASR engine |
 | `/session/{id}/cwd` | PUT | Set the session's working directory |
 | `/session/{id}/upload-dir` | GET | Get the session's upload directory |
 | `/session/{id}/upload-dir` | PUT | Set the session's upload directory |
@@ -66,7 +68,8 @@ chat.nvim offers HTTP API for external applications to interact with your chat s
 | `/session/{id}/title` | PUT | Set the session's title |
 | `/session/{id}/upload` | POST | Upload a file to the session |
 | `/session/{id}/file` | GET | Download a file previously uploaded to a session |
-| `/asr` | POST | Transcribe raw WAV audio (speech recognition) |
+| `/asr` | GET | List installed ASR engines with their availability |
+| `/asr` | POST | Transcribe raw WAV audio (speech recognition), optional `?engine=` |
 | `/session/{id}/bridge` | GET | List bridged integrations |
 | `/session/{id}/bridge/{platform}` | PUT | Bridge an integration |
 | `/session/{id}/bridge/{platform}` | DELETE | Unbridge an integration |

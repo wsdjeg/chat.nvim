@@ -6,10 +6,12 @@
 --- (never a byte stream) and answers `{ text, language }` through a callback,
 --- so the same engine serves an HTTP upload, a local file or an IM voice item.
 ---
---- Nothing here is reachable by the model: there is no ASR tool, and no
---- request parameter picks an engine or a command - `asr.engine` is the user's
---- own config decision. A request contributes an audio file and a language
---- tag, neither of which ever becomes a program name.
+--- Nothing here is reachable by the model: there is no ASR tool. A request may
+--- name one engine with `?engine=` (`chat.http.routes`), matched against
+--- `M.list()` - the file names of the engines already installed - and used as
+--- nothing but a table key: it never becomes a path or a program name.
+--- `asr.engine` stays the default, the user's own config decision. A request
+--- contributes an audio file, a language tag and that whitelisted name.
 
 local M = {}
 
@@ -65,6 +67,15 @@ end
 --- @return integer
 function M.timeout()
   return settings().timeout
+end
+
+--- Name of the engine configured in `asr.engine`, `''` when none is set.
+---
+--- What `GET /asr` reports as `default` and what `POST /asr` falls back to
+--- when the request carries no `?engine=`.
+--- @return string
+function M.engine()
+  return settings().engine
 end
 
 --- Model for the configured engine (`asr.model`).
@@ -293,10 +304,16 @@ end
 ---   Speech recognition is not available: unknown ASR engine 'x' (available: ...)
 ---   Speech recognition is not available: engine 'cli' is not ready: ...
 ---
+--- @param name string|nil Engine name, defaults to `asr.engine` when omitted
+---   or empty. `POST /asr?engine=` passes the requested name here so the 503
+---   body speaks about the engine the caller actually asked for.
 --- @return boolean ok
 --- @return string name_or_message Engine name when ok, the message otherwise
-function M.availability()
-  local name = settings().engine
+function M.availability(name)
+  name = str(name)
+  if name == '' then
+    name = settings().engine
+  end
   if name == '' then
     return false,
       'Speech recognition is not available: no ASR engine is configured '
@@ -652,21 +669,27 @@ end
 
 --- Transcribe an audio file that is already on disk.
 ---
---- The engine is `asr.engine` (or `opt.engine`, for a caller that knows
---- better); a request never chooses it. Results are delivered on the main
---- loop, so `on_done` may answer an HTTP request or touch a buffer safely.
+--- The engine is `opt.engine` when given (a name already matched against
+--- `M.list()` by the caller - `POST /asr?engine=` and the per-session
+--- `asr_engine` attribute), else `asr.engine`. The name is only ever a table
+--- key into the installed engines: it never becomes a path or a program name.
+--- Results are delivered on the main loop, so `on_done` may answer an HTTP
+--- request or touch a buffer safely.
 ---
 --- @param opt table
 ---   path      string  Audio file path
 ---   language  string|nil  Request language, overrides `asr.language`
 ---   timeout   integer|nil Seconds, overrides `asr.timeout`
 ---   engine    string|nil  Engine name, overrides `asr.engine`
----   on_done   fun(err: string|nil, result: table|nil)  `result = { text, language }`
+---   on_done   fun(err: string|nil, result: table|nil)  `result = { text, language, engine }`
 --- @return boolean started
 --- @return string|nil err Why the engine did not start, when it did not
 function M.transcribe(opt)
   opt = opt or {}
-  local name = opt.engine or settings().engine
+  local name = str(opt.engine)
+  if name == '' then
+    name = settings().engine
+  end
   local mod = engine_module(name)
   if not mod or type(mod.transcribe) ~= 'function' then
     return false, string.format("unknown ASR engine '%s'", tostring(name))
@@ -692,7 +715,11 @@ function M.transcribe(opt)
     language = language,
     timeout = tonumber(opt.timeout) or settings().timeout,
     on_result = function(raw)
-      finish(nil, M.normalize(raw, language))
+      local result = M.normalize(raw, language)
+      -- The name the request was served with: `POST /asr` echoes it back so a
+      -- client that offered a picker knows which engine answered.
+      result.engine = name
+      finish(nil, result)
     end,
     on_error = function(err)
       finish(

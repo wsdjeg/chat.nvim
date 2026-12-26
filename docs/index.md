@@ -116,7 +116,7 @@ nav_order: 1
 
   <div class="feature-card">
     <h3>🎙️ Speech Recognition</h3>
-    <p>Transcribe recorded audio with <code>POST /asr</code>: a client only records, chat.nvim hands the WAV to the configured ASR engine (DeepSeek by default, or local whisper.cpp, Alibaba Bailian, Baidu Qianfan, Tencent Cloud) and answers the text with its language and duration.</p>
+    <p>Transcribe recorded audio with <code>POST /asr</code>: a client only records, chat.nvim hands the WAV to an ASR engine (DeepSeek by default, or local whisper.cpp, Alibaba Bailian, Baidu Qianfan, Tencent Cloud) and answers the text with its language and duration. <code>GET /asr</code> lists the engines and <code>?engine=</code> or a per-session <code>asr_engine</code> picks one.</p>
   </div>
 </div>
 

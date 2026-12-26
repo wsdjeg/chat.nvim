@@ -2552,3 +2552,318 @@ function TestHTTPRoutes:test_asr_path_parameter_is_only_a_file_name_hint()
 end
 
 
+
+-- ─── GET /asr ───────────────────────────────────────────
+
+function TestHTTPRoutes:test_get_asr_requires_api_key()
+  local c = make_client()
+  routes.handle_request(c, 'GET', '/asr', {}, '', 0)
+  lu.assertEquals(tonumber(c.written[1]:match('^HTTP/1%.1 (%d+)')), 401)
+end
+
+function TestHTTPRoutes:test_get_asr_lists_engines_and_capabilities()
+  local asr = require('chat.asr')
+  local saved = config.config.asr.engine
+  asr._engines = {
+    fake_ready = {
+      display_name = 'Fake Ready',
+      available = function()
+        return true
+      end,
+      transcribe = function()
+        return true
+      end,
+    },
+    fake_blocked = {
+      display_name = 'Fake Blocked',
+      available = function()
+        return false, 'missing api_key.fake_blocked'
+      end,
+      transcribe = function()
+        return true
+      end,
+    },
+  }
+  config.config.asr.engine = 'fake_ready'
+  local _, status, body = req('GET', '/asr')
+  config.config.asr.engine = saved
+  asr._engines = nil
+
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals('fake_ready', data.default)
+  lu.assertEquals(true, data.engine_override, 'capability flag for ?engine=')
+  lu.assertEquals(26214400, data.max_bytes)
+  lu.assertEquals(config.config.asr.language, data.default_language)
+  -- asr.model stays server-side: for whisper_cpp it is a file path.
+  lu.assertNil(data.model)
+
+  local by_name = {}
+  for _, entry in ipairs(data.engines) do
+    by_name[entry.name] = entry
+  end
+  lu.assertEquals('Fake Ready', by_name.fake_ready.display_name)
+  lu.assertEquals(true, by_name.fake_ready.available)
+  lu.assertEquals(vim.NIL, by_name.fake_ready.reason, 'reason is null when available')
+  lu.assertEquals(true, by_name.fake_ready.is_default)
+  lu.assertEquals(false, by_name.fake_blocked.available)
+  lu.assertEquals('missing api_key.fake_blocked', by_name.fake_blocked.reason)
+  lu.assertEquals(false, by_name.fake_blocked.is_default)
+end
+
+-- ─── POST /asr?engine= ──────────────────────────────────
+
+function TestHTTPRoutes:test_asr_engine_query_selects_the_engine()
+  local asr = require('chat.asr')
+  local saved = config.config.asr.engine
+  local called
+  asr._engines = {
+    fake = {
+      transcribe = function(opt)
+        called = 'fake'
+        opt.on_result({ text = 'from fake' })
+        return true
+      end,
+    },
+    other = {
+      transcribe = function(opt)
+        called = 'other'
+        opt.on_result({ text = 'from other' })
+        return true
+      end,
+    },
+  }
+  config.config.asr.engine = 'fake'
+  local _, status, body = req_asr(make_wav(), nil, '?engine=other')
+  config.config.asr.engine = saved
+  asr._engines = nil
+
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals('from other', data.text)
+  lu.assertEquals('other', data.engine)
+  lu.assertEquals('other', called)
+end
+
+function TestHTTPRoutes:test_asr_200_echoes_the_default_engine()
+  with_asr_engine({
+    transcribe = function(opt)
+      opt.on_result({ text = 'ok' })
+      return true
+    end,
+  }, function()
+    local _, status, body = req_asr(make_wav())
+    lu.assertEquals(status, 200)
+    lu.assertEquals('fake', vim.json.decode(body).engine)
+  end)
+end
+
+function TestHTTPRoutes:test_asr_unknown_engine_query_400()
+  with_asr_engine({
+    transcribe = function()
+      return true
+    end,
+  }, function()
+    local _, status, body = req_asr(make_wav(), nil, '?engine=no_such_engine')
+    lu.assertEquals(status, 400)
+    local data = vim.json.decode(body)
+    lu.assertStrContains(data.error, "Unknown ASR engine 'no_such_engine'")
+    lu.assertStrContains(data.error, 'available:')
+  end)
+end
+
+function TestHTTPRoutes:test_asr_bad_shape_engine_query_400()
+  -- A name outside `^[a-z0-9_]+$` is refused before any lookup: it can never
+  -- become a module path or part of an argv.
+  with_asr_engine({
+    transcribe = function()
+      return true
+    end,
+  }, function()
+    local _, status, body = req_asr(make_wav(), nil, '?engine=..%2Fetc')
+    lu.assertEquals(status, 400)
+    lu.assertStrContains(body, "Unknown ASR engine")
+  end)
+end
+
+function TestHTTPRoutes:test_asr_empty_engine_query_follows_default()
+  with_asr_engine({
+    transcribe = function(opt)
+      opt.on_result({ text = 'ok' })
+      return true
+    end,
+  }, function()
+    local _, status, body = req_asr(make_wav(), nil, '?engine=')
+    lu.assertEquals(status, 200)
+    lu.assertEquals('fake', vim.json.decode(body).engine)
+  end)
+end
+
+function TestHTTPRoutes:test_asr_engine_query_not_ready_503_names_that_engine()
+  local asr = require('chat.asr')
+  local saved = config.config.asr.engine
+  asr._engines = {
+    fake = {
+      transcribe = function()
+        return true
+      end,
+    },
+    blocked = {
+      available = function()
+        return false, 'missing api_key.blocked'
+      end,
+      transcribe = function()
+        return true
+      end,
+    },
+  }
+  config.config.asr.engine = 'fake'
+  local _, status, body = req_asr(make_wav(), nil, '?engine=blocked')
+  config.config.asr.engine = saved
+  asr._engines = nil
+
+  lu.assertEquals(status, 503)
+  local data = vim.json.decode(body)
+  lu.assertStrContains(data.error, "engine 'blocked' is not ready")
+  lu.assertStrContains(data.error, 'missing api_key.blocked')
+end
+
+function TestHTTPRoutes:test_asr_client_mistakes_beat_unknown_engine()
+  -- 413 / 415 / a non-WAV body are the caller's own mistakes and must be
+  -- reported before the engine name is even looked at.
+  with_asr_engine({
+    transcribe = function()
+      return true
+    end,
+  }, function()
+    local saved = config.config.asr.max_bytes
+    config.config.asr.max_bytes = 10
+    local _, s1 = req_asr(make_wav(), nil, '?engine=no_such_engine')
+    config.config.asr.max_bytes = saved
+    lu.assertEquals(s1, 413)
+
+    local _, s2 = req_asr(
+      make_wav(),
+      { ['content-type'] = 'application/json' },
+      '?engine=no_such_engine'
+    )
+    lu.assertEquals(s2, 415)
+
+    local _, s3, body3 = req_asr('not a wav', nil, '?engine=no_such_engine')
+    lu.assertEquals(s3, 400)
+    lu.assertStrContains(body3, 'not a parseable WAV')
+  end)
+end
+
+function TestHTTPRoutes:test_asr_unknown_engine_400_beats_unavailable_503()
+  -- `asr.engine` unset (503 on its own) still answers 400 for a request that
+  -- names a name that does not exist.
+  local saved = config.config.asr.engine
+  config.config.asr.engine = ''
+  local _, status, body = req_asr(make_wav(), nil, '?engine=no_such_engine')
+  config.config.asr.engine = saved
+  lu.assertEquals(status, 400)
+  lu.assertStrContains(body, 'Unknown ASR engine')
+end
+
+-- ─── /session/:id/asr ───────────────────────────────────
+
+function TestHTTPRoutes:test_session_asr_default_is_empty()
+  local _, status, body = req('GET', '/session/' .. self.sid .. '/asr')
+  lu.assertEquals(status, 200)
+  lu.assertEquals('', vim.json.decode(body).asr_engine)
+end
+
+function TestHTTPRoutes:test_session_asr_404()
+  local _, status = req('GET', '/session/routes-missing-session/asr')
+  lu.assertEquals(status, 404)
+end
+
+function TestHTTPRoutes:test_set_session_asr()
+  local _, status = req(
+    'PUT',
+    '/session/' .. self.sid .. '/asr',
+    '{"asr_engine":"baidu"}'
+  )
+  lu.assertEquals(status, 204)
+  lu.assertEquals('baidu', sessions.get_session_asr_engine(self.sid))
+
+  local _, get_status, body = req('GET', '/session/' .. self.sid .. '/asr')
+  lu.assertEquals(get_status, 200)
+  lu.assertEquals('baidu', vim.json.decode(body).asr_engine)
+end
+
+function TestHTTPRoutes:test_set_session_asr_clears_on_null_empty_and_missing()
+  for _, payload in ipairs({
+    '{"asr_engine":null}',
+    '{"asr_engine":""}',
+    '{}',
+  }) do
+    sessions.set_session_asr_engine(self.sid, 'baidu')
+    local _, status = req('PUT', '/session/' .. self.sid .. '/asr', payload)
+    lu.assertEquals(status, 204)
+    lu.assertEquals('', sessions.get_session_asr_engine(self.sid))
+  end
+end
+
+function TestHTTPRoutes:test_set_session_asr_unknown_engine_400()
+  local before = sessions.get_session_asr_engine(self.sid)
+  local _, status, body = req(
+    'PUT',
+    '/session/' .. self.sid .. '/asr',
+    '{"asr_engine":"nope"}'
+  )
+  lu.assertEquals(status, 400)
+  lu.assertStrContains(body, "Unknown ASR engine 'nope'")
+  lu.assertStrContains(body, 'available:')
+  lu.assertEquals(sessions.get_session_asr_engine(self.sid), before)
+end
+
+function TestHTTPRoutes:test_set_session_asr_invalid_json_400()
+  local _, status = req('PUT', '/session/' .. self.sid .. '/asr', 'not-json{')
+  lu.assertEquals(status, 400)
+end
+
+function TestHTTPRoutes:test_set_session_asr_404()
+  local _, status = req(
+    'PUT',
+    '/session/routes-missing-session/asr',
+    '{"asr_engine":"baidu"}'
+  )
+  lu.assertEquals(status, 404)
+end
+
+function TestHTTPRoutes:test_set_session_asr_allowed_while_in_progress()
+  -- No 409: the ASR engine is only read when audio is uploaded, so a session
+  -- that is generating can change it without touching the in-flight request.
+  local progress = require('chat.sessions.progress')
+  progress.set_session_jobid(self.sid, 99991)
+  local _, status = req(
+    'PUT',
+    '/session/' .. self.sid .. '/asr',
+    '{"asr_engine":"baidu"}'
+  )
+  lu.assertEquals(status, 204)
+  lu.assertEquals('baidu', sessions.get_session_asr_engine(self.sid))
+  progress.on_progress_exit(99991, 0, 0)
+end
+
+function TestHTTPRoutes:test_session_info_exposes_asr_engine()
+  sessions.set_session_asr_engine(self.sid, 'baidu')
+
+  local _, status, body = req('GET', '/sessions/' .. self.sid)
+  lu.assertEquals(status, 200)
+  lu.assertEquals('baidu', vim.json.decode(body).asr_engine)
+
+  local _, list_status, list_body = req('GET', '/sessions')
+  lu.assertEquals(list_status, 200)
+  local found
+  for _, entry in ipairs(vim.json.decode(list_body)) do
+    if entry.id == self.sid then
+      found = entry
+    end
+  end
+  lu.assertNotNil(found)
+  lu.assertEquals('baidu', found.asr_engine)
+end
+

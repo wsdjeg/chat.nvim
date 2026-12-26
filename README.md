@@ -42,7 +42,7 @@ unified environment.
 - **🛠️ 52 Built-in Tools** - Files, Git, search, web, email, scheduling, and more
 - **🧩 Slash Commands** - Built-in skills plus your own via `register_skill()`
 - **🖼️ Multimodal Image Input** - `/image` or `images` in `POST /` sends local pictures to vision models; history keeps only the reference
-- **🎙️ Speech Recognition** - `POST /asr` transcribes a recorded WAV through the configured ASR engine (DeepSeek by default, or local whisper.cpp, Alibaba Bailian, Baidu Qianfan, Tencent Cloud), so a client only records
+- **🎙️ Speech Recognition** - `POST /asr` transcribes a recorded WAV through an ASR engine (DeepSeek by default, or local whisper.cpp, Alibaba Bailian, Baidu Qianfan, Tencent Cloud), so a client only records; `GET /asr` lists the engines and `?engine=` or a per-session `asr_engine` picks one
 - **🔍 Lazy Tool Discovery** - Only essential tools per request; the rest activate on demand
 - **🔄 Parallel Sessions** - Multiple conversations, each with its own model and cwd
 - **🔌 MCP Protocol** - Native Model Context Protocol over stdio and HTTP

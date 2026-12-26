@@ -57,6 +57,8 @@ local function build_session_info(id, data)
     provider = data.provider,
     model = data.model,
     reasoning_effort = sessions.get_session_reasoning_effort(id),
+    -- `''` = follow `asr.engine`: a client renders that as "server default".
+    asr_engine = sessions.get_session_asr_engine(id) or '',
     pin = sessions.get_session_pin(id),
     in_progress = sessions.is_in_progress(id) or queue.has_pending(id),
     message_count = message_count,
@@ -153,6 +155,48 @@ local function reasoning_field(obj)
     value = obj.effort
   end
   return value
+end
+
+--- Validate an ASR engine name coming from a request.
+---
+--- The name is matched against `chat.asr.list()` - the file names of the
+--- engines already installed - and is used as nothing but a table key: it
+--- never becomes a path or part of an argv (`asr.engines.<name>` still comes
+--- from the server's own config).
+---
+--- The shape check runs first, so a value carrying a slash or a space is
+--- refused before it can even be looked up. Both failures answer the same
+--- text on purpose: the caller learns which names exist either way.
+---
+--- @param value any Value decoded from the request body/query (may be vim.NIL)
+--- @return string|nil name Trimmed name; `''` means "follow `asr.engine`"
+--- @return string|nil err 400 message when the name is not usable
+local function normalize_asr_engine(value)
+  -- JSON null decodes to vim.NIL in Neovim; normalize to Lua nil
+  if value == vim.NIL then
+    value = nil
+  end
+  if value == nil then
+    return ''
+  end
+  if type(value) ~= 'string' then
+    return nil, 'asr_engine must be a string or null'
+  end
+
+  local name = vim.trim(value)
+  if name == '' then
+    return ''
+  end
+
+  local known = require('chat.asr').list()
+  if not name:match('^[a-z0-9_]+$') or not vim.tbl_contains(known, name) then
+    return nil, string.format(
+      "Unknown ASR engine '%s' (available: %s)",
+      name,
+      table.concat(known, ', ')
+    )
+  end
+  return name
 end
 
 --------------------------------------------------
@@ -565,6 +609,7 @@ local function handle_new_session(client, body, content_length)
     provider = session_data.provider,
     model = session_data.model,
     reasoning_effort = sessions.get_session_reasoning_effort(new_id),
+    asr_engine = sessions.get_session_asr_engine(new_id) or '',
     in_progress = false,
     message_count = 0,
     last_message = nil,
@@ -892,6 +937,73 @@ local function handle_set_reasoning_effort(client, path, body, content_length)
     response.send_json(client, 409, {
       error = 'Session is in progress, reasoning effort not changed',
     })
+    return
+  end
+
+  response.send_response(client, 204)
+end
+
+--- GET /session/:id/asr: the session's ASR engine.
+---
+--- `asr_engine` is `''` when the session did not choose one, which a client
+--- renders as "follow the server default" (`GET /asr` reports that default).
+local function handle_get_session_asr(client, path)
+  local session_id = path:match('^/session/([^/]+)/asr$')
+  if not session_id then
+    response.send_response(client, 400)
+    return
+  end
+
+  session_id = url_decode(session_id)
+
+  if not ensure_session_exists(client, session_id) then
+    return
+  end
+
+  response.send_json(client, 200, {
+    asr_engine = sessions.get_session_asr_engine(session_id) or '',
+  })
+end
+
+--- PUT /session/:id/asr: set the ASR engine of a session.
+---
+--- Body: { "asr_engine": "baidu" }. JSON null, `""` or an omitted field clears
+--- it, so the session follows `asr.engine` again.
+---
+--- The name is validated against `chat.asr.list()` exactly like `?engine=`
+--- (`normalize_asr_engine`), so a typo answers the same 400 with the list of
+--- installed engines instead of sitting in the session where the next upload
+--- would fail.
+---
+--- No 409 here on purpose: the ASR engine only selects the recognizer when
+--- audio is uploaded, it never touches an in-flight generation request, so a
+--- session that is streaming may change it.
+local function handle_set_session_asr(client, path, body, content_length)
+  local session_id = path:match('^/session/([^/]+)/asr$')
+  if not session_id then
+    response.send_response(client, 400)
+    return
+  end
+
+  session_id = url_decode(session_id)
+
+  if not ensure_session_exists(client, session_id) then
+    return
+  end
+
+  local ok, obj = parse_json_body(client, body, content_length)
+  if not ok then
+    return
+  end
+
+  local name, name_err = normalize_asr_engine(obj.asr_engine)
+  if not name then
+    response.send_json(client, 400, { error = name_err })
+    return
+  end
+
+  if not sessions.set_session_asr_engine(session_id, name) then
+    response.send_json(client, 404, { error = 'Session not found' })
     return
   end
 
@@ -1957,22 +2069,59 @@ local function temp_audio_path(hint)
   return vim.fn.tempname() .. '_' .. name
 end
 
---- POST /asr: raw audio body -> { text, language, duration_ms }.
+--- GET /asr: installed engines plus the capability flags a client needs.
+---
+--- Wraps `chat.asr.engines()` - the same list `/asr status` reads - so a
+--- client can render an engine picker without guessing: `available` says
+--- whether an engine would serve a request right now, and `reason` (JSON
+--- null when available) is the text the 503 body would carry.
+---
+--- `engine_override` is the capability flag for `?engine=`: it is `true` here
+--- because this server implements it, and a client keys its picker on the
+--- field instead of on a version number. `asr.model` is deliberately NOT
+--- exposed: a model is a file path for whisper_cpp, and handing that to a
+--- caller would turn the field into an arbitrary-file-read.
+local function handle_list_asr(client)
+  local asr = require('chat.asr')
+  local engines = {}
+  for _, entry in ipairs(asr.engines()) do
+    engines[#engines + 1] = {
+      name = entry.name,
+      display_name = entry.display_name,
+      available = entry.available,
+      reason = entry.reason or vim.NIL,
+      is_default = entry.is_default,
+    }
+  end
+  response.send_json(client, 200, {
+    engines = engines,
+    default = asr.engine(),
+    engine_override = true,
+    max_bytes = asr.max_bytes(),
+    default_language = asr.language(),
+  })
+end
+
+--- POST /asr: raw audio body -> { text, language, duration_ms, engine }.
 ---
 --- The request body is the audio itself (binary safe, not JSON and not
 --- base64), so this handler never decodes a payload: it validates the size
 --- and the container, writes the bytes to a temp file and hands the path to
---- the configured engine (see `chat.asr`). The answer is synchronous from the
---- caller's point of view - one response with the final transcript, no SSE -
---- and carries `text = ""` for audio that holds no speech, never a 204.
+--- the engine (see `chat.asr`). The answer is synchronous from the caller's
+--- point of view - one response with the final transcript, no SSE - and
+--- carries `text = ""` for audio that holds no speech, never a 204.
 ---
---- Order of the rejections is deliberate: size (413), Content-Type (415) and
---- readability (400) all come before the engine check (503). A caller that
---- points at an unconfigured install still learns what is wrong with its own
---- request first, and the temp file is never written for a body the parser
+--- Order of the rejections is deliberate: size (413), empty body (400),
+--- Content-Type (415) and readability (400) all come before the value checks
+--- `language`/`engine` (400), which in turn come before the engine check
+--- (503) - a caller's own mistake is always reported before "the server is
+--- not ready", and the temp file is never written for a body the parser
 --- already refused.
 ---
---- Query (`?language=zh|en`, `?path=voice.wav`):
+--- Query (`?engine=baidu`, `?language=zh|en`, `?path=voice.wav`):
+---   engine    engine name, matched against `chat.asr.list()`; absent or
+---             empty follows `asr.engine`. Only ever a table key: the name
+---             never becomes a path or part of an argv
 ---   language  pinned language, overrides `asr.language`; `''` = default
 ---   path      file name hint for the temp file and the log line, never a
 ---             path on this machine
@@ -2049,6 +2198,21 @@ local function handle_asr(client, path, headers, body, content_length)
     end
   end
 
+  -- `?engine=` picks the recognizer. It is matched against the installed
+  -- engine files (`chat.asr.list()`) and used as nothing but a table key: the
+  -- name never reaches a path or an argv, so `asr.engines.<name>` still comes
+  -- from the server's own config. Absent or empty follows `asr.engine`.
+  local engine
+  local engine_param = query and query:match('engine=([^&]*)')
+  if engine_param then
+    local name, name_err = normalize_asr_engine(url_decode(engine_param))
+    if not name then
+      response.send_json(client, 400, { error = name_err })
+      return
+    end
+    engine = name
+  end
+
   local hint = query and query:match('path=([^&]+)')
   if hint then
     hint = url_decode(hint)
@@ -2058,7 +2222,10 @@ local function handle_asr(client, path, headers, body, content_length)
   -- so an install with no ASR configured answers with the reason instead of
   -- leaving a temp file behind for a transcription that cannot happen. The
   -- message names the setting to fix: a client shows it to the user as-is.
-  local available, name_or_message = asr.availability()
+  --
+  -- `engine` is passed along so the message speaks about the engine the
+  -- caller actually asked for rather than about `asr.engine`.
+  local available, name_or_message = asr.availability(engine)
   if not available then
     response.send_json(client, 503, { error = name_or_message })
     return
@@ -2086,6 +2253,7 @@ local function handle_asr(client, path, headers, body, content_length)
   local started, start_err = asr.transcribe({
     path = tmp,
     language = language,
+    engine = engine,
     on_done = function(err, result)
       -- The temp file outlives the request only as long as the engine needs
       -- it: removed on success and on failure alike.
@@ -2100,6 +2268,9 @@ local function handle_asr(client, path, headers, body, content_length)
         text = result.text,
         language = result.language,
         duration_ms = audio.duration_ms,
+        -- The engine that actually answered: `?engine=` when the request
+        -- named one, else `asr.engine`.
+        engine = result.engine,
       })
     end,
   })
@@ -2180,6 +2351,10 @@ function M.handle_request(client, method, path, headers, body, content_length)
     handle_set_model(client, path, body, content_length)
   elseif method == 'PUT' and path:match('^/session/[^/]+/reasoning$') then
     handle_set_reasoning_effort(client, path, body, content_length)
+  elseif method == 'GET' and path:match('^/session/[^/]+/asr$') then
+    handle_get_session_asr(client, path)
+  elseif method == 'PUT' and path:match('^/session/[^/]+/asr$') then
+    handle_set_session_asr(client, path, body, content_length)
   elseif method == 'PUT' and path:match('^/session/[^/]+/cwd$') then
     handle_set_cwd(client, path, body, content_length)
   elseif method == 'GET' and path:match('^/session/[^/]+/upload%-dir$') then
@@ -2216,6 +2391,8 @@ function M.handle_request(client, method, path, headers, body, content_length)
     handle_unbridge_session(client, path)
   elseif method == 'DELETE' and path:match('^/session/[^/]+/bridge$') then
     handle_unbridge_session(client, path)
+  elseif method == 'GET' and path == '/asr' then
+    handle_list_asr(client)
   elseif method == 'POST' and (path == '/asr' or path:match('^/asr%?')) then
     handle_asr(client, path, headers, body, content_length)
   elseif method == 'POST' and path == '/' then

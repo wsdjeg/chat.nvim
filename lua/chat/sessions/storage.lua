@@ -21,6 +21,7 @@
 ---@field provider? string
 ---@field model? string
 ---@field reasoning_effort string reasoning effort level ('' = provider default)
+---@field asr_engine? string ASR engine override ('' = follow `asr.engine`)
 ---@field cwd string session working directory
 ---@field cwd_private? boolean workspace owned by this session alone
 ---@field allowed_paths? string[] roots this session may use (narrowed from `allowed_path`)
@@ -242,6 +243,19 @@ function M.iter_sessions()
             -- with any other non-string garbage in an old cache file.
             if type(obj.reasoning_effort) ~= 'string' then
               obj.reasoning_effort = get_default_reasoning_effort()
+              need_save = true
+            end
+            -- Compatibility: old version without asr_engine field
+            --
+            -- '' means "follow `asr.engine`", which is what every session
+            -- that never chose an engine does (`M.new()` starts that way), so
+            -- `get_session_asr_engine()` never has to push a nil check onto
+            -- its callers.
+            --
+            -- Type-checked like reasoning_effort above, so a JSON `null`
+            -- (`vim.NIL`, truthy but not a string) is repaired too.
+            if type(obj.asr_engine) ~= 'string' then
+              obj.asr_engine = ''
               need_save = true
             end
             -- Compatibility: old version without allowed_paths field

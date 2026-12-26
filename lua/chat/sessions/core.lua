@@ -82,6 +82,9 @@ function M.new()
     provider = config.config.provider,
     model = config.config.model,
     reasoning_effort = config.config.reasoning_effort or '',
+    -- Per-session ASR engine override; '' follows `asr.engine`. Never a
+    -- generation request input, so it can change while a session streams.
+    asr_engine = '',
     prompt = get_config_system_prompt(),
     cwd = cwd,
     -- The Neovim cwd is shared: every plain session starts there, so it
@@ -152,6 +155,8 @@ function M.new_with_id(id, cwd)
     provider = config.config.provider,
     model = config.config.model,
     reasoning_effort = config.config.reasoning_effort or '',
+    -- Same default as `M.new()`: follow `asr.engine`.
+    asr_engine = '',
     prompt = get_config_system_prompt(),
     -- Only a caller-supplied `cwd` isolates the workspace; without one the
     -- session behaves exactly like `M.new()` and shares the Neovim cwd.
@@ -476,6 +481,46 @@ function M.set_session_reasoning_effort(session_id, effort)
     return
   end
   storage.sessions[session_id].reasoning_effort = effort
+  return true
+end
+
+--- Gets the ASR engine of a session.
+---
+--- `''` (or nil) means "follow `asr.engine`", which is what a session that
+--- never chose a recognizer reports.
+--- @param session_id string The session identifier
+--- @return string|nil The engine name, nil when the session is missing
+function M.get_session_asr_engine(session_id)
+  local session = storage.sessions[session_id]
+  if not session then
+    return nil
+  end
+  local name = session.asr_engine
+  return type(name) == 'string' and name or ''
+end
+
+--- Sets the ASR engine of a session.
+---
+--- The name is stored verbatim and is *not* validated here: a client picks it
+--- from `GET /asr`, and the HTTP layer already matched it against
+--- `chat.asr.list()`. Keeping the whitelist at the edge means an engine the
+--- user uninstalls later leaves a stale name instead of a session that cannot
+--- be loaded - `POST /asr?engine=` and this attribute fail the same way, with
+--- the `availability` text naming the fix.
+---
+--- Unlike provider/model/reasoning, no streaming guard applies: the value
+--- only selects the recognizer when audio is uploaded, so a session that is
+--- generating can change it without disturbing the in-flight request.
+--- @param session_id string The session identifier
+--- @param engine string|nil Engine name (`''` clears it, back to `asr.engine`)
+--- @return boolean True when stored, false when the session is missing
+function M.set_session_asr_engine(session_id, engine)
+  local session = storage.sessions[session_id]
+  if not session then
+    return false
+  end
+  session.asr_engine = type(engine) == 'string' and vim.trim(engine) or ''
+  storage.write_cache(session_id)
   return true
 end
 
