@@ -1,5 +1,65 @@
 # Changelog
 
+## [1.14.0](https://github.com/wsdjeg/chat.nvim/compare/v1.13.0...v1.14.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **tools:** a tool call is refused when the path is outside the session's `allowed_paths`, even if `allowed_path` covers it. Narrowing `allowed_path` at runtime also no longer tightens a session that already has a list; `/cwd` is what recomputes it.
+* **sessions:** a session is confined to its own working directory instead of the whole `allowed_path` tree. Two sessions in sibling directories no longer see each other's files even though the configured root covers both, and a session whose cwd is outside the configured tree loses all file tool access until `/cwd` moves it back inside.
+
+### Features
+
+* **asr:** add DeepSeek speech-to-text engine ([906c465](https://github.com/wsdjeg/chat.nvim/commit/906c465786b88ceddec3ca6324d9123163a7f2c4))
+* **asr:** add qwen, baidu and tencent cloud ASR engines ([ee9a04c](https://github.com/wsdjeg/chat.nvim/commit/ee9a04c66d0211f5a55114b72143e3f741f7f624))
+* **asr:** default the speech recognition engine to deepseek ([93cae7b](https://github.com/wsdjeg/chat.nvim/commit/93cae7b0d446384ab4d7989bc197fdafa7eb0663))
+* **asr:** select engine per request and per session ([139259a](https://github.com/wsdjeg/chat.nvim/commit/139259af9308e02eb124472f7e8147603b89c50e))
+* **http:** add GET /session/:id/file to read back uploaded files ([d147501](https://github.com/wsdjeg/chat.nvim/commit/d147501fa32c204fc7a6c4cd208fb23905c6459a))
+* **http:** add incremental log polling cursor to GET /logs ([d7c696a](https://github.com/wsdjeg/chat.nvim/commit/d7c696af59bb4676311b20d6bc6a34fb7a4ee4d7))
+* **http:** add POST /asr speech recognition endpoint ([9512f65](https://github.com/wsdjeg/chat.nvim/commit/9512f6508c9efe3b90c49eaa0ed09b6bfedf672f))
+* **images:** add multimodal image input via /image and POST / ([ab3256a](https://github.com/wsdjeg/chat.nvim/commit/ab3256ad64435f3ac2db8675bd275e447488217e))
+* **lark:** add HTTP API user authorization login flow ([b2ad24b](https://github.com/wsdjeg/chat.nvim/commit/b2ad24b6c040a7867d7ed9bdb09ebdad48be3c35))
+* **quota:** show the monthly window for OpenCode Go ([16ff901](https://github.com/wsdjeg/chat.nvim/commit/16ff901158df48f5668305c9753157792251290e))
+* **retry:** auto-retry API rate-limit errors with backoff ([07bcddc](https://github.com/wsdjeg/chat.nvim/commit/07bcddc5373b766d3e6af65f1a2ed5b9cfbfdd91))
+* **sessions:** add access whitelist for cross-session messaging ([fdfcca3](https://github.com/wsdjeg/chat.nvim/commit/fdfcca3445bd0ab17e0b37839208a47964b4d9b5))
+* **sessions:** confine each session to its own allowed_paths ([830ba81](https://github.com/wsdjeg/chat.nvim/commit/830ba81007b7c725fd4a7a5735499d2a30a7fd93))
+* **skills:** append /session-allow listing as a notice line ([2a9094a](https://github.com/wsdjeg/chat.nvim/commit/2a9094a7f5f2d458d760b47bc3d926d22130ee55))
+* **tools:** add get_session_reply to read another session's reply ([8f1875b](https://github.com/wsdjeg/chat.nvim/commit/8f1875b799c49493a80211bf4488e4df2f105aa9))
+
+
+### Bug Fixes
+
+* **make:** reject make args that turn the tool into a shell ([3f8d129](https://github.com/wsdjeg/chat.nvim/commit/3f8d1296cbedb4a062aa88e3f47852c72f6a02ea))
+* **protocol:** degrade missing history images instead of failing every request ([fd1d40c](https://github.com/wsdjeg/chat.nvim/commit/fd1d40c555879b0ed49501540c5ccca44565d25c))
+* **providers:** pin HTTP/1.1 on opencode to avoid curl exit 92 ([be333e2](https://github.com/wsdjeg/chat.nvim/commit/be333e258b3ab6a02bba174a971d34b2c3843699))
+* **sessions:** stop one session from reaching another's private workspace ([4717b46](https://github.com/wsdjeg/chat.nvim/commit/4717b466a4a8ddc37bd5cc60d50191833b5cbf9e))
+* **tools:** accept a single file as search_text target ([218808a](https://github.com/wsdjeg/chat.nvim/commit/218808a2c2f6c0208f8418ae078adfc7685cf655))
+
+
+### Code Refactoring
+
+* **tools:** enforce session allowed_paths instead of config allowed_path ([f0292f2](https://github.com/wsdjeg/chat.nvim/commit/f0292f29ad03ae9b87c89c2ca95a35c3bd366df3))
+
+
+### Documentation
+
+* **asr:** fix stale references and fill gaps ([25a64b7](https://github.com/wsdjeg/chat.nvim/commit/25a64b729ded4e6666bccc572fcaf735285bb95f))
+* **ideas:** record ASR subsystem design in the ideas pool ([b87781b](https://github.com/wsdjeg/chat.nvim/commit/b87781b031b59d0bc01baab40841cf1e709bf769))
+* **ideas:** record multimodal image input design ([4176b11](https://github.com/wsdjeg/chat.nvim/commit/4176b118d3ec0aa745e35a4742bd191fd494fccd))
+* **tools:** make the plan tool introduction state multi-step usage ([d658610](https://github.com/wsdjeg/chat.nvim/commit/d658610b49ded44648424e0eff98b4a355b0cd44))
+
+
+### Tests
+
+* **asr:** add whisper_cpp engine spec ([d13ed5b](https://github.com/wsdjeg/chat.nvim/commit/d13ed5b2f10a2074a8c098c43a56e348443dadb4))
+* **asr:** normalize path separators when comparing whisper.cpp argv ([a09d4c4](https://github.com/wsdjeg/chat.nvim/commit/a09d4c4306567481c101155911201f69f325804a))
+* **providers:** scope display_name spec to this repository ([1df1a0a](https://github.com/wsdjeg/chat.nvim/commit/1df1a0a9e59847cef9cb1b9523eff0ca162e0135))
+
+
+### Chores
+
+* pin the next release to 1.14.0 ([51b3a4f](https://github.com/wsdjeg/chat.nvim/commit/51b3a4f731bad5e357f1c0ae92fecdcb9cad9c4a))
+
 ## [1.13.0](https://github.com/wsdjeg/chat.nvim/compare/v1.12.0...v1.13.0) (2026-12-19)
 
 
