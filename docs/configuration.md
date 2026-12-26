@@ -975,12 +975,15 @@ image = {
 | --- | --- | --- |
 | `deepseek` (default) | `api_key.deepseek` (the same key the chat provider uses) and `curl` | Uploads to DeepSeek's `v1/tools/asr`; the service detects the language itself. At most 8 MiB and 120 s per request |
 | `whisper_cpp` | the local `whisper-cli` binary and a ggml model file | Runs offline; language taken from `?language=` / `asr.language` |
+| `qwen` | `api_key.qwen` (else `api_key.aliyuncs`) and `curl` | Calls DashScope's OpenAI-compatible `chat/completions` with `qwen3-asr-flash`; the audio travels as a `data:` URI. At most 5 minutes and 10 MB Base64 per request |
+| `baidu` | `api_key.baidu` and `curl` | Posts to `vop.baidu.com/server_api`; 16 kHz or 8 kHz, 16-bit mono, at most 60 s per request |
+| `tencent` | `asr.engines.tencent.secret_id` / `secret_key` (a CAM key pair) and `curl` | Calls `SentenceRecognition` with a TC3-HMAC-SHA256 signature; at most 3 MB and 60 s per request |
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `asr.engine` | string | `'deepseek'` | Engine name, i.e. the file name under `lua/chat/asr/`. Empty means no engine: `POST /asr` answers `503` with the reason |
 | `asr.language` | string | `''` | Language handed to the engine when the request carries no `?language=`. Empty leaves the choice to the engine |
-| `asr.model` | string | `''` | Model for the configured engine: a ggml `.bin` path for `whisper_cpp`. Empty means the engine's own default |
+| `asr.model` | string | `''` | Model for the configured engine: a ggml `.bin` path for `whisper_cpp`, a model id for `qwen`. Empty means the engine's own default |
 | `asr.max_bytes` | number | `26214400` (25 MB) | Largest audio accepted; an upload above it answers `413` |
 | `asr.timeout` | number | `120` | Seconds one transcription may run before the engine is stopped |
 | `asr.engines` | table | `{}` | Per-engine overrides, e.g. `{ whisper_cpp = { bin = 'whisper-cli' } }` |
@@ -1004,6 +1007,10 @@ asr = {
 
 > - `deepseek` is the default engine, so `POST /asr` works out of the box once `api_key.deepseek` and `curl` are there. Set `asr.engine = ''` to configure no engine: `POST /asr` then answers `503` naming the setting to fix — the message is meant to be shown to the user as-is
 > - `whisper_cpp` shells out to the local `whisper-cli` binary; `available()` checks that the executable is in `PATH` and the model file is readable, and a missing one turns into a `503` with that reason
+> - `qwen` calls the OpenAI-compatible DashScope endpoint with `qwen3-asr-flash` and sends the audio as a `data:` URI; `available()` reports a missing `api_key.qwen` (or `api_key.aliyuncs`) or `curl`. The key is shared with the Qwen and Bailian chat providers, so rotation and cooldown apply. At most 5 minutes and 10 MB Base64 per request, both checked before sending
+> - `baidu` posts to `https://vop.baidu.com/server_api` with the audio Base64-encoded in `speech` and `api_key.baidu` as a bearer key; `available()` reports a missing key or `curl`. Only 16 kHz or 8 kHz, 16-bit mono audio and at most 60 s per request are accepted — the container is checked before sending
+> - `tencent` calls `SentenceRecognition` on `asr.tencentcloudapi.com`. It needs a CAM SecretId/SecretKey pair under `asr.engines.tencent.secret_id` / `secret_key` (this engine uses no single bearer key), a `region` (default `ap-guangzhou`) and an `engine_type` (default `16k_zh`); each call carries a TC3-HMAC-SHA256 signature built from that pair. At most 3 MB and 60 s per request
+> - An engine that reuses a provider key shares its multi-key rotation and cooldown with the matching chat provider: a rate limit or quota error cools that key down and the next request rotates to another one
 > - `deepseek` uploads the audio to `POST https://api.deepseek.com/v1/tools/asr` as `multipart/form-data` with `curl`. It reuses `api_key.deepseek`, so multi-key rotation and cooldown are shared with the DeepSeek chat provider; `available()` reports a missing key or `curl` as the `503` reason
 > - `deepseek` caps a request at 8 MiB and 120 s. Both are checked before anything is sent — the byte count from the file size, the duration from the WAV header — so an oversized recording is refused with the limit named instead of the service's bare `400`/`413`
 > - DeepSeek detects the language from the audio and takes no language parameter, so for that engine `?language=` / `asr.language` only labels the answer; the transcript itself is never translated

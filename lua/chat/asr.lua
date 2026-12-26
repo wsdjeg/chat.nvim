@@ -100,6 +100,108 @@ function M.engine_config(name)
   return c
 end
 
+--- Resolve the API key an engine should use.
+---
+--- `asr.engines.<name>.api_key` (a string) wins; otherwise each provider
+--- name in `providers` is tried in order, so the engine shares multi-key
+--- rotation and cooldown with the chat provider of the same name. That is
+--- what lets a cloud ASR engine reuse an already configured key while still
+--- allowing a key that only the ASR service accepts.
+---
+--- @param name string Engine name (`asr.engines.<name>`, and the first provider tried)
+--- @param providers? string[] Provider names to try, defaults to `{ name }`
+--- @return string|nil key
+--- @return integer|nil key_index 1-based index of the provider key, nil for an override
+--- @return string|nil provider Name the key came from, nil for an override
+function M.api_key(name, providers)
+  local configured = M.engine_config(name).api_key
+  if type(configured) == 'string' then
+    configured = vim.trim(configured)
+    if configured ~= '' then
+      return configured, nil, nil
+    end
+  end
+  local ok, tokens = pcall(require, 'chat.tokens')
+  if not ok then
+    return nil, nil, nil
+  end
+  for _, provider in ipairs(providers or { name }) do
+    local key, index = tokens.next(provider)
+    if key then
+      return key, index, provider
+    end
+  end
+  return nil, nil, nil
+end
+
+--- Whether an engine can resolve an API key (override or provider key).
+--- @param name string Engine name
+--- @param providers? string[] Provider names to try, defaults to `{ name }`
+--- @return boolean
+function M.has_api_key(name, providers)
+  local configured = M.engine_config(name).api_key
+  if type(configured) == 'string' and vim.trim(configured) ~= '' then
+    return true
+  end
+  local ok, tokens = pcall(require, 'chat.tokens')
+  if not ok then
+    return false
+  end
+  for _, provider in ipairs(providers or { name }) do
+    local keys = tokens.normalize(provider)
+    if keys and #keys > 0 then
+      return true
+    end
+  end
+  return false
+end
+
+--- Cool down the provider key an engine used after a key-level error.
+---
+--- Only a provider key has a rotation slot (`tokens.fail`); an engine-specific
+--- `asr.engines.<name>.api_key` override is not in the table and is left
+--- alone. Anything `tokens.classify_error` does not read as a rate limit,
+--- quota or server error leaves the key usable, so a malformed request does
+--- not rotate a good key away.
+--- @param provider string|nil Provider the key came from
+--- @param key_index integer|nil 1-based provider key index, nil for an override
+--- @param code integer|string|nil HTTP status or service error code
+--- @param msg string|nil Response message
+function M.cool_key(provider, key_index, code, msg)
+  if not provider or not key_index then
+    return
+  end
+  local ok, tokens = pcall(require, 'chat.tokens')
+  if not ok then
+    return
+  end
+  local class = tokens.classify_error(code, msg)
+  if class then
+    tokens.fail(provider, key_index, class)
+  end
+end
+
+--- Read an audio file into a byte string.
+---
+--- The HTTP engines that send the audio Base64 (`qwen`, `baidu`, `tencent`)
+--- need the bytes in memory anyway, so the read happens once and the same
+--- buffer serves the size check and the request body.
+--- @param path string
+--- @return string|nil data
+--- @return string|nil err Reason the file could not be read
+function M.read_audio(path)
+  local fd = io.open(path, 'rb')
+  if not fd then
+    return nil, string.format('audio file is not readable: %s', path)
+  end
+  local data = fd:read('*a')
+  fd:close()
+  if type(data) ~= 'string' or data == '' then
+    return nil, string.format('audio file is empty: %s', path)
+  end
+  return data
+end
+
 --- List every engine name found on the runtime path, sorted.
 ---
 --- `lua/chat/asr/*.lua` covers the bundled engines and a user's own files
@@ -355,6 +457,56 @@ function M.normalize(raw, language)
   }
 end
 
+--- Message out of an engine's error body, whatever shape it came in.
+---
+--- Each service reports a failure differently: OpenAI compatible answers
+--- (`error.message`), a bare `message`, Baidu's `err_msg`, Tencent's
+--- `Response.Error.Code`/`Message`. Trying them in turn lets the 503 body carry
+--- the service's own words instead of a bare status code, and a non-JSON body
+--- (an HTML gateway page) is truncated and kept.
+---
+--- @param body string|nil Response body
+--- @return string `''` when there was no body to read
+function M.error_message(body)
+  local text = vim.trim(body or '')
+  if text == '' then
+    return ''
+  end
+  local ok, payload = pcall(vim.json.decode, text)
+  if ok and type(payload) == 'table' then
+    local err = payload.error
+    if type(err) == 'table' and type(err.message) == 'string' then
+      return err.message
+    end
+    if type(err) == 'string' and err ~= '' then
+      return err
+    end
+    if type(payload.message) == 'string' and payload.message ~= '' then
+      return payload.message
+    end
+    if type(payload.err_msg) == 'string' and payload.err_msg ~= '' then
+      return payload.err_msg
+    end
+    local resp = payload.Response
+    if type(resp) == 'table' and type(resp.Error) == 'table' then
+      local code, msg = resp.Error.Code, resp.Error.Message
+      if type(msg) == 'string' and msg ~= '' then
+        if type(code) == 'string' and code ~= '' then
+          return code .. ': ' .. msg
+        end
+        return msg
+      end
+      if type(code) == 'string' and code ~= '' then
+        return code
+      end
+    end
+  end
+  if #text > 200 then
+    text = text:sub(1, 200) .. '...'
+  end
+  return text
+end
+
 --- Describe why a CLI run produced no transcript.
 ---
 --- Names the executable, the exit code and the last stderr line: a 503 body
@@ -390,17 +542,27 @@ end
 --- argv array, so a path with a space or a quote stays one argument - and the
 --- process is killed after `timeout` seconds.
 ---
+--- `stdin` feeds a request body too large for argv (a Base64 recording):
+--- `vim.system` writes the string and closes the pipe itself, so a
+--- multi-megabyte payload never shows up in the process table the way a `-d`
+--- argument would.
+---
 --- @param argv string[] Executable followed by its arguments
 --- @param timeout integer|nil Seconds allowed
 --- @param on_done fun(err: string|nil, stdout: string|nil) Called in a fast context
+--- @param stdin string|nil Body written to the process' stdin before it closes
 --- @return boolean started
 --- @return string|nil err Why the process could not be started
-function M.run_cli(argv, timeout, on_done)
+function M.run_cli(argv, timeout, on_done, stdin)
   local seconds = tonumber(timeout) or DEFAULT_TIMEOUT
-  local ok, err = pcall(vim.system, argv, {
+  local opts = {
     text = true,
     timeout = math.max(1, seconds) * 1000,
-  }, function(res)
+  }
+  if type(stdin) == 'string' then
+    opts.stdin = stdin
+  end
+  local ok, err = pcall(vim.system, argv, opts, function(res)
     if res.code ~= 0 then
       on_done(cli_failure(argv[1] or 'engine', res, seconds), nil)
       return
@@ -411,6 +573,81 @@ function M.run_cli(argv, timeout, on_done)
     return false, tostring(err)
   end
   return true
+end
+
+--- Add curl's own explanation to a `run_cli` failure.
+---
+--- `run_cli` is shared with the local recognizers, so it reports a bare exit
+--- code. For the HTTP engines that code carries a reason the wrapper already
+--- knows (`curl.get_error_message`): "exited with code 28" is a timeout, and
+--- spelling it out is what makes the 503 body actionable.
+--- @param err string Failure reported by `run_cli`
+--- @return string
+function M.describe_cli_error(err)
+  local ok, curl = pcall(require, 'chat.curl')
+  if not ok or type(curl.get_error_message) ~= 'function' then
+    return err
+  end
+  local code = tonumber(tostring(err):match('exited with code (%d+)'))
+  local hint = code and curl.get_error_message(code)
+  if not hint then
+    return err
+  end
+  return string.format('%s (%s)', err, hint)
+end
+
+--- POST a JSON body through curl and hand status + body back on the main loop.
+---
+--- Shared by the HTTP engines: the body (a Base64 recording) travels on
+--- stdin, so a multi-megabyte payload never lands in argv, and the HTTP
+--- status is appended to stdout so a non-2xx answer can still be parsed
+--- instead of being lost with the body.
+---
+--- @param opt table
+---   name     string  Engine label for the "no status" message
+---   url      string  Request URL
+---   headers  string[] Header lines ("Name: value")
+---   body     string  JSON request body
+---   timeout  integer|nil Seconds allowed
+---   on_done  fun(err: string|nil, status: integer|nil, body: string|nil)
+--- @return boolean started
+--- @return string|nil err Why curl could not be started
+function M.post_json(opt)
+  local ok, curl = pcall(require, 'chat.curl')
+  if not ok or not curl.is_available() then
+    return false, 'curl is not installed or not in PATH'
+  end
+  local cmd = curl.build_request({
+    url = opt.url,
+    method = 'POST',
+    headers = opt.headers,
+    stdin_body = true,
+    write_out = '\n%{http_code}',
+    show_error = true,
+  })
+  return M.run_cli(cmd, opt.timeout, function(cli_err, stdout)
+    if cli_err then
+      local message = M.describe_cli_error(cli_err)
+      vim.schedule(function()
+        opt.on_done(message, nil, nil)
+      end)
+      return
+    end
+    local body, status = (stdout or ''):match('^(.-)\n(%d+)%s*$')
+    if not status then
+      vim.schedule(function()
+        opt.on_done(
+          string.format('%s returned no HTTP status', opt.name or 'engine'),
+          nil,
+          nil
+        )
+      end)
+      return
+    end
+    vim.schedule(function()
+      opt.on_done(nil, tonumber(status) or 0, body)
+    end)
+  end, opt.body)
 end
 
 --- Transcribe an audio file that is already on disk.
