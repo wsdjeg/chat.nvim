@@ -264,8 +264,8 @@ function M.exists(name)
   return engine_module(name) ~= nil
 end
 
---- One entry per engine with its availability: what a status view
---- (`/asr status`) and the "available: ..." hint of the 503 body read.
+--- One entry per engine with its availability: what `GET /asr` answers and
+--- what the "available: ..." hint of the 503 body reads.
 --- @return table[] `{ name, display_name, available, reason, is_default }`
 function M.engines()
   local configured = settings().engine

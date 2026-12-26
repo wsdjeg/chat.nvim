@@ -114,6 +114,12 @@ all within one unified environment, using a clean, floating window interface.
   a request body is built - so the cache file and the prompt-cache prefix
   stay small. Paths pass the same `allowed_path` gate as `read_file` and
   remote URLs are refused
+- **Speech Recognition**: Transcribe recorded audio with `POST /asr`. The
+  client only records; chat.nvim hands the WAV to an engine (DeepSeek by
+  default, or local whisper.cpp, Alibaba Bailian, Baidu Qianfan, Tencent
+  Cloud) and answers the text with its language and duration. `GET /asr`
+  lists the engines with their availability, and `?engine=` or a per-session
+  `asr_engine` picks one
 - **User Profiles (人物画像)**: Store user preferences, skills, and background
   as markdown files for personalized AI assistance
 - **Zettelkasten Integration**: Note-taking support via `@zettelkasten_create`
@@ -670,6 +676,29 @@ Options:
   before the engine is stopped.
 - `engines` (table, default `{}`): per-engine overrides, e.g.
   `{ whisper_cpp = { bin = 'whisper-cli' } }`.
+
+Per-engine keys (`asr.engines.<name>`), the only ones an engine reads:
+
+| Key                       | Engine        | Default             |
+| ------------------------- | ------------- | ------------------- |
+| `api_key`                 | qwen, baidu   | -                   |
+| `bin`                     | whisper_cpp   | `whisper-cli`       |
+| `model`                   | qwen,         | `asr.model`         |
+|                           | whisper_cpp   |                     |
+| `url`                     | qwen, baidu   | the service default |
+| `dev_pid`                 | baidu         | per language        |
+| `secret_id`, `secret_key` | tencent       | -                   |
+| `region`                  | tencent       | `ap-guangzhou`      |
+| `engine_type`             | tencent       | `16k_zh`            |
+
+- `api_key` overrides the provider key a cloud engine would otherwise reuse
+  from `api_key.<name>` (for `qwen`, `api_key.qwen` else `api_key.aliyuncs`).
+  An override is used as-is, so it takes no part in the multi-key rotation
+  and cooldown the provider keys share. `deepseek` has no such key: it
+  always reads `api_key.deepseek` through the token table.
+- `model` of `qwen` and `whisper_cpp` wins over `asr.model`. `url` replaces
+  the endpoint outright (a proxy or a gateway), and `dev_pid` fixes Baidu's
+  recognition model id instead of the per-language mapping.
 
 Bundled engines:
 - `deepseek` (default): uploads the audio to

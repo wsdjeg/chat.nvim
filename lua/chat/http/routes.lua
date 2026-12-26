@@ -2071,10 +2071,10 @@ end
 
 --- GET /asr: installed engines plus the capability flags a client needs.
 ---
---- Wraps `chat.asr.engines()` - the same list `/asr status` reads - so a
---- client can render an engine picker without guessing: `available` says
---- whether an engine would serve a request right now, and `reason` (JSON
---- null when available) is the text the 503 body would carry.
+--- Wraps `chat.asr.engines()` - the same list the 503 answer is built from -
+--- so a client can render an engine picker without guessing: `available`
+--- says whether an engine would serve a request right now, and `reason`
+--- (JSON null when available) is the text the 503 body would carry.
 ---
 --- `engine_override` is the capability flag for `?engine=`: it is `true` here
 --- because this server implements it, and a client keys its picker on the

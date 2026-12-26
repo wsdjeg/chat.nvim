@@ -135,8 +135,9 @@ require('chat.integrations.weixin').get_state()   -- table
 
 ## Voice Messages
 
-The plugin does **not** run speech recognition itself. It uses the transcript
-that WeChat's server-side ASR attaches to the `voice_item`:
+This integration does **not** call the built-in [ASR engines](../configuration.md#speech-recognition-configuration)
+itself. It uses the transcript that WeChat's server-side ASR attaches to the
+`voice_item`:
 
 ```json
 {
@@ -168,7 +169,11 @@ note.
 
 > `encode_type` / `playtime` / `sample_rate` and the CDN media reference
 > (`media.encrypt_query_param`, `media.aes_key`, `media.full_url`) are parsed
-> and kept on the item, so a downstream ASR step can be added later.
+> and kept on the item, so a local recognition step could be built on top of
+> them later. chat.nvim already ships speech recognition — see
+> [Speech Recognition Configuration](../configuration.md#speech-recognition-configuration)
+> and [`POST /asr`](../api/http.md#post-asr) — but this integration does not
+> feed the WeChat audio into it yet.
 
 ---
 
@@ -219,9 +224,12 @@ voice-to-text disabled on the sender's client all produce `""`.
 
 **Cause**: WeChat did not transcribe the audio for this message.
 
-**Solution**: There is no plugin-side workaround yet. Running a real ASR step
-would require downloading and decrypting the audio (AES-128-ECB over the CDN
-media reference), which is not implemented.
+**Solution**: There is no integration-side workaround yet. This integration
+only carries the transcript WeChat produced; it does not download and decrypt
+the audio (`media.encrypt_query_param` + AES-128-ECB) to feed the built-in
+[ASR engines](../configuration.md#speech-recognition-configuration). Send the
+note again as text, or attach the recording through another path (see
+[`POST /asr`](../api/http.md#post-asr)).
 
 ### QR Code Not Displaying
 

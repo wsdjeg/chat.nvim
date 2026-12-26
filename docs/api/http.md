@@ -1745,7 +1745,7 @@ curl http://127.0.0.1:7777/session/2024-01-15-10-30-00/file?path=images/photo.pn
 
 List the installed ASR engines with their availability, plus the limits a client needs to build a recorder UI.
 
-The list is the same one `/asr status` reads (`chat.asr.engines()`): one entry per file under `lua/chat/asr/`, sorted by name.
+The list is the same one `POST /asr` builds its `503` from (`chat.asr.engines()`): one entry per file under `lua/chat/asr/`, sorted by name.
 
 **Response (200 OK):**
 
@@ -1753,9 +1753,9 @@ The list is the same one `/asr status` reads (`chat.asr.engines()`): one entry p
 {
   "engines": [
     { "name": "deepseek", "display_name": "DeepSeek", "available": true, "is_default": true },
-    { "name": "qwen", "display_name": "通义千问", "available": false,
-      "reason": "missing api_key.qwen (or api_key.aliyuncs)" },
-    { "name": "baidu", "display_name": "百度语音", "available": true }
+    { "name": "qwen", "display_name": "Qwen ASR", "available": false,
+      "reason": "no DashScope api key is configured (set api_key.qwen)" },
+    { "name": "baidu", "display_name": "Baidu ASR", "available": true }
   ],
   "default": "deepseek",
   "engine_override": true,
@@ -1777,7 +1777,7 @@ The list is the same one `/asr status` reads (`chat.asr.engines()`): one entry p
 | Field | Type | Description |
 |---|---|---|
 | `name` | string | Engine name — the value `asr.engine` takes, and what `?engine=` and `asr_engine` accept |
-| `display_name` | string | Label for the picker (`DeepSeek`, `通义千问`, …) |
+| `display_name` | string | Label for the picker (`DeepSeek`, `Qwen ASR`, `Baidu ASR`, …) |
 | `available` | boolean | Whether this engine would serve a request right now |
 | `reason` | string\|null | Why it is not available — the text the `503` body would carry. JSON `null` when `available` is `true` |
 | `is_default` | boolean | `true` for the engine named by `asr.engine` |

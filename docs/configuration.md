@@ -988,6 +988,19 @@ image = {
 | `asr.timeout` | number | `120` | Seconds one transcription may run before the engine is stopped |
 | `asr.engines` | table | `{}` | Per-engine overrides, e.g. `{ whisper_cpp = { bin = 'whisper-cli' } }` |
 
+Keys an engine reads inside `asr.engines.<name>` (nothing else is consulted):
+
+| Key | Engine | Default | Description |
+| --- | --- | --- | --- |
+| `api_key` | `qwen`, `baidu` | — | Overrides the provider key the engine would otherwise reuse (`api_key.<name>`, and for `qwen` also `api_key.aliyuncs`). Used as-is, so it takes no part in the shared multi-key rotation and cooldown. `deepseek` has no such key: it always reads `api_key.deepseek` through the token table |
+| `bin` | `whisper_cpp` | `'whisper-cli'` | Executable name or path |
+| `model` | `qwen`, `whisper_cpp` | `asr.model` | Model id for `qwen`, ggml model path for `whisper_cpp`; wins over `asr.model` |
+| `url` | `qwen`, `baidu` | the service's endpoint | Replaces the endpoint outright (a proxy or a gateway) |
+| `dev_pid` | `baidu` | per language (Mandarin 1537) | Fixes the recognition model id instead of the per-language mapping |
+| `secret_id`, `secret_key` | `tencent` | — | CAM key pair; this engine uses no single bearer key |
+| `region` | `tencent` | `'ap-guangzhou'` | Tencent Cloud region |
+| `engine_type` | `tencent` | `'16k_zh'` | `EngSerViceType`; wins over the per-language mapping |
+
 ```lua
 asr = {
   engine = 'whisper_cpp',
