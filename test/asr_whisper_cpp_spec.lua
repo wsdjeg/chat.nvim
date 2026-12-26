@@ -39,6 +39,14 @@ function TestAsrWhisperCpp:ready()
   end
 end
 
+--- Compare two paths after separator normalization: `expand()` rewrites `/`
+--- to `\` on Windows, so the argv carries native separators there.
+--- @param expected string
+--- @param actual string
+function TestAsrWhisperCpp:assertSamePath(expected, actual)
+  lu.assertEquals(vim.fs.normalize(actual), vim.fs.normalize(expected))
+end
+
 --- Transcribe with `vim.system` answering `stdout` once.
 --- @param path string Audio file handed to the engine
 --- @param stdout string What the binary prints
@@ -136,7 +144,7 @@ function TestAsrWhisperCpp:test_model_override_from_engine_config()
   }
   local ok = engine.available()
   lu.assertTrue(ok)
-  lu.assertEquals(engine.build_command({ path = 'a.wav' })[3], override)
+  self:assertSamePath(override, engine.build_command({ path = 'a.wav' })[3])
 end
 
 ---------------------------------------------------------------- build_command
@@ -146,7 +154,7 @@ function TestAsrWhisperCpp:test_build_command_shape()
   local argv = engine.build_command({ path = '/tmp/a.wav', language = 'zh' })
   lu.assertEquals(argv[1], 'whisper-cli')
   lu.assertEquals(argv[2], '-m')
-  lu.assertEquals(argv[3], self.model_path)
+  self:assertSamePath(self.model_path, argv[3])
   lu.assertEquals(argv[4], '-f')
   lu.assertEquals(argv[5], '/tmp/a.wav')
   lu.assertEquals(argv[6], '-l')
