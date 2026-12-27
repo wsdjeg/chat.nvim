@@ -320,6 +320,14 @@ fragment back into a single in-flight assistant message.
 
 Forbidden: `feat: auto-continue truncated responses`
 
+### 7.3 Never Add AI Attribution Trailers
+
+No commit message may carry an attribution trailer naming an AI assistant: not `Co-Authored-By: Claude …`, not `Generated with …`, not `Assisted-By: …`. A model cannot know which engine serves it, so the name is always invented — a DeepSeek-served session still writes "Claude". The trailer lands in history under a name the user never used.
+
+- Write only what the change itself does: subject, body, `-` bullets.
+- `git_commit` strips such lines before git sees them (`lua/chat/tools/git_commit.lua`), and a message consisting of nothing else is rejected. Do not work around that.
+- A trailer naming a **human** co-author is legitimate and is kept.
+
 ## 8. Release Process
 
 ### 8.1 Release-please Workflow

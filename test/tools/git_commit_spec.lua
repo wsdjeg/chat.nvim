@@ -1,6 +1,7 @@
 local lu = require('luaunit')
 local tools = require('chat.tools')
 local config = require('chat.config')
+local git_commit = require('chat.tools.git_commit')
 
 -- Helper function to test async tools
 local function call_async_tool(func, arguments, ctx, timeout)
@@ -233,3 +234,191 @@ function TestGitCommit:testGitCommitAmend()
 
   vim.fn.delete(git_repo, 'rf')
 end
+
+-- ===== AI attribution trailer stripping =====
+-- A model cannot know which engine serves it, so a `Co-Authored-By: Claude`
+-- trailer is always invented. It is removed before git sees the message.
+
+TestGitCommitSanitize = {}
+
+function TestGitCommitSanitize:testStripsClaudeCoAuthorTrailer()
+  local message = table.concat({
+    'feat(git): add commit helper',
+    '',
+    '- stage the change',
+    '- build the message',
+    '',
+    'Co-Authored-By: Claude Opus 4.5 <noreply@anthropic.com>',
+  }, '\n')
+
+  local cleaned, removed = git_commit.sanitize_message(message)
+
+  lu.assertEquals(cleaned, table.concat({
+    'feat(git): add commit helper',
+    '',
+    '- stage the change',
+    '- build the message',
+  }, '\n'))
+  lu.assertEquals(#removed, 1)
+  lu.assertStrContains(removed[1], 'Claude Opus 4.5')
+end
+
+function TestGitCommitSanitize:testKeepsHumanCoAuthorTrailer()
+  local message = table.concat({
+    'fix(ui): repaint the prompt window',
+    '',
+    'Co-Authored-By: Jane Roe <jane@example.com>',
+  }, '\n')
+
+  local cleaned, removed = git_commit.sanitize_message(message)
+
+  lu.assertEquals(cleaned, message)
+  lu.assertEquals(#removed, 0)
+end
+
+function TestGitCommitSanitize:testStripsGeneratedWithFooter()
+  local message = table.concat({
+    'docs: document the asr engines',
+    '',
+    'Generated with [Claude Code](https://claude.com/claude-code)',
+  }, '\n')
+
+  local cleaned, removed = git_commit.sanitize_message(message)
+
+  lu.assertEquals(cleaned, 'docs: document the asr engines')
+  lu.assertEquals(#removed, 1)
+end
+
+function TestGitCommitSanitize:testStripsAllKnownAssistantNames()
+  local names = {
+    'Claude Opus 4.5 <noreply@anthropic.com>',
+    'ChatGPT <noreply@openai.com>',
+    'Gemini <noreply@google.com>',
+    'GitHub Copilot <noreply@github.com>',
+    'Cursor <noreply@cursor.com>',
+    'DeepSeek <noreply@deepseek.com>',
+  }
+
+  for _, name in ipairs(names) do
+    local message = 'feat: x\n\nCo-Authored-By: ' .. name
+    local cleaned, removed = git_commit.sanitize_message(message)
+    lu.assertEquals(cleaned, 'feat: x')
+    lu.assertEquals(#removed, 1)
+  end
+end
+
+function TestGitCommitSanitize:testStripsMultipleTrailers()
+  local message = table.concat({
+    'feat: x',
+    '',
+    'Co-Authored-By: Claude Opus 4.5 <noreply@anthropic.com>',
+    'Assisted-By: ChatGPT <noreply@openai.com>',
+  }, '\n')
+
+  local cleaned, removed = git_commit.sanitize_message(message)
+
+  lu.assertEquals(cleaned, 'feat: x')
+  lu.assertEquals(#removed, 2)
+end
+
+function TestGitCommitSanitize:testStripsTrailerInMiddleOfBody()
+  local message = table.concat({
+    'fix: y',
+    '',
+    'Explains the root cause.',
+    '',
+    'Co-Authored-By: Claude <noreply@anthropic.com>',
+    '',
+    'Refs: #12',
+  }, '\n')
+
+  local cleaned, removed = git_commit.sanitize_message(message)
+
+  lu.assertEquals(cleaned, table.concat({
+    'fix: y',
+    '',
+    'Explains the root cause.',
+    '',
+    '',
+    'Refs: #12',
+  }, '\n'))
+  lu.assertEquals(#removed, 1)
+end
+
+function TestGitCommitSanitize:testLeavesPlainMessageUntouched()
+  local message = 'chore: bump deps'
+  local cleaned, removed = git_commit.sanitize_message(message)
+
+  lu.assertEquals(cleaned, message)
+  lu.assertEquals(#removed, 0)
+end
+
+function TestGitCommitSanitize:testDoesNotTouchSignedOffBySelf()
+  local message = 'fix: z\n\nSigned-off-by: Eric Wong <wsdjeg@outlook.com>'
+  local cleaned, removed = git_commit.sanitize_message(message)
+
+  lu.assertEquals(cleaned, message)
+  lu.assertEquals(#removed, 0)
+end
+
+function TestGitCommitSanitize:testStripsTrailerOnlyMessageRejectedByTool()
+  if vim.fn.executable('git') ~= 1 then
+    print('Skipping testStripsTrailerOnlyMessageRejectedByTool: git not available')
+    return
+  end
+
+  local git_repo = create_temp_git_repo('traileronly')
+  set_allowed_path(git_repo)
+
+  local result = tools.call('git_commit', {
+    message = 'Co-Authored-By: Claude Opus 4.5 <noreply@anthropic.com>',
+    allow_empty = true,
+  }, { cwd = git_repo })
+
+  lu.assertNotNil(result)
+  lu.assertNotNil(
+    result.error,
+    'A message that is only a trailer must be rejected'
+  )
+  lu.assertStrContains(result.error:lower(), 'attribution')
+
+  vim.fn.delete(git_repo, 'rf')
+end
+
+function TestGitCommitSanitize:testCommitRecordsSanitizedMessage()
+  if vim.fn.executable('git') ~= 1 then
+    print('Skipping testCommitRecordsSanitizedMessage: git not available')
+    return
+  end
+
+  local git_repo = create_temp_git_repo('sanitized')
+  set_allowed_path(git_repo)
+
+  local test_file = git_repo .. '/test.lua'
+  vim.fn.writefile({ 'print("test")' }, test_file)
+  vim.fn.system('git -C "' .. git_repo .. '" add ' .. test_file)
+
+  local result = call_async_tool('git_commit', {
+    message = table.concat({
+      'feat: add a thing',
+      '',
+      'Co-Authored-By: Claude Opus 4.5 <noreply@anthropic.com>',
+    }, '\n'),
+  }, { cwd = git_repo }, 5000)
+
+  lu.assertNotNil(result)
+  lu.assertNotNil(
+    result.content,
+    'Expected content, got error: ' .. (result.error or 'unknown')
+  )
+  lu.assertStrContains(result.content, 'Removed AI attribution')
+
+  local log = vim.fn.system({
+    'git', '-C', git_repo, 'log', '-1', '--pretty=%B',
+  })
+  lu.assertStrContains(log, 'feat: add a thing')
+  lu.assertNotStrContains(log, 'Co-Authored-By')
+
+  vim.fn.delete(git_repo, 'rf')
+end
+

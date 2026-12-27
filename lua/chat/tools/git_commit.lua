@@ -1,6 +1,5 @@
 local M = {}
 
-local config = require('chat.config')
 local tool_display = require('chat.tool_display')
 local util = require('chat.util')
 local job = require('job')
@@ -12,6 +11,107 @@ local function is_git_available()
     git_available = vim.fn.executable('git') == 1
   end
   return git_available
+end
+
+-- Trailer keys that carry attribution, and the names that mark an AI
+-- assistant rather than a human collaborator.
+--
+-- A model has no way to know which engine is serving it, so a trailer naming
+-- one is always invented - the assistant serving the request may be a
+-- DeepSeek or a GLM, and the trailer still says Claude. Left alone it lands in
+-- the user's git history under a name they never used. Asking the model not to
+-- do it is not enough (it is the model inventing the name in the first place),
+-- so the message is filtered before git ever sees it.
+local ATTRIBUTION_KEYS = {
+  ['co-authored-by'] = true,
+  ['co-author'] = true,
+  ['authored-by'] = true,
+  ['assisted-by'] = true,
+  ['generated-by'] = true,
+  ['reviewed-by'] = true,
+  ['signed-off-by'] = true,
+}
+
+local AI_IDENTITIES = {
+  'claude',
+  'anthropic',
+  'openai',
+  'chatgpt',
+  'copilot',
+  'gemini',
+  'gemma',
+  'cursor',
+  'codex',
+  'windsurf',
+  'aider',
+  'cline',
+  'deepseek',
+  'qwen',
+  'kimi',
+  'minimax',
+  'grok',
+  'chatglm',
+  'mistral',
+  'llama',
+  'llm',
+  'ai assistant',
+  'language model',
+}
+
+--- Whether the text names an AI assistant.
+---@param text string
+---@return boolean
+local function names_an_ai(text)
+  local lower = text:lower()
+  for _, identity in ipairs(AI_IDENTITIES) do
+    if lower:find(identity, 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
+--- Whether a single message line is an invented AI attribution trailer.
+---@param line string
+---@return boolean
+local function is_ai_trailer(line)
+  local key, value = line:match('^%s*([%a%-]+)%s*:%s*(.-)%s*$')
+  if key and ATTRIBUTION_KEYS[key:lower()] and names_an_ai(value) then
+    return true
+  end
+  -- `🤖 Generated with [Claude Code](https://claude.com/claude-code)`
+  local body = line:gsub('^[^%w]-', '')
+  local generated = body:lower():match('^generated with (.*)$')
+  if generated and names_an_ai(generated) then
+    return true
+  end
+  return false
+end
+
+--- Strip model-invented AI attribution trailers from a commit message.
+---
+--- A trailer naming a human co-author is kept: only the identities in
+--- `AI_IDENTITIES` are dropped.
+---@param message string
+---@return string message The message without the trailers
+---@return string[] removed The stripped lines, in order
+function M.sanitize_message(message)
+  local kept, removed = {}, {}
+  for _, line in ipairs(vim.split(message, '\n', { plain = true })) do
+    if is_ai_trailer(line) then
+      table.insert(removed, vim.trim(line))
+    else
+      table.insert(kept, line)
+    end
+  end
+  if #removed == 0 then
+    return message, removed
+  end
+  -- The removed trailer used to separate the body from the end of the message.
+  while #kept > 0 and vim.trim(kept[#kept]) == '' do
+    table.remove(kept)
+  end
+  return table.concat(kept, '\n'), removed
 end
 
 ---@class ChatToolsGitCommitAction
@@ -46,9 +146,15 @@ function M.git_commit(action, ctx)
     }
   end
 
-  -- Build git command
-  -- Build git command
-  local cmd = { 'git', '-C', ctx.cwd, 'commit', '-m', action.message }
+  local message, removed = M.sanitize_message(action.message)
+  if vim.trim(message) == '' then
+    return {
+      error = 'Commit message is only an AI attribution trailer. '
+        .. 'Write the message from the change itself.',
+    }
+  end
+
+  local cmd = { 'git', '-C', ctx.cwd, 'commit', '-m', message }
 
   -- Add optional flags
   if action.allow_empty then
@@ -85,7 +191,13 @@ function M.git_commit(action, ctx)
 
       if code == 0 then
         local summary = 'Git commit successful.\n\n'
-        summary = summary .. 'Commit message: ' .. action.message .. '\n\n'
+        summary = summary .. 'Commit message: ' .. message .. '\n\n'
+        if #removed > 0 then
+          summary = summary
+            .. 'Removed AI attribution trailer(s): '
+            .. table.concat(removed, '; ')
+            .. '\n\n'
+        end
 
         -- Try to extract commit hash from output
         local commit_hash = output:match('%[([a-f0-9]+)%]')
@@ -169,6 +281,9 @@ NOTES:
 - Commit message is required.
 - Use allow_empty=true for commits without changes.
 - Use amend=true to modify the previous commit.
+- The message is used verbatim: write it from the change itself and never add
+  attribution trailers such as "Co-Authored-By: Claude ..." or
+  "Generated with ...". Such lines are stripped before the commit.
 
 RECOMMENDED COMMIT MESSAGE FORMAT:
 - feat: new feature
@@ -221,3 +336,4 @@ function M.info(action, ctx)
 end
 
 return M
+

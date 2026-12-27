@@ -2140,6 +2140,10 @@ Usage:
     @git_commit message="update" amend=true
 <
 
+AI attribution trailers are dropped before the message reaches git: a model
+cannot know which engine serves it, so a `Co-Authored-By: Claude ...` line is
+always invented. A trailer naming a human collaborator is kept.
+
 **git_config**                                            *chat-tool-git_config*
 
 Get, set, or list git configuration.

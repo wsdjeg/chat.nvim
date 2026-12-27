@@ -41,6 +41,31 @@ Create a git commit with the specified message.
 | `test`     | Adding tests             | `test: add unit tests`         |
 | `chore`    | Maintenance tasks        | `chore: update dependencies`   |
 
+## AI Attribution Trailers Are Stripped
+
+A model has no way to know which engine is serving it, so an AI attribution
+trailer in the message is always invented — the assistant answering may be a
+DeepSeek, a GLM or a Qwen, and the trailer still says Claude. Left alone it
+lands in your history under a name you never used. Asking the model not to
+write one is not enough, because it is the model inventing the name in the
+first place, so the message is filtered before git ever sees it.
+
+Dropped lines:
+
+- Any `Co-Authored-By` / `Co-Author` / `Authored-By` / `Assisted-By` /
+  `Generated-By` / `Reviewed-By` / `Signed-off-by` trailer whose value names an
+  AI assistant (`Claude`, `Anthropic`, `OpenAI`, `ChatGPT`, `Copilot`,
+  `Gemini`, `Cursor`, `Codex`, `DeepSeek`, `Qwen`, `Kimi`, `Mistral`, `LLM`, …)
+- A `Generated with …` footer naming one, with or without a leading emoji
+
+A trailer naming a human collaborator is kept, so
+`Co-Authored-By: Jane Roe <jane@example.com>` and a `Signed-off-by` with your
+own name survive untouched. When the stripped lines are all the message was,
+the call fails instead of committing an empty message.
+
+The successful result reports the lines that were removed, so the removal is
+visible rather than silent.
+
 ## Notes
 
 {: .info }
@@ -49,5 +74,6 @@ Create a git commit with the specified message.
 > - Commit message is required
 > - Use `allow_empty=true` for commits without changes
 > - Use `amend=true` to modify the previous commit
+> - AI attribution trailers are removed before the commit; see above
 > - Follow [Conventional Commits](https://www.conventionalcommits.org/) specification
 
