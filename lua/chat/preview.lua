@@ -234,12 +234,54 @@ local function build_table_html(header, aligns, rows)
   return table.concat(out)
 end
 
---- Render a chunk of markdown prose: tables where they exist, inline markers
---- everywhere else.
+----------------------------------------------------------------------
+-- Markdown headings
+----------------------------------------------------------------------
+
+--- Parse an ATX heading (`## Title`) into its level and its text.
+---
+--- One to six `#` followed by whitespace: `#######` is seven hashes and so is
+--- not a heading, and neither is `#hashtag` (no space after the run) — exactly
+--- like CommonMark. The optional closing run (`## Title ##`) is dropped, so
+--- what reaches the browser is only the text.
+--- @param line string|nil
+--- @return integer|nil level 1..6
+--- @return string|nil content
+local function parse_heading(line)
+  if not line then
+    return nil
+  end
+  local hashes, rest = line:match('^(#+)%s+(.*)$')
+  if not hashes then
+    return nil
+  end
+  local level = #hashes
+  if level > 6 then
+    return nil
+  end
+  rest = rest:gsub('%s+#+%s*$', ''):gsub('^%s+', ''):gsub('%s+$', '')
+  if rest == '' then
+    -- an empty heading would swallow the line and show nothing at all, so it
+    -- stays plain text instead
+    return nil
+  end
+  return level, rest
+end
+
+--- Turn a parsed heading into its `<hN>` element.
+--- @param level integer
+--- @param content string
+--- @return string
+local function build_heading_html(level, content)
+  return string.format('<h%d>%s</h%d>', level, render_inline(content), level)
+end
+
+--- Render a chunk of markdown prose: headings and tables where they exist,
+--- inline markers everywhere else.
 ---
 --- The message body keeps `white-space: pre-wrap`, so the plain runs are
---- emitted verbatim (newlines intact) and the table markup replaces the lines
---- it consumed.
+--- emitted verbatim (newlines intact) and the heading / table markup replaces
+--- the lines it consumed.
 --- @param text string
 --- @return string
 local function render_markdown_text(text)
@@ -252,8 +294,25 @@ local function render_markdown_text(text)
   local text_start = 1
 
   while index <= #lines do
-    local header, aligns, rows, next_index = parse_table_at(lines, index)
-    if header then
+    -- A heading is checked first: an ATX line cannot be a table header (its
+    -- column count never matches the delimiter row), and it is the cheaper
+    -- test of the two.
+    local level, heading_text = parse_heading(lines[index])
+    local header, aligns, rows, next_index
+    if not level then
+      header, aligns, rows, next_index = parse_table_at(lines, index)
+    end
+    if level then
+      if index > text_start then
+        table.insert(
+          out,
+          render_inline(table.concat(lines, '\n', text_start, index - 1))
+        )
+      end
+      table.insert(out, build_heading_html(level, heading_text))
+      index = index + 1
+      text_start = index
+    elseif header then
       if index > text_start then
         table.insert(
           out,
@@ -275,9 +334,9 @@ local function render_markdown_text(text)
   return table.concat(out)
 end
 
---- Convert message markdown to HTML: fenced code blocks, tables, inline
---- markers. Everything else stays escaped plain text (the container keeps the
---- newlines, so the original line breaks survive).
+--- Convert message markdown to HTML: fenced code blocks, ATX headings, tables,
+--- inline markers. Everything else stays escaped plain text (the container
+--- keeps the newlines, so the original line breaks survive).
 --- @param text string|nil
 --- @return string
 local function parse_markdown(text)
@@ -985,6 +1044,48 @@ function M.generate_html(session_data, opts)
     .message-content em {
       color: #f66a0a;
       font-style: italic;
+    }
+
+    /* Markdown headings. The card keeps `white-space: pre-wrap`, so
+       `white-space: normal` has to be restored here: otherwise the wrap mode
+       preserves the indentation of a wrapped heading line. The positive
+       margins are what separate the heading from the prose around it. */
+    .message-content h1,
+    .message-content h2,
+    .message-content h3,
+    .message-content h4,
+    .message-content h5,
+    .message-content h6 {
+      white-space: normal;
+      color: #4ecdc4;
+      font-weight: 600;
+      line-height: 1.35;
+      margin: 16px 0 8px;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
+    }
+
+    .message-content h1:first-child,
+    .message-content h2:first-child,
+    .message-content h3:first-child,
+    .message-content h4:first-child,
+    .message-content h5:first-child,
+    .message-content h6:first-child {
+      margin-top: 0;
+    }
+
+    .message-content h1 { font-size: 22px; }
+    .message-content h2 { font-size: 19px; }
+    .message-content h3 { font-size: 17px; }
+    .message-content h4 { font-size: 15px; }
+    .message-content h5 { font-size: 14px; }
+    .message-content h6 { font-size: 13px; color: #888; }
+
+    /* Mobile: the headings have to stay proportional to the smaller text. */
+    @media (max-width: 640px) {
+      .message-content h1 { font-size: 19px; }
+      .message-content h2 { font-size: 17px; }
+      .message-content h3 { font-size: 15px; }
     }
 
     .reasoning-content {

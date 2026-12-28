@@ -866,6 +866,89 @@ function TestPreviewTables:test_header_without_body_rows_still_renders()
   lu.assertNotStrContains(html, '<tbody>')
 end
 
+-- ─── Markdown headings ───────────────────────────────────────────────────
+
+TestPreviewHeadings = {}
+
+function TestPreviewHeadings:test_atx_levels_become_h_tags()
+  local html = preview_html(
+    '# Title\n\n## Status\n\n### Don\'t store it\n\ntext'
+  )
+  lu.assertStrContains(html, '<h1>Title</h1>')
+  lu.assertStrContains(html, '<h2>Status</h2>')
+  lu.assertStrContains(html, '<h3>Don&#39;t store it</h3>')
+  -- the markers themselves are gone
+  lu.assertNotStrContains(html, '## Status')
+  lu.assertStrContains(html, 'text')
+end
+
+function TestPreviewHeadings:test_six_levels_and_seven_hashes()
+  local html = preview_html('###### six\n\n####### seven')
+  lu.assertStrContains(html, '<h6>six</h6>')
+  -- seven hashes is not a heading: it stays plain text
+  lu.assertStrContains(html, '####### seven')
+  lu.assertNotStrContains(html, '<h7>')
+end
+
+function TestPreviewHeadings:test_hashtag_without_space_is_not_a_heading()
+  local html = preview_html('#hashtag\n\n##also')
+  -- `<h1>` also opens the session header, so the assertion names the text
+  -- that would have been wrapped in a heading instead
+  lu.assertNotStrContains(html, '<h1>hashtag')
+  lu.assertNotStrContains(html, '<h2>also')
+  lu.assertStrContains(html, '#hashtag')
+  lu.assertStrContains(html, '##also')
+end
+
+function TestPreviewHeadings:test_closing_hashes_are_dropped()
+  local html = preview_html('## Title ##')
+  lu.assertStrContains(html, '<h2>Title</h2>')
+end
+
+function TestPreviewHeadings:test_empty_heading_stays_plain_text()
+  -- a heading with no text would swallow the line and show nothing at all
+  local html = preview_html('##   ')
+  lu.assertNotStrContains(html, '<h2>')
+end
+
+function TestPreviewHeadings:test_heading_supports_inline_markdown_and_escapes_html()
+  local html = preview_html('## **bold** `code` <script>x</script>')
+  lu.assertStrContains(html, '<h2><strong>bold</strong>')
+  lu.assertStrContains(html, '<code class="inline-code">code</code>')
+  lu.assertStrContains(html, '&lt;script&gt;')
+  lu.assertNotStrContains(html, '<script>x</script>')
+end
+
+function TestPreviewHeadings:test_heading_inside_a_code_fence_stays_code()
+  local html = preview_html('```markdown\n## Not a heading\n```')
+  lu.assertNotStrContains(html, '<h2>')
+  lu.assertStrContains(html, 'language-markdown')
+  lu.assertStrContains(html, '## Not a heading')
+end
+
+function TestPreviewHeadings:test_prose_around_headings_and_tables_survives()
+  local html = preview_html(
+    'intro\n\n## Section\n\n| a |\n| --- |\n| 1 |\n\nafter'
+  )
+  lu.assertStrContains(html, 'intro')
+  lu.assertStrContains(html, '<h2>Section</h2>')
+  lu.assertStrContains(html, '<table class="md-table">')
+  lu.assertStrContains(html, 'after')
+end
+
+function TestPreviewHeadings:test_heading_css_separates_it_from_prose()
+  -- the card keeps `white-space: pre-wrap`, so the heading needs
+  -- `white-space: normal` back plus its own margins to read as a heading.
+  -- One shared rule covers all six levels; it closes with the `h6` selector,
+  -- which is the block `css_blocks` finds for it (`h1`..`h6` appear again in
+  -- the per-level font-size rules, and both are checked).
+  local html = preview.generate_html({ id = 's', messages = {} })
+  local style = css_style(html)
+  assert_css(style, '.message-content h6', 'white-space: normal')
+  assert_css(style, '.message-content h6', 'margin: 16px 0 8px')
+  assert_css(style, '.message-content h1', 'font-size: 22px')
+end
+
 -- ─── Paging ──────────────────────────────────────────────────────────────
 
 TestPreviewPaging = {}

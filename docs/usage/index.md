@@ -214,6 +214,12 @@ Uploads the current session to paste.rs and copies the URL to clipboard. This al
 
 Opens an HTML preview of the current session in your default browser. The preview includes session metadata, messages, tool calls, and token usage statistics. You can also use `<C-o>` in the picker's chat source to open previews.
 
+Message bodies are rendered from markdown: fenced code blocks, ATX headings
+(`#` to `######`), GFM tables with their column alignment, and the inline
+`**bold**`, `*italic*` and `` `code` `` markers. Everything else stays escaped
+plain text with the line breaks the model wrote, and a markdown construct
+nested in a fenced code block stays code.
+
 The generated page is responsive, so it can be read on a phone as well as on a
 desktop browser:
 

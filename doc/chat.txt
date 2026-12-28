@@ -1281,10 +1281,12 @@ auto-load.
     The page starts with the newest `preview.page_size` messages (default
     20) and offers a control at the top that loads older messages on
     demand, so a long session opens instantly instead of rendering the
-    whole history at once. Markdown tables are rendered as real tables
-    inside a horizontally scrollable wrapper. See |chat-basic-options| for
-    `preview.page_size` and |chat-api-endpoints| for the `before` / `limit`
-    query parameters of `GET /session`.
+    whole history at once. Message bodies are rendered from markdown:
+    fenced code blocks, ATX headings (`#` to `######`), GFM tables inside a
+    horizontally scrollable wrapper, and the inline `**bold**`, `*italic*`
+    and `code` markers. See |chat-basic-options| for `preview.page_size`
+    and |chat-api-endpoints| for the `before` / `limit` query parameters of
+    `GET /session`.
 
 ------------------------------------------------------------------------------
  5.6 Key Bindings                                          *chat-key-bindings*
