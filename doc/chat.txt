@@ -1287,6 +1287,9 @@ auto-load.
     and `code` markers. See |chat-basic-options| for `preview.page_size`
     and |chat-api-endpoints| for the `before` / `limit` query parameters of
     `GET /session`.
+    Inline code spans pair by backtick run length, so a span that has to
+    hold a backtick (two backticks wrapping `code`) stays one span instead
+    of spilling out, and `**bold**` / `*italic*` inside a span stay literal.
 
 ------------------------------------------------------------------------------
  5.6 Key Bindings                                          *chat-key-bindings*

@@ -949,6 +949,76 @@ function TestPreviewHeadings:test_heading_css_separates_it_from_prose()
   assert_css(style, '.message-content h1', 'font-size: 22px')
 end
 
+-- ─── Inline code spans ───────────────────────────────────────────────────
+
+TestPreviewInlineCode = {}
+
+function TestPreviewInlineCode:test_single_backticks_still_render_as_code()
+  local html = preview_html('run `make test` now')
+  lu.assertStrContains(html, '<code class="inline-code">make test</code>')
+end
+
+function TestPreviewInlineCode:test_double_backticks_hold_a_backtick_sample()
+  -- Regression: the inline pass matched one backtick at a time, so a code
+  -- span written as a double run around a backtick sample split into two
+  -- empty-looking spans with the sample left as prose in between.
+  local html = preview_html('``空格`code`空格``')
+  lu.assertEquals(select(2, html:gsub('class="inline%-code"', '')), 1)
+  lu.assertStrContains(
+    html,
+    '<code class="inline-code">空格`code`空格</code>'
+  )
+  -- no stray backtick survives outside the span
+  lu.assertNotStrContains(html, '``')
+end
+
+function TestPreviewInlineCode:test_code_span_keeps_emphasis_markers_verbatim()
+  local html = preview_html('`**not bold** and *not italic*`')
+  lu.assertStrContains(
+    html,
+    '<code class="inline-code">**not bold** and *not italic*</code>'
+  )
+  lu.assertNotStrContains(html, '<strong>')
+  lu.assertNotStrContains(html, '<em>')
+end
+
+function TestPreviewInlineCode:test_code_span_content_is_html_escaped()
+  local html = preview_html('`<script>alert(1)</script>`')
+  lu.assertStrContains(html, '&lt;script&gt;alert(1)&lt;/script&gt;')
+  lu.assertNotStrContains(html, '<script>alert(1)</script>')
+end
+
+function TestPreviewInlineCode:test_unmatched_backtick_stays_literal()
+  local html = preview_html('a ` lone backtick')
+  lu.assertStrContains(html, '` lone backtick')
+  lu.assertNotStrContains(html, 'inline-code"> ')
+end
+
+function TestPreviewInlineCode:test_padded_span_drops_one_space_from_each_end()
+  -- CommonMark's rule: the models pad a span with spaces when its content
+  -- starts or ends with a backtick, so one space on each side is stripped.
+  local html = preview_html('`` `code` ``')
+  lu.assertStrContains(html, '<code class="inline-code">`code`</code>')
+end
+
+function TestPreviewInlineCode:test_bold_and_italic_still_work_beside_a_span()
+  local html = preview_html('**bold** `code` *ital*')
+  lu.assertStrContains(html, '<strong>bold</strong>')
+  lu.assertStrContains(html, '<code class="inline-code">code</code>')
+  lu.assertStrContains(html, '<em>ital</em>')
+end
+
+function TestPreviewInlineCode:test_code_span_in_a_table_cell_and_a_heading()
+  local table_html = preview_html('| a |\n| --- |\n| ``x`y`` |')
+  lu.assertStrContains(table_html, '<td><code class="inline-code">x`y</code></td>')
+
+  local heading_html = preview_html('## ``a`b``')
+  lu.assertStrContains(
+    heading_html,
+    '<h2><code class="inline-code">a`b</code></h2>'
+  )
+end
+
 -- ─── Paging ──────────────────────────────────────────────────────────────
 
 TestPreviewPaging = {}

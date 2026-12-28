@@ -33,19 +33,108 @@ local function format_timestamp(unix_timestamp)
   end
 end
 
---- Escape HTML and expand the inline markers the preview understands:
---- `**bold**`, `*italic*` and `` `code` ``.
+--- Sentinel pair that marks a lifted code span while the other inline
+--- markers are expanded. Neither character is HTML-special, so `escape_html`
+--- leaves them untouched and neither emphasis pattern can match inside a code
+--- span.
+local CODE_OPEN, CODE_CLOSE = '\1', '\2'
+
+--- Length of the backtick run starting at `pos`.
+--- @param text string
+--- @param pos integer 1-based index of a backtick
+--- @return integer
+local function backtick_run(text, pos)
+  local stop = pos
+  while text:sub(stop + 1, stop + 1) == '`' do
+    stop = stop + 1
+  end
+  return stop - pos + 1
+end
+
+--- Lift every code span out of `text`, returning the masked text and the span
+--- contents.
 ---
---- The escaping runs first, so a `<script>` in the model output can never
---- reach the page as markup; the three `gsub`s then only re-introduce the
---- fixed tags built here.
+--- A run of N backticks opens a span that only a run of exactly N backticks
+--- closes: `` `code` `` (a backtick sample wrapped in a double run) is one
+--- span, not two empty ones with the sample left outside. A run with no
+--- matching close stays literal text, and CommonMark's padding rule applies —
+--- a span padded by one space on both sides drops one space from each end.
+--- @param text string
+--- @return string masked text with each span replaced by a sentinel
+--- @return string[] codes span contents, in order
+local function extract_code_spans(text)
+  local codes = {}
+  local out = {}
+  local index = 1
+  local total = #text
+
+  while index <= total do
+    if text:sub(index, index) ~= '`' then
+      local next_tick = text:find('`', index, true)
+      local stop = next_tick and next_tick - 1 or total
+      table.insert(out, text:sub(index, stop))
+      index = stop + 1
+    else
+      local open_len = backtick_run(text, index)
+      local cursor = index + open_len
+      local close_start = nil
+      while cursor <= total do
+        local found = text:find('`', cursor, true)
+        if not found then
+          break
+        end
+        local run = backtick_run(text, found)
+        if run == open_len then
+          close_start = found
+          break
+        end
+        cursor = found + run
+      end
+
+      if not close_start then
+        -- no run of the same length: the backticks belong to the text
+        table.insert(out, text:sub(index, index + open_len - 1))
+        index = index + open_len
+      else
+        local content = text:sub(index + open_len, close_start - 1)
+        if
+          #content >= 2
+          and content:sub(1, 1) == ' '
+          and content:sub(-1) == ' '
+          and content:match('%S')
+        then
+          content = content:sub(2, -2)
+        end
+        table.insert(codes, content)
+        table.insert(out, CODE_OPEN .. #codes .. CODE_CLOSE)
+        index = close_start + open_len
+      end
+    end
+  end
+
+  return table.concat(out), codes
+end
+
+--- Escape HTML and expand the inline markers the preview understands: code
+--- spans first (see `extract_code_spans`), then `**bold**` and `*italic*`.
+---
+--- Code spans are lifted out before the escaping, so what the model put
+--- inside one is shown verbatim instead of being expanded — `` `**bold**` ``
+--- stays code. The escaping then runs before the two `gsub`s, so a `<script>`
+--- in the model output can never reach the page as markup; they only
+--- re-introduce the fixed tags built here.
 --- @param text string
 --- @return string
 local function render_inline(text)
-  local escaped = escape_html(text)
+  local masked, codes = extract_code_spans(text)
+  local escaped = escape_html(masked)
   escaped = escaped:gsub('%*%*([^*]+)%*%*', '<strong>%1</strong>')
   escaped = escaped:gsub('%*([^*]+)%*', '<em>%1</em>')
-  escaped = escaped:gsub('`([^`]+)`', '<code class="inline-code">%1</code>')
+  escaped = escaped:gsub(CODE_OPEN .. '(%d+)' .. CODE_CLOSE, function(index)
+    return '<code class="inline-code">'
+      .. escape_html(codes[tonumber(index)])
+      .. '</code>'
+  end)
   return escaped
 end
 

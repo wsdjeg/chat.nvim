@@ -220,6 +220,10 @@ Message bodies are rendered from markdown: fenced code blocks, ATX headings
 plain text with the line breaks the model wrote, and a markdown construct
 nested in a fenced code block stays code.
 
+Inline code spans pair by backtick run length, so a double-backtick span that
+holds a backtick sample renders as one span instead of spilling the sample out
+as stray backticks, and `**bold**` / `*italic*` inside a span stay literal.
+
 The generated page is responsive, so it can be read on a phone as well as on a
 desktop browser:
 
