@@ -741,6 +741,280 @@ function TestPreviewLayout:test_code_blocks_scroll_instead_of_expanding()
   assert_css(style, '.message-content pre code', 'overflow-wrap: normal')
 end
 
+function TestPreviewLayout:test_tables_scroll_instead_of_expanding()
+  -- a wide table gets its own horizontal scroll box, like a code block: it
+  -- must not stretch the message card past the viewport
+  local html = preview.generate_html({ id = 's', messages = {} })
+  local style = css_style(html)
+  assert_css(style, '.table-wrap', 'overflow-x: auto')
+  assert_css(style, '.table-wrap', 'max-width: 100%')
+  -- the message body keeps `white-space: pre-wrap`, which would otherwise put
+  -- a blank line between every table row
+  assert_css(style, '.message-content table.md-table', 'white-space: normal')
+end
+
+-- ─── Markdown tables ─────────────────────────────────────────────────────
+
+TestPreviewTables = {}
+
+--- Render one assistant message whose content is `content`, return the HTML.
+local function preview_html(content)
+  return preview.generate_html({
+    id = 's',
+    messages = { { role = 'assistant', content = content, created = os.time() } },
+  })
+end
+
+function TestPreviewTables:test_renders_a_gfm_table()
+  local html = preview_html('| Tool | Kind |\n| --- | --- |\n| read_file | file |\n| git_status | git |')
+  lu.assertStrContains(html, '<table class="md-table">')
+  lu.assertStrContains(html, '<thead><tr>')
+  lu.assertStrContains(html, '<th>Tool</th>')
+  lu.assertStrContains(html, '<th>Kind</th>')
+  lu.assertStrContains(html, '<td>read_file</td>')
+  lu.assertStrContains(html, '<td>git_status</td>')
+  lu.assertStrContains(html, '</tbody></table></div>')
+  -- the pipe syntax itself is gone
+  lu.assertNotStrContains(html, '| --- |')
+end
+
+function TestPreviewTables:test_column_alignment()
+  local html = preview_html(
+    '| left | center | right | plain |\n'
+      .. '| :--- | :---: | ---: | --- |\n'
+      .. '| a | b | c | d |'
+  )
+  lu.assertStrContains(html, '<th style="text-align: left">left</th>')
+  lu.assertStrContains(html, '<th style="text-align: center">center</th>')
+  lu.assertStrContains(html, '<th style="text-align: right">right</th>')
+  lu.assertStrContains(html, '<th>plain</th>')
+  -- the body cells carry the same alignment as their header
+  lu.assertStrContains(html, '<td style="text-align: right">c</td>')
+  lu.assertStrContains(html, '<td>d</td>')
+end
+
+function TestPreviewTables:test_table_without_outer_pipes()
+  local html = preview_html('a | b\n--- | ---\n1 | 2')
+  lu.assertStrContains(html, '<th>a</th>')
+  lu.assertStrContains(html, '<th>b</th>')
+  lu.assertStrContains(html, '<td>1</td>')
+  lu.assertStrContains(html, '<td>2</td>')
+end
+
+function TestPreviewTables:test_escaped_pipe_stays_in_the_cell()
+  local html = preview_html('| expr | note |\n| --- | --- |\n| a \\| b | or |')
+  lu.assertStrContains(html, '<td>a | b</td>')
+  lu.assertStrContains(html, '<td>or</td>')
+end
+
+function TestPreviewTables:test_table_cells_support_inline_markdown()
+  local html = preview_html('| **bold** | `code` |\n| --- | --- |\n| x | y |')
+  lu.assertStrContains(html, '<th><strong>bold</strong></th>')
+  lu.assertStrContains(html, '<th><code class="inline-code">code</code></th>')
+end
+
+function TestPreviewTables:test_table_cells_are_html_escaped()
+  local html = preview_html('| html |\n| --- |\n| <script>alert(1)</script> |')
+  lu.assertStrContains(html, '&lt;script&gt;')
+  lu.assertNotStrContains(html, '<script>alert(1)</script>')
+end
+
+function TestPreviewTables:test_prose_around_a_table_survives()
+  local html = preview_html('before\n\n| a |\n| --- |\n| 1 |\n\nafter')
+  lu.assertStrContains(html, 'before')
+  lu.assertStrContains(html, 'after')
+  lu.assertStrContains(html, '<table class="md-table">')
+end
+
+function TestPreviewTables:test_ragged_rows_are_padded_to_the_header()
+  -- a short row would otherwise shift the columns; a long one would overflow
+  local html = preview_html('| a | b |\n| --- | --- |\n| 1 |\n| 1 | 2 | 3 |')
+  lu.assertStrContains(html, '<tr><td>1</td><td></td></tr>')
+  lu.assertStrContains(html, '<tr><td>1</td><td>2</td></tr>')
+  lu.assertNotStrContains(html, '<td>3</td>')
+end
+
+function TestPreviewTables:test_horizontal_rule_is_not_a_table()
+  -- `---` alone has no pipe, so it must stay plain text
+  local html = preview_html('title\n---\nbody')
+  lu.assertNotStrContains(html, '<table')
+  lu.assertStrContains(html, 'title')
+  lu.assertStrContains(html, '---')
+end
+
+function TestPreviewTables:test_delimiter_without_pipe_is_not_a_table()
+  local html = preview_html('| a | b |\n---\n| 1 | 2 |')
+  lu.assertNotStrContains(html, '<table')
+end
+
+function TestPreviewTables:test_table_inside_a_code_fence_stays_code()
+  local html = preview_html('```markdown\n| a | b |\n| --- | --- |\n| 1 | 2 |\n```')
+  lu.assertNotStrContains(html, '<table')
+  lu.assertStrContains(html, 'language-markdown')
+  lu.assertStrContains(html, '| a | b |')
+end
+
+function TestPreviewTables:test_column_count_mismatch_is_not_a_table()
+  local html = preview_html('| a | b | c |\n| --- | --- |\n| 1 | 2 | 3 |')
+  lu.assertNotStrContains(html, '<table')
+end
+
+function TestPreviewTables:test_header_without_body_rows_still_renders()
+  local html = preview_html('| a | b |\n| --- | --- |')
+  lu.assertStrContains(html, '<table class="md-table">')
+  lu.assertStrContains(html, '<th>a</th>')
+  lu.assertNotStrContains(html, '<tbody>')
+end
+
+-- ─── Paging ──────────────────────────────────────────────────────────────
+
+TestPreviewPaging = {}
+
+--- Markers unique per index so a substring assertion cannot match a
+--- neighbour (`m1` is a prefix of `m10`).
+local function preview_markers(count)
+  local messages = {}
+  for i = 1, count do
+    table.insert(messages, {
+      role = 'user',
+      content = 'marker-' .. i .. '-end',
+      created = os.time(),
+    })
+  end
+  return messages
+end
+
+function TestPreviewPaging:test_default_page_renders_only_the_newest_messages()
+  local messages = preview_markers(50)
+  local html = preview.generate_html({ id = 's', messages = messages })
+
+  for i = 1, 30 do
+    lu.assertNotStrContains(html, 'marker-' .. i .. '-end')
+  end
+  for i = 31, 50 do
+    lu.assertStrContains(html, 'marker-' .. i .. '-end')
+  end
+  lu.assertStrContains(html, '30 earlier messages hidden')
+  -- the button carries the two numbers the client has to send back
+  lu.assertStrContains(html, 'data-before="31"')
+  lu.assertStrContains(html, 'data-page-size="20"')
+end
+
+--- The "load earlier" control only exists when older messages remain. The
+--- id alone is not a usable marker: the inline script mentions it too.
+local EARLIER_BUTTON = '<button type="button" id="chat-load-earlier"'
+
+function TestPreviewPaging:test_short_session_has_no_load_more_control()
+  local html = preview.generate_html({ id = 's', messages = preview_markers(5) })
+  lu.assertNotStrContains(html, '<div class="earlier-bar">')
+  lu.assertNotStrContains(html, EARLIER_BUTTON)
+  for i = 1, 5 do
+    lu.assertStrContains(html, 'marker-' .. i .. '-end')
+  end
+end
+
+function TestPreviewPaging:test_page_size_zero_renders_everything()
+  local saved = config.config.preview
+  config.config.preview = { page_size = 0 }
+  local ok, err = pcall(function()
+    local html = preview.generate_html({ id = 's', messages = preview_markers(50) })
+    for i = 1, 50 do
+      lu.assertStrContains(html, 'marker-' .. i .. '-end')
+    end
+    lu.assertNotStrContains(html, EARLIER_BUTTON)
+  end)
+  config.config.preview = saved
+  if not ok then
+    error(err)
+  end
+end
+
+function TestPreviewPaging:test_request_limit_overrides_the_configured_page_size()
+  local html =
+    preview.generate_html({ id = 's', messages = preview_markers(50) }, { limit = 3 })
+  lu.assertStrContains(html, 'marker-50-end')
+  lu.assertStrContains(html, 'marker-48-end')
+  lu.assertNotStrContains(html, 'marker-47-end')
+  lu.assertStrContains(html, 'data-page-size="3"')
+  lu.assertStrContains(html, '47 earlier messages hidden')
+end
+
+function TestPreviewPaging:test_fragment_returns_the_previous_page()
+  local messages = preview_markers(50)
+  local html, meta = preview.generate_fragment(
+    { id = 's', messages = messages },
+    { before = 31, limit = 20 }
+  )
+  lu.assertEquals(meta.first, 11)
+  lu.assertEquals(meta.last, 30)
+  lu.assertEquals(meta.total, 50)
+
+  for i = 11, 30 do
+    lu.assertStrContains(html, 'marker-' .. i .. '-end')
+  end
+  for i = 1, 10 do
+    lu.assertNotStrContains(html, 'marker-' .. i .. '-end')
+  end
+  -- a fragment is bare cards: the browser prepends it into an existing page
+  lu.assertNotStrContains(html, '<!DOCTYPE html>')
+  lu.assertNotStrContains(html, 'session-header')
+  lu.assertNotStrContains(html, 'chat-load-earlier')
+end
+
+function TestPreviewPaging:test_walking_backwards_covers_every_message_once()
+  local messages = preview_markers(50)
+  local session_data = { id = 's', messages = messages }
+  local seen = {}
+
+  -- newest page (the one `generate_html` embeds)
+  local html = preview.generate_html(session_data)
+  for i = 31, 50 do
+    lu.assertTrue(
+      html:find('marker-' .. i .. '-end', 1, true) ~= nil,
+      'newest page has ' .. i
+    )
+    seen[i] = true
+  end
+
+  -- then walk backwards with the `before` cursor the button reports
+  local before = 31
+  while before > 1 do
+    local fragment, meta = preview.generate_fragment(session_data, { before = before })
+    lu.assertTrue(meta.last < before)
+    for i = meta.first, meta.last do
+      lu.assertTrue(
+        fragment:find('marker-' .. i .. '-end', 1, true) ~= nil,
+        'fragment has ' .. i
+      )
+      lu.assertNil(seen[i], 'message ' .. i .. ' rendered twice')
+      seen[i] = true
+    end
+    before = meta.first
+  end
+
+  for i = 1, 50 do
+    lu.assertTrue(seen[i], 'message ' .. i .. ' was never rendered')
+  end
+end
+
+function TestPreviewPaging:test_fragment_past_the_beginning_is_empty()
+  local html, meta = preview.generate_fragment(
+    { id = 's', messages = preview_markers(5) },
+    { before = 1 }
+  )
+  lu.assertEquals(html, '')
+  lu.assertEquals(meta.first, 1)
+  lu.assertEquals(meta.last, 0)
+  lu.assertEquals(meta.total, 5)
+end
+
+function TestPreviewPaging:test_earlier_button_text_uses_singular_when_one_is_hidden()
+  -- 21 messages, page size 20 -> exactly one message is hidden
+  local html = preview.generate_html({ id = 's', messages = preview_markers(21) })
+  lu.assertStrContains(html, '1 earlier message hidden')
+  lu.assertNotStrContains(html, '1 earlier messages')
+end
+
 TestContextTruncate = {}
 
 local function make_messages(n, pattern)

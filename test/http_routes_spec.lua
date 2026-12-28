@@ -1249,6 +1249,72 @@ function TestHTTPRoutes:test_session_preview_unknown_404()
   lu.assertEquals(status, 404)
 end
 
+function TestHTTPRoutes:test_session_preview_pages_the_newest_messages()
+  -- The page renders only the newest `limit` messages and offers a control
+  -- for the rest instead of formatting the whole history.
+  for i = 1, 6 do
+    sessions.append_message(self.sid, {
+      role = 'user',
+      content = 'preview-page-' .. i .. '-end',
+      created = os.time(),
+    })
+  end
+  local _, status, body = req('GET', '/session?id=' .. self.sid .. '&limit=2', '', {})
+  lu.assertEquals(status, 200)
+  lu.assertStrContains(body, 'preview-page-6-end')
+  lu.assertStrContains(body, 'preview-page-5-end')
+  lu.assertNotStrContains(body, 'preview-page-4-end')
+  lu.assertStrContains(body, '4 earlier messages hidden')
+end
+
+function TestHTTPRoutes:test_session_preview_limit_zero_renders_everything()
+  for i = 1, 6 do
+    sessions.append_message(self.sid, {
+      role = 'user',
+      content = 'preview-all-' .. i .. '-end',
+      created = os.time(),
+    })
+  end
+  local _, status, body = req('GET', '/session?id=' .. self.sid .. '&limit=0', '', {})
+  lu.assertEquals(status, 200)
+  for i = 1, 6 do
+    lu.assertStrContains(body, 'preview-all-' .. i .. '-end')
+  end
+  lu.assertNotStrContains(body, 'earlier messages hidden')
+end
+
+function TestHTTPRoutes:test_session_preview_before_returns_a_fragment()
+  for i = 1, 6 do
+    sessions.append_message(self.sid, {
+      role = 'user',
+      content = 'preview-frag-' .. i .. '-end',
+      created = os.time(),
+    })
+  end
+  -- `before=5` asks for the page that ends just before message 5
+  local client, status, body =
+    req('GET', '/session?id=' .. self.sid .. '&before=5&limit=2', '', {})
+  lu.assertEquals(status, 200)
+  lu.assertStrContains(body, 'preview-frag-4-end')
+  lu.assertStrContains(body, 'preview-frag-3-end')
+  lu.assertNotStrContains(body, 'preview-frag-5-end')
+  lu.assertNotStrContains(body, '<!DOCTYPE html>')
+  lu.assertNotStrContains(body, 'session-header')
+
+  -- the response says which index the next request has to pass
+  local raw = client.written[1]
+  lu.assertStrContains(raw, 'X-Preview-Before: 3')
+end
+
+function TestHTTPRoutes:test_session_preview_before_past_the_start_is_empty()
+  sessions.append_message(self.sid, { role = 'user', content = 'only-one', created = os.time() })
+  local _, status, body =
+    req('GET', '/session?id=' .. self.sid .. '&before=1&limit=2', '', {})
+  lu.assertEquals(status, 200)
+  lu.assertEquals(body, '')
+end
+
+
 -- ─── POST /session/:id/upload ───────────────────────────
 
 function TestHTTPRoutes:test_upload_file_query_path()

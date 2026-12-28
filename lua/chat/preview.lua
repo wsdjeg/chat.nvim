@@ -4,6 +4,9 @@ local M = {}
 local config = require('chat.config')
 local usage_util = require('chat.usage')
 
+--- Page size used when `preview.page_size` is missing from the config.
+local DEFAULT_PAGE_SIZE = 20
+
 -- Helper function to escape HTML
 local function escape_html(text)
   if not text then
@@ -30,142 +33,315 @@ local function format_timestamp(unix_timestamp)
   end
 end
 
--- Parse markdown code blocks and convert to HTML
-local function parse_markdown_code_blocks(text)
+--- Escape HTML and expand the inline markers the preview understands:
+--- `**bold**`, `*italic*` and `` `code` ``.
+---
+--- The escaping runs first, so a `<script>` in the model output can never
+--- reach the page as markup; the three `gsub`s then only re-introduce the
+--- fixed tags built here.
+--- @param text string
+--- @return string
+local function render_inline(text)
+  local escaped = escape_html(text)
+  escaped = escaped:gsub('%*%*([^*]+)%*%*', '<strong>%1</strong>')
+  escaped = escaped:gsub('%*([^*]+)%*', '<em>%1</em>')
+  escaped = escaped:gsub('`([^`]+)`', '<code class="inline-code">%1</code>')
+  return escaped
+end
+
+----------------------------------------------------------------------
+-- Markdown tables
+----------------------------------------------------------------------
+
+--- Trim surrounding whitespace.
+local function trim(text)
+  return (text:gsub('^%s+', ''):gsub('%s+$', ''))
+end
+
+--- Split one table row into trimmed cell strings.
+---
+--- A `\|` escape stays inside the cell as a literal pipe, so a cell holding
+--- `read_file | write_file` survives the split. Leading and trailing pipes
+--- are optional, exactly like GFM.
+--- @param line string
+--- @return string[]
+local function split_row(line)
+  local text = trim(line)
+  if text:sub(1, 1) == '|' then
+    text = text:sub(2)
+  end
+  if text:sub(-1) == '|' and text:sub(-2, -2) ~= '\\' then
+    text = text:sub(1, -2)
+  end
+
+  local cells = {}
+  local buffer = {}
+  local i = 1
+  while i <= #text do
+    local char = text:sub(i, i)
+    if char == '\\' and text:sub(i + 1, i + 1) == '|' then
+      table.insert(buffer, '|')
+      i = i + 2
+    elseif char == '|' then
+      table.insert(cells, trim(table.concat(buffer)))
+      buffer = {}
+      i = i + 1
+    else
+      table.insert(buffer, char)
+      i = i + 1
+    end
+  end
+  table.insert(cells, trim(table.concat(buffer)))
+  return cells
+end
+
+--- Parse a GFM delimiter row (`| --- | :-: | ---: |`).
+---
+--- Every cell has to be a dash run with optional colons, otherwise the line
+--- is not a delimiter and the block above it is ordinary text.
+--- @param line string
+--- @return string[]|nil aligns one entry per cell: 'left'|'center'|'right'|false
+local function parse_delimiter_row(line)
+  if not line:find('|', 1, true) then
+    return nil
+  end
+  local cells = split_row(line)
+  if #cells == 0 then
+    return nil
+  end
+  local aligns = {}
+  for index, cell in ipairs(cells) do
+    local left = cell:sub(1, 1) == ':'
+    local right = cell:sub(-1) == ':'
+    local core = cell:gsub('^:', ''):gsub(':$', '')
+    if core == '' or not core:match('^%-+$') then
+      return nil
+    end
+    if left and right then
+      aligns[index] = 'center'
+    elseif right then
+      aligns[index] = 'right'
+    elseif left then
+      aligns[index] = 'left'
+    else
+      aligns[index] = false
+    end
+  end
+  return aligns
+end
+
+--- Detect a table starting at `lines[index]`.
+---
+--- `---` alone (a horizontal rule) is not a table: both the header and the
+--- delimiter have to contain a pipe, and the column counts have to agree.
+--- @param lines string[]
+--- @param index integer
+--- @return string[]|nil header
+--- @return string[]|nil aligns
+--- @return table[]|nil rows
+--- @return integer next_index line after the last body row
+local function parse_table_at(lines, index)
+  local header_line = lines[index]
+  local delimiter_line = lines[index + 1]
+  if not header_line or not delimiter_line then
+    return nil
+  end
+  if not header_line:find('|', 1, true) then
+    return nil
+  end
+  local aligns = parse_delimiter_row(delimiter_line)
+  if not aligns then
+    return nil
+  end
+  local header = split_row(header_line)
+  if #header ~= #aligns then
+    return nil
+  end
+
+  local rows = {}
+  local cursor = index + 2
+  while cursor <= #lines do
+    local line = lines[cursor]
+    if not line:find('|', 1, true) then
+      break
+    end
+    local cells = split_row(line)
+    -- A short row is padded and a long one truncated so every body row lines
+    -- up with the header: a ragged row would silently shift the columns.
+    while #cells < #header do
+      table.insert(cells, '')
+    end
+    for column = #cells, #header + 1, -1 do
+      table.remove(cells, column)
+    end
+    table.insert(rows, cells)
+    cursor = cursor + 1
+  end
+
+  return header, aligns, rows, cursor
+end
+
+--- HTML `style` attribute for a column alignment, or '' for the default.
+--- @param align string|false|nil
+--- @return string
+local function align_attr(align)
+  if type(align) ~= 'string' then
+    return ''
+  end
+  return string.format(' style="text-align: %s"', align)
+end
+
+--- Render a parsed table. The wrapper scrolls horizontally on its own, so a
+--- wide table never stretches the message card (the same rule the code blocks
+--- follow).
+--- @param header string[]
+--- @param aligns string[]|false[]
+--- @param rows table[]
+--- @return string
+local function build_table_html(header, aligns, rows)
+  local out = { '<div class="table-wrap"><table class="md-table">' }
+  table.insert(out, '<thead><tr>')
+  for index, cell in ipairs(header) do
+    table.insert(
+      out,
+      string.format(
+        '<th%s>%s</th>',
+        align_attr(aligns[index]),
+        render_inline(cell)
+      )
+    )
+  end
+  table.insert(out, '</tr></thead>')
+  if #rows > 0 then
+    table.insert(out, '<tbody>')
+    for _, row in ipairs(rows) do
+      table.insert(out, '<tr>')
+      for index, cell in ipairs(row) do
+        table.insert(
+          out,
+          string.format(
+            '<td%s>%s</td>',
+            align_attr(aligns[index]),
+            render_inline(cell)
+          )
+        )
+      end
+      table.insert(out, '</tr>')
+    end
+    table.insert(out, '</tbody>')
+  end
+  table.insert(out, '</table></div>')
+  return table.concat(out)
+end
+
+--- Render a chunk of markdown prose: tables where they exist, inline markers
+--- everywhere else.
+---
+--- The message body keeps `white-space: pre-wrap`, so the plain runs are
+--- emitted verbatim (newlines intact) and the table markup replaces the lines
+--- it consumed.
+--- @param text string
+--- @return string
+local function render_markdown_text(text)
+  if text == '' then
+    return ''
+  end
+  local lines = vim.split(text, '\n', { plain = true })
+  local out = {}
+  local index = 1
+  local text_start = 1
+
+  while index <= #lines do
+    local header, aligns, rows, next_index = parse_table_at(lines, index)
+    if header then
+      if index > text_start then
+        table.insert(
+          out,
+          render_inline(table.concat(lines, '\n', text_start, index - 1))
+        )
+      end
+      table.insert(out, build_table_html(header, aligns, rows))
+      index = next_index
+      text_start = next_index
+    else
+      index = index + 1
+    end
+  end
+
+  if text_start <= #lines then
+    table.insert(out, render_inline(table.concat(lines, '\n', text_start, #lines)))
+  end
+
+  return table.concat(out)
+end
+
+--- Convert message markdown to HTML: fenced code blocks, tables, inline
+--- markers. Everything else stays escaped plain text (the container keeps the
+--- newlines, so the original line breaks survive).
+--- @param text string|nil
+--- @return string
+local function parse_markdown(text)
   if not text then
     return ''
   end
 
+  local lines = vim.split(text, '\n', { plain = true })
   local result = {}
-  local pos = 1
-  local len = #text
+  local prose = {}
 
-  while pos <= len do
-    -- Find opening code fence: ```language
-    local start_fence = text:find('```', pos)
-
-    if not start_fence then
-      -- No more code blocks, escape and add remaining text
-      local remaining = text:sub(pos)
-      local escaped = escape_html(remaining)
-      -- Parse inline markdown (bold, italic, inline code)
-      escaped = escaped:gsub('%*%*([^*]+)%*%*', '<strong>%1</strong>')
-      escaped = escaped:gsub('%*([^*]+)%*', '<em>%1</em>')
-      escaped =
-        escaped:gsub('`([^`]+)`', '<code class="inline-code">%1</code>')
-      table.insert(result, escaped)
-      break
+  local function flush_prose()
+    if #prose > 0 then
+      table.insert(result, render_markdown_text(table.concat(prose, '\n')))
+      prose = {}
     end
-
-    -- Check if this is on its own line (start of a code block)
-    local before_fence = text:sub(pos, start_fence - 1)
-    if start_fence > pos then
-      local last_char = before_fence:sub(-1)
-      if last_char ~= '\n' and last_char ~= '' then
-        -- Not a code block start, treat as inline code marker or regular text
-        -- Add text including the ```
-        local escaped = escape_html(text:sub(pos, start_fence + 2))
-        -- Check for inline code
-        escaped =
-          escaped:gsub('`([^`]+)`', '<code class="inline-code">%1</code>')
-        table.insert(result, escaped)
-        pos = start_fence + 3
-        goto continue
-      end
-    end
-
-    -- Add text before code block (with markdown parsing)
-    if start_fence > pos then
-      local before = text:sub(pos, start_fence - 1)
-      local escaped = escape_html(before)
-      -- Parse inline markdown
-      escaped = escaped:gsub('%*%*([^*]+)%*%*', '<strong>%1</strong>')
-      escaped = escaped:gsub('%*([^*]+)%*', '<em>%1</em>')
-      escaped =
-        escaped:gsub('`([^`]+)`', '<code class="inline-code">%1</code>')
-      table.insert(result, escaped)
-    end
-
-    -- Extract language identifier
-    local after_fence = text:sub(start_fence + 3)
-    local lang_end = after_fence:find('\n')
-    local lang = ''
-    local code_start = 1
-
-    if lang_end then
-      lang = after_fence:sub(1, lang_end - 1):match('^%s*(%S*)')
-      if not lang then
-        lang = ''
-      end
-      code_start = lang_end + 1
-    end
-
-    -- Find closing fence: ``` must be on its own line
-    local code_and_rest = after_fence:sub(code_start)
-    local end_fence = nil
-    local search_pos = 1
-
-    while search_pos <= #code_and_rest do
-      local possible_end = code_and_rest:find('```', search_pos)
-      if not possible_end then
-        break
-      end
-
-      -- Check if ``` is on its own line
-      local before_match = code_and_rest:sub(1, possible_end - 1)
-      local last_newline = before_match:match('\n([^\n]*)$') or before_match
-
-      -- Check character after ```
-      local after_match = code_and_rest:sub(possible_end + 3)
-      local next_char = after_match:sub(1, 1)
-
-      -- Valid end fence: preceded by newline (or at start), followed by newline or end of string
-      if
-        (
-          possible_end == 1
-          or code_and_rest:sub(possible_end - 1, possible_end - 1) == '\n'
-        )
-        and (next_char == '\n' or next_char == '' or next_char == nil)
-      then
-        end_fence = possible_end
-        break
-      end
-
-      search_pos = possible_end + 1
-    end
-
-    if end_fence then
-      -- Extract and escape code content
-      local code = code_and_rest:sub(1, end_fence - 1)
-      -- Trim trailing newlines
-      code = code:match('^(.-)%s*$') or code
-      lang = lang ~= '' and lang or 'plaintext'
-
-      -- Escape code content for HTML
-      local escaped_code = escape_html(code)
-
-      -- Build code block HTML
-      table.insert(
-        result,
-        string.format(
-          '<pre><code class="language-%s">%s</code></pre>',
-          lang,
-          escaped_code
-        )
-      )
-
-      -- Move position after closing fence
-      pos = start_fence + 3 + code_start - 1 + end_fence + 2
-    else
-      -- No closing fence found, treat as regular text
-      local remaining = text:sub(pos)
-      local escaped = escape_html(remaining)
-      table.insert(result, escaped)
-      break
-    end
-
-    ::continue::
   end
+
+  local index = 1
+  while index <= #lines do
+    local line = lines[index]
+    if line:match('^%s*```') then
+      -- A fence only opens a code block when a matching fence closes it:
+      -- an unterminated one is prose, exactly like the model wrote it.
+      local closing = nil
+      for cursor = index + 1, #lines do
+        if lines[cursor]:match('^%s*```%s*$') then
+          closing = cursor
+          break
+        end
+      end
+      if closing then
+        flush_prose()
+        local lang = line:match('^%s*```%s*(%S*)')
+        if not lang or lang == '' then
+          lang = 'plaintext'
+        end
+        local code = {}
+        for cursor = index + 1, closing - 1 do
+          table.insert(code, lines[cursor])
+        end
+        local code_text = table.concat(code, '\n')
+        code_text = code_text:match('^(.-)%s*$') or code_text
+        table.insert(
+          result,
+          string.format(
+            '<pre><code class="language-%s">%s</code></pre>',
+            lang,
+            escape_html(code_text)
+          )
+        )
+        index = closing + 1
+      else
+        for cursor = index, #lines do
+          table.insert(prose, lines[cursor])
+        end
+        index = #lines + 1
+      end
+    else
+      table.insert(prose, line)
+      index = index + 1
+    end
+  end
+  flush_prose()
 
   return table.concat(result, '')
 end
@@ -313,7 +489,7 @@ local function generate_message(msg)
   if msg.content and msg.role ~= 'tool' then
     html = html
       .. '<div class="message-content">'
-      .. parse_markdown_code_blocks(msg.content)
+      .. parse_markdown(msg.content)
       .. '</div>'
   end
 
@@ -380,8 +556,125 @@ local function generate_message(msg)
   return html
 end
 
+----------------------------------------------------------------------
+-- Paging
+----------------------------------------------------------------------
+
+--- Messages rendered on one page, or nil when paging is disabled.
+---
+--- `limit` comes from the request (`?limit=`), otherwise `preview.page_size`.
+--- `0` (in either place) means "render the whole session", the behaviour
+--- before paging existed and the same convention `result.page_size` uses.
+--- @param limit number|nil
+--- @return integer|nil size
+local function page_size(limit)
+  local size = tonumber(limit)
+  if size == nil then
+    local opts = config.config.preview or {}
+    size = tonumber(opts.page_size)
+    if size == nil then
+      size = DEFAULT_PAGE_SIZE
+    end
+  end
+  if size <= 0 then
+    return nil
+  end
+  return math.floor(size)
+end
+
+--- Inclusive range of message indices a page covers.
+---
+--- `before` is the 1-based index of the oldest message already on screen: the
+--- page ends right before it, so the caller can walk backwards one page at a
+--- time. Without `before` the newest page is returned.
+--- @param total integer
+--- @param limit integer|nil
+--- @param before integer|nil
+--- @return integer first 1-based index of the first rendered message
+--- @return integer last 1-based index of the last rendered message
+local function page_range(total, limit, before)
+  local last = total
+  if before then
+    last = math.min(total, before - 1)
+  end
+  if last < 1 then
+    return 1, 0
+  end
+  local first = 1
+  if limit and last > limit then
+    first = last - limit + 1
+  end
+  return first, last
+end
+
+--- Concatenated message cards for the inclusive range [first, last].
+--- @param messages table
+--- @param first integer
+--- @param last integer
+--- @return string
+local function render_messages(messages, first, last)
+  local parts = {}
+  for index = first, last do
+    table.insert(parts, generate_message(messages[index]))
+  end
+  return table.concat(parts, '\n')
+end
+
+--- The "load earlier messages" control.
+---
+--- It carries the two numbers the client needs to ask for the previous page
+--- (`data-before`) and to keep asking for pages of the same size
+--- (`data-page-size`), so the request the browser sends mirrors the one that
+--- produced this page.
+--- @param first integer 1-based index of the oldest rendered message
+--- @param limit integer|nil
+--- @return string
+local function earlier_button(first, limit)
+  local hidden = first - 1
+  return string.format(
+    '<div class="earlier-bar">'
+      .. '<button type="button" id="chat-load-earlier" data-before="%d" data-page-size="%d">'
+      .. '↑ %d earlier message%s hidden · load them'
+      .. '</button></div>',
+    first,
+    limit or 0,
+    hidden,
+    hidden == 1 and '' or 's'
+  )
+end
+
+--- Render one page of messages as an HTML fragment, for the browser to
+--- prepend when the reader asks for older history.
+---
+--- The response carries no page chrome (no `<html>`, no session header): the
+--- client inserts the cards straight into the message list. `meta.first` is
+--- the index the next request has to pass as `before`.
+--- @param session_data table
+--- @param opts? { before?: integer, limit?: integer }
+--- @return string html
+--- @return table meta { first, last, total }
+function M.generate_fragment(session_data, opts)
+  opts = opts or {}
+  local messages = (session_data and session_data.messages) or {}
+  local total = #messages
+  local limit = page_size(opts.limit)
+  local first, last = page_range(total, limit, tonumber(opts.before))
+
+  return render_messages(messages, first, last), {
+    first = first,
+    last = last,
+    total = total,
+  }
+end
+
 -- Generate full HTML page
-function M.generate_html(session_data)
+function M.generate_html(session_data, opts)
+  opts = opts or {}
+  local messages = (session_data and session_data.messages) or {}
+  local total = #messages
+  local limit = page_size(opts.limit)
+  local first, last = page_range(total, limit, nil)
+
   local css = [[
     * {
       margin: 0;
@@ -430,8 +723,10 @@ function M.generate_html(session_data)
     .meta-value,
     .meta-value-scrollable,
     .messages,
+    .earlier-bar,
     .message,
     .message-content,
+    .table-wrap,
     .reasoning-content,
     .tool-calls,
     .tool-call,
@@ -514,6 +809,37 @@ function M.generate_html(session_data)
       overflow: hidden;
     }
 
+    /* Paging control: sits above the message list since older pages are
+       prepended, so the reader always finds it at the top. */
+    .earlier-bar {
+      padding: 12px 20px;
+      border-bottom: 1px solid #0f3460;
+    }
+
+    .earlier-bar button {
+      width: 100%;
+      background: #0f3460;
+      color: #e0e0e0;
+      border: 1px solid #1f6feb;
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-family: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
+    }
+
+    .earlier-bar button:hover:enabled {
+      background: #1f6feb;
+      color: #ffffff;
+    }
+
+    .earlier-bar button:disabled {
+      opacity: 0.6;
+      cursor: default;
+    }
+
     .message {
       padding: 15px 20px;
       border-bottom: 1px solid #0f3460;
@@ -583,6 +909,59 @@ function M.generate_html(session_data)
          instead of stretching it */
       white-space: pre;
       overflow-wrap: normal;
+    }
+
+    /* Markdown tables. The wrapper scrolls so a wide table cannot stretch
+       the card, and the table turns `white-space` back to normal: the
+       message body keeps newlines, which would otherwise add a blank line
+       between every table row. */
+    .table-wrap {
+      margin: 12px 0;
+      max-width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      border: 1px solid #0f3460;
+      border-radius: 6px;
+    }
+
+    .message-content table.md-table {
+      border-collapse: collapse;
+      white-space: normal;
+      width: 100%;
+      font-size: 14px;
+    }
+
+    .message-content table.md-table th,
+    .message-content table.md-table td {
+      padding: 8px 12px;
+      border-bottom: 1px solid #0f3460;
+      border-right: 1px solid #0f3460;
+      text-align: left;
+      vertical-align: top;
+      white-space: normal;
+      /* cells hold prose: a long id breaks inside the cell instead of
+         widening the table past the card */
+      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
+    }
+
+    .message-content table.md-table th:last-child,
+    .message-content table.md-table td:last-child {
+      border-right: none;
+    }
+
+    .message-content table.md-table thead th {
+      background: #0f3460;
+      color: #4ecdc4;
+      font-weight: 600;
+    }
+
+    .message-content table.md-table tbody tr:nth-child(even) {
+      background: #1a1a2e;
+    }
+
+    .message-content table.md-table tbody tr:last-child td {
+      border-bottom: none;
     }
 
     /* Inline code style */
@@ -790,6 +1169,7 @@ function M.generate_html(session_data)
     .tool-result-content::-webkit-scrollbar,
     .tool-arguments::-webkit-scrollbar,
     .reasoning-content::-webkit-scrollbar,
+    .table-wrap::-webkit-scrollbar,
     .message-content pre::-webkit-scrollbar {
       width: 8px;
       height: 8px;
@@ -799,6 +1179,7 @@ function M.generate_html(session_data)
     .tool-result-content::-webkit-scrollbar-track,
     .tool-arguments::-webkit-scrollbar-track,
     .reasoning-content::-webkit-scrollbar-track,
+    .table-wrap::-webkit-scrollbar-track,
     .message-content pre::-webkit-scrollbar-track {
       background: #0f3460;
       border-radius: 4px;
@@ -808,6 +1189,7 @@ function M.generate_html(session_data)
     .tool-result-content::-webkit-scrollbar-thumb,
     .tool-arguments::-webkit-scrollbar-thumb,
     .reasoning-content::-webkit-scrollbar-thumb,
+    .table-wrap::-webkit-scrollbar-thumb,
     .message-content pre::-webkit-scrollbar-thumb {
       background: #e94560;
       border-radius: 4px;
@@ -817,6 +1199,7 @@ function M.generate_html(session_data)
     .tool-result-content::-webkit-scrollbar-thumb:hover,
     .tool-arguments::-webkit-scrollbar-thumb:hover,
     .reasoning-content::-webkit-scrollbar-thumb:hover,
+    .table-wrap::-webkit-scrollbar-thumb:hover,
     .message-content pre::-webkit-scrollbar-thumb:hover {
       background: #ff6b8a;
     }
@@ -852,6 +1235,10 @@ function M.generate_html(session_data)
         border-radius: 6px;
       }
 
+      .earlier-bar {
+        padding: 10px 12px;
+      }
+
       .message {
         padding: 12px;
       }
@@ -874,6 +1261,17 @@ function M.generate_html(session_data)
     }
   ]]
 
+  local body_parts = {}
+  if first > 1 then
+    table.insert(body_parts, earlier_button(first, limit))
+  end
+  table.insert(
+    body_parts,
+    '<div class="message-list" id="chat-message-list">'
+  )
+  table.insert(body_parts, render_messages(messages, first, last))
+  table.insert(body_parts, '</div>')
+
   local html = string.format(
     [[
 <!DOCTYPE html>
@@ -888,22 +1286,75 @@ function M.generate_html(session_data)
 <body>
   <div class="container">
     %s
-    <div class="messages">
+    <div class="messages" id="chat-messages" data-session="%s">
       %s
     </div>
   </div>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
   <script>hljs.highlightAll();</script>
+  <script>
+    /* Older pages are fetched on demand: the page ships only the newest
+       page, so a long session no longer renders thousands of cards. */
+    (function () {
+      var button = document.getElementById('chat-load-earlier');
+      if (!button) return;
+      var list = document.getElementById('chat-message-list');
+      var container = document.getElementById('chat-messages');
+      if (!list || !container) return;
+      var sessionId = container.getAttribute('data-session') || '';
+      button.addEventListener('click', function () {
+        if (button.disabled) return;
+        var before = parseInt(button.getAttribute('data-before'), 10) || 0;
+        var limit = parseInt(button.getAttribute('data-page-size'), 10) || 0;
+        var label = button.textContent;
+        button.disabled = true;
+        button.textContent = '\u2191 Loading earlier messages\u2026';
+        var url = '/session?id=' + encodeURIComponent(sessionId)
+          + '&before=' + before;
+        if (limit > 0) url += '&limit=' + limit;
+        fetch(url)
+          .then(function (res) {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            var next = res.headers.get('X-Preview-Before');
+            return res.text().then(function (html) {
+              return { html: html, next: next };
+            });
+          })
+          .then(function (result) {
+            var holder = document.createElement('div');
+            holder.innerHTML = result.html;
+            var fragment = document.createDocumentFragment();
+            while (holder.firstChild) {
+              fragment.appendChild(holder.firstChild);
+            }
+            list.insertBefore(fragment, list.firstChild);
+            var nextBefore = parseInt(result.next, 10);
+            if (!nextBefore || nextBefore <= 1) {
+              button.parentNode.removeChild(button);
+              return;
+            }
+            var hidden = nextBefore - 1;
+            button.setAttribute('data-before', String(nextBefore));
+            button.textContent = '\u2191 ' + hidden + ' earlier message'
+              + (hidden === 1 ? '' : 's') + ' hidden \u00b7 load them';
+            button.disabled = false;
+          })
+          .catch(function (err) {
+            button.disabled = false;
+            button.textContent = label;
+            alert('Failed to load earlier messages: ' + err.message);
+          });
+      });
+    })();
+  </script>
 </body>
 </html>
   ]],
     escape_html(session_data.id or 'unknown'),
     css,
     generate_header(session_data),
-    table.concat(
-      vim.tbl_map(generate_message, session_data.messages or {}),
-      '\n'
-    )
+    escape_html(session_data.id or 'unknown'),
+    table.concat(body_parts, '\n')
   )
 
   return html

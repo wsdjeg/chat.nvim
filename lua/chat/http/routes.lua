@@ -203,15 +203,39 @@ end
 -- Endpoint handlers
 --------------------------------------------------
 
+--- Read one query parameter out of a request path, URL-decoded.
+---
+--- Returns the first match so a duplicated parameter cannot be used to make
+--- the handler read one value and the client another.
+--- @param path string request target, e.g. `/session?id=x&before=3`
+--- @param name string parameter name (no regex magic)
+--- @return string|nil value
+local function query_param(path, name)
+  local value = path:match('[?&]' .. name .. '=([^&]*)')
+  if value == nil then
+    return nil
+  end
+  -- `url_decode` is built on `gsub`, which returns a second value (the
+  -- substitution count). Returning the bare call would hand that count to a
+  -- caller like `tonumber(x, base)`; the parentheses keep the function
+  -- single-valued.
+  return (url_decode(value))
+end
+
 --- GET /session?id=session_id: HTML preview (no auth required)
+---
+--- Only the newest page of the session is rendered (see
+--- `chat.preview.generate_html`). `before=<index>` renders the page that
+--- precedes an already rendered one as an HTML *fragment*, which is what the
+--- page's "load earlier messages" button fetches; `X-Preview-Before` carries
+--- the index the next request has to pass. `limit=<n>` overrides
+--- `preview.page_size` for one request (`0` renders the whole session).
 local function handle_session_preview(client, path)
-  local session_id = path:match('id=([^&]+)')
-  if not session_id then
+  local session_id = query_param(path, 'id')
+  if not session_id or session_id == '' then
     response.send_response(client, 400)
     return
   end
-
-  session_id = url_decode(session_id)
 
   local all_sessions = sessions.get()
   local session_data = all_sessions[session_id]
@@ -221,7 +245,29 @@ local function handle_session_preview(client, path)
     return
   end
 
-  local html = require('chat.preview').generate_html(session_data)
+  local opts = {}
+  local before = tonumber(query_param(path, 'before'))
+  if before then
+    opts.before = before
+  end
+  local limit = tonumber(query_param(path, 'limit'))
+  if limit then
+    opts.limit = limit
+  end
+
+  local preview = require('chat.preview')
+
+  -- `before` asks for one older page: answer with the bare cards, so the
+  -- browser can prepend them without re-parsing a whole document.
+  if opts.before then
+    local html, meta = preview.generate_fragment(session_data, opts)
+    response.send_raw(client, 200, 'text/html; charset=utf-8', html, {
+      { 'X-Preview-Before', tostring(meta.first) },
+    })
+    return
+  end
+
+  local html = preview.generate_html(session_data, opts)
   response.send_raw(client, 200, 'text/html; charset=utf-8', html)
 end
 

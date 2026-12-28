@@ -288,25 +288,33 @@ chat.nvim provides flexible configuration options through the
 ------------------------------------------------------------------------------
  4.1 Basic Options                                            *chat-basic-options*
 
-| Option            | Type               | Default                         |
-| ----------------- | ------------------ | ------------------------------- |
-| `width`           | number             | `0.8`                           |
-| `height`          | number             | `0.8`                           |
-| `auto_scroll`     | boolean            | `true`                          |
-| `border`          | string             | `'rounded'`                     |
-| `provider`        | string             | `'deepseek'`                    |
-| `model`           | string             | `'deepseek-v4-flash'`           |
-| `strftime`        | string             | `'%m-%d %H:%M:%S'`              |
-| `render_markdown` | boolean            | `true`                          |
-| `system_prompt`   | string or function | `''`                            |
-| `storage_dir`     | string             | `stdpath('data')/chat.nvim/`    |
-| `highlights`      | table              | `{title = 'ChatNvimTitle', ...}`|
-| `winhighlight`    | string             | `'NormalFloat:Normal,...'`      |
+| Option             | Type               | Default                         |
+| ------------------ | ------------------ | ------------------------------- |
+| `width`            | number             | `0.8`                           |
+| `height`           | number             | `0.8`                           |
+| `auto_scroll`      | boolean            | `true`                          |
+| `result.page_size` | number             | `50`                            |
+| `preview.page_size`| number             | `20`                            |
+| `border`           | string             | `'rounded'`                     |
+| `provider`         | string             | `'deepseek'`                    |
+| `model`            | string             | `'deepseek-v4-flash'`           |
+| `strftime`         | string             | `'%m-%d %H:%M:%S'`              |
+| `render_markdown`  | boolean            | `true`                          |
+| `system_prompt`    | string or function | `''`                            |
+| `storage_dir`      | string             | `stdpath('data')/chat.nvim/`    |
+| `highlights`       | table              | `{title = 'ChatNvimTitle', ...}`|
+| `winhighlight`     | string             | `'NormalFloat:Normal,...'`      |
 
 Width/height are percentages of screen (0.0-1.0).
 
 `render_markdown` enables the RenderMarkdown plugin for the result buffer
 (requires render-markdown.nvim). Set to `false` for plain markdown highlighting.
+
+`result.page_size` is the number of messages the result window renders per
+page (`0` renders the whole session). `preview.page_size` is the number of
+messages the HTML preview page starts with; older messages are fetched on
+demand when the reader asks for them (`0` renders the whole session in one
+document).
 
 `storage_dir` is the base storage directory for all persistent data (sessions,
 plans, scheduler, memory, user profiles). Sub-module directories are
@@ -929,6 +937,15 @@ Configure instant messaging platform integrations:
       auto_scroll = true,
       border = 'rounded',
 
+      -- Paging: messages per page in the result window and in the HTML
+      -- preview (0 renders the whole session instead)
+      result = {
+        page_size = 50,
+      },
+      preview = {
+        page_size = 20,
+      },
+
       -- AI provider settings
       provider = 'deepseek',
       model = 'deepseek-v4-flash',
@@ -1261,6 +1278,13 @@ auto-load.
     :Chat preview
 <
     Opens an HTML preview of the current session in your default browser.
+    The page starts with the newest `preview.page_size` messages (default
+    20) and offers a control at the top that loads older messages on
+    demand, so a long session opens instantly instead of rendering the
+    whole history at once. Markdown tables are rendered as real tables
+    inside a horizontally scrollable wrapper. See |chat-basic-options| for
+    `preview.page_size` and |chat-api-endpoints| for the `before` / `limit`
+    query parameters of `GET /session`.
 
 ------------------------------------------------------------------------------
  5.6 Key Bindings                                          *chat-key-bindings*
@@ -3088,6 +3112,15 @@ DELETE `/session/:id`:
 
 GET `/session`:
 - Returns HTML preview (no authentication required)
+- Only the newest `preview.page_size` messages are rendered (default 20); the
+  page carries a control at the top that loads older messages on demand
+- Query `before=<index>` returns the page that ends just before that 1-based
+  message index as a bare HTML fragment, with an `X-Preview-Before` header
+  naming the index the next request has to pass (`1` = start reached)
+- Query `limit=<n>` overrides `preview.page_size` for one request; `limit=0`
+  renders the whole session in one document
+- Markdown tables are rendered as `<table>` elements inside a horizontally
+  scrollable wrapper, so a wide table never stretches the page
 - **Success**: HTTP 200 OK, returns HTML content
 - **Missing ID**: HTTP 400 Bad Request
 - **Session Not Found**: HTTP 404 Not Found

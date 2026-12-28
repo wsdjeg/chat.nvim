@@ -2159,11 +2159,23 @@ curl -N -H "X-API-Key: your-secret-key" \
 
 Get an HTML preview of a session (**no authentication required**, accessible directly from a browser).
 
+Only the newest page of the conversation is rendered — `preview.page_size`
+messages, default `20` — and the page carries a control for the rest, so a long
+session opens instantly instead of formatting thousands of messages at once.
+
 **Query Parameters:**
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | Yes | Session ID |
+| `before` | integer | No | 1-based message index; returns the page that ends just before it as a bare HTML fragment (the older-page request the page's "load earlier messages" control makes) |
+| `limit` | integer | No | Messages in this page, overriding `preview.page_size`. `0` renders the whole session |
+
+**Response Headers (when `before` is given):**
+
+| Header | Description |
+|---|---|
+| `X-Preview-Before` | The `before` value the next request has to pass. `1` (or less) means the beginning of the session has been reached |
 
 **Response Status Codes:**
 
@@ -2178,6 +2190,12 @@ Get an HTML preview of a session (**no authentication required**, accessible dir
 ```bash
 # Command line
 curl "http://127.0.0.1:7777/session?id=2024-01-15-10-30-00"
+
+# Whole session in one document
+curl "http://127.0.0.1:7777/session?id=2024-01-15-10-30-00&limit=0"
+
+# The page of 20 messages before index 41 (HTML fragment)
+curl -D - "http://127.0.0.1:7777/session?id=2024-01-15-10-30-00&before=41&limit=20"
 
 # Browser
 # http://127.0.0.1:7777/session?id=2024-01-15-10-30-00

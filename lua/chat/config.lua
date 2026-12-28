@@ -44,6 +44,7 @@ local M = {}
 ---@field retry? table
 ---@field continuation? table
 ---@field result? { page_size?: number } Result window paging (0 disables paging)
+---@field preview? { page_size?: number } HTML preview paging (0 renders everything)
 ---@field token_cooldown? number Seconds an api key is skipped after a rate-limit / server error (default: 30)
 ---@field quota_cooldown? number Seconds an api key is skipped after a quota-exhaustion error, e.g. coding-plan limits (default: 3600)
 ---@field cache? table Prefix cache probe configuration
@@ -312,6 +313,15 @@ local default = {
     -- Messages rendered per page (default: 50). Set 0 to disable paging and
     -- render the entire session, which is the behaviour before paging existed.
     page_size = 50,
+  },
+  -- HTML preview paging (`:Chat preview`, `GET /session`). The browser page
+  -- starts with the newest page of the conversation; older messages are
+  -- fetched on demand when the reader presses the hint at the top.
+  preview = {
+    -- Messages in the first page (default: 20). Each "load earlier" request
+    -- fetches another page of the same size. Set 0 to render the whole
+    -- session in one document.
+    page_size = 20,
   },
   -- Multi-api_key rotation: seconds an api key is skipped after a rate
   -- limit (429) or server error (5xx) before it is tried again

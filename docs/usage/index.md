@@ -224,9 +224,25 @@ desktop browser:
   wrap inside the card instead of running past its right edge
 - code blocks keep their formatting and scroll horizontally *inside* the card
   rather than stretching it
+- markdown tables are rendered as real `<table>` elements with their column
+  alignment, and scroll horizontally inside the card the same way code blocks
+  do
 - below `640px` the padding shrinks and the session metadata grid collapses to
   a single column, so the full screen width is used instead of leaving a wide
   empty margin on the right
+
+**Paging:** the page starts with the newest `preview.page_size` messages
+(default `20`). When older history remains a control appears at the top of the
+message list:
+
+```
+↑ 812 earlier messages hidden · load them
+```
+
+Pressing it fetches the previous page and prepends it, so a long session opens
+instantly instead of rendering thousands of cards at once. Set
+`preview.page_size = 0` to render the whole session in one document. See
+[HTML Preview Paging](../configuration.md#html-preview-paging) for the details.
 
 {: .info }
 

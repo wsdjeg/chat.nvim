@@ -28,6 +28,7 @@ chat.nvim provides flexible configuration options through the `require('chat').s
 | `height`          | number             | `0.8`                                                           | Chat window height (percentage of screen height, 0.0-1.0)                  |
 | `auto_scroll`     | boolean            | `true`                                                          | Controls automatic scrolling behavior of the result window                 |
 | `result.page_size`| number             | `50`                                                            | Messages rendered per page in the result window; `0` renders the whole session and disables paging. Older messages load one page at a time via `<Enter>` on the hint line (see [Result Window Paging](#result-window-paging)) |
+| `preview.page_size`| number            | `20`                                                            | Messages in the first page of the HTML preview; older messages are fetched on demand when the reader asks for them. `0` renders the whole session in one document (see [HTML Preview Paging](#html-preview-paging)) |
 | `border`          | string             | `'rounded'`                                                     | Window border style, supports all Neovim border options                    |
 | `provider`        | string             | `'deepseek'`                                                    | Default AI provider                                                        |
 | `model`           | string             | `'deepseek-v4-flash'`                                          | Default AI model                                                           |
@@ -208,6 +209,58 @@ require('chat').setup({
 - **Switching or reopening resets paging.** `:Chat next` / `:Chat prev` and a
   closed-then-reopened window start at the newest page again; "load more" belongs
   to the conversation it was used in, not to the window.
+
+---
+
+## HTML Preview Paging
+
+`GET /session` used to format the whole history into one HTML document, so a
+session with thousands of messages produced a page the browser could barely
+open. The preview now starts with **one page** — the newest
+`preview.page_size` messages — and offers a control at the top for the rest:
+
+```
+↑ 812 earlier messages hidden · load them
+```
+
+Pressing it asks the server for the page that precedes the one already on
+screen (`GET /session?id=<id>&before=<index>`) and prepends the answer, so the
+reader walks backwards through the conversation one page at a time without
+reloading the document. Once the first message is on screen the control
+disappears.
+
+```lua
+require('chat').setup({
+  preview = {
+    -- Messages in the first page (default: 20)
+    page_size = 20,
+    -- page_size = 0 renders the whole session in one document
+  },
+})
+```
+
+| Option              | Type   | Default | Description                                                          |
+| ------------------- | ------ | ------- | -------------------------------------------------------------------- |
+| `preview.page_size` | number | `20`    | Messages in the first page. `0` disables paging (whole session drawn) |
+
+**Notes:**
+
+- **A page is never split.** The `limit` is applied after the cursor, so the
+  newest page and every older page contain whole messages with their headers,
+  tool calls and usage footers.
+- **The response says where to continue.** An older-page request answers with a
+  bare HTML fragment (no `<html>`, no session header) and an `X-Preview-Before`
+  header carrying the index the next request has to pass as `before`; a value of
+  `1` (or less) means the beginning of the session has been reached.
+- **A webpage is not required to page.** `?limit=0` (or `preview.page_size = 0`)
+  returns the whole session, and `?limit=<n>` overrides the page size for a
+  single request — useful for a client that wants to read a specific amount.
+- **Tables and code blocks scroll inside the card.** Markdown tables are turned
+  into `<table class="md-table">` inside a `.table-wrap` box with its own
+  horizontal scroll, the same rule code blocks follow, so a wide table can never
+  stretch the message card past the viewport.
+- **Nothing to load means no control.** When the session fits in one page the
+  button is not emitted at all.
 
 ---
 
@@ -1094,6 +1147,15 @@ require('chat').setup({
   height = 0.8,
   auto_scroll = true,
   border = 'rounded',
+
+  -- Paging: messages per page in the result window and in the HTML preview
+  -- (0 renders the whole session instead)
+  result = {
+    page_size = 50,
+  },
+  preview = {
+    page_size = 20,
+  },
 
   -- AI provider settings
   provider = 'deepseek',
