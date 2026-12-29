@@ -250,7 +250,20 @@ function M.on_exit(id, code, signal)
     log.debug(string.format('job exit code %d signal %d', code, signal))
 
     local reason = sessions.get_progress_finish_reason(id)
-    if reason == 'stop' then
+    -- A reply that streamed nothing but thinking content (no text part, no
+    -- tool call) has nothing worth committing: the identical request has to
+    -- go out again, the same way a connection failure is retried. A
+    -- truncated ('length') reply keeps its own continuation handling, which
+    -- is why it is excluded. Decided before the dispatch below, because
+    -- on_progress_done would otherwise flush the buffer into a content-less
+    -- assistant message.
+    local reasoning_only = code == 0
+      and signal == 0
+      and not rotating
+      and not api_retrying
+      and reason ~= 'length'
+      and sessions.is_reasoning_only(id)
+    if reason == 'stop' and not reasoning_only then
       sessions.on_progress_done(id)
       sessions.on_complete(session, id)
     elseif reason == 'length' and code == 0 and signal == 0 then
@@ -270,7 +283,13 @@ function M.on_exit(id, code, signal)
         require('chat.windows').on_message(session, message)
         sessions.write_cache(session)
       end
-    elseif code == 0 and signal == 0 and not rotating and not api_retrying then
+    elseif
+      code == 0
+      and signal == 0
+      and not rotating
+      and not api_retrying
+      and not reasoning_only
+    then
       -- Any other terminal reason: content_filter (safety), recitation, or a
       -- stream that ended without a finishReason at all. The model already
       -- streamed a reply, so commit it to the history instead of dropping
@@ -336,6 +355,7 @@ function M.on_exit(id, code, signal)
     if
       not rotating
       and not api_retrying
+      and not reasoning_only
       and code == 0
       and signal == 0
       and reason == 'stop'
@@ -359,6 +379,20 @@ function M.on_exit(id, code, signal)
     -- Or the rate-limit retry claimed for this job
     if api_retrying then
       retry.consume_api_retry(id, session)
+    end
+    -- Or the reasoning-only reply seen above: nothing reached the history,
+    -- so the identical request goes out again on the shared retry budget
+    if reasoning_only then
+      local hint = retry.handle_reasoning_only(session)
+      if hint then
+        local message = {
+          error = retry.REASONING_ONLY_TEXT .. '\n' .. hint,
+          created = os.time(),
+        }
+        sessions.append_message(session, message)
+        require('chat.windows').on_message(session, message)
+        sessions.write_cache(session)
+      end
     end
   end)
 end

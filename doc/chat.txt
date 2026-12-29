@@ -142,7 +142,8 @@ all within one unified environment, using a clean, floating window interface.
 - **Streaming Responses**: Real-time AI responses with cancellation support
   (`Ctrl-C`) and retry mechanism (`r`)
 - **Auto-Retry**: Automatic retry of LLM requests on connection errors,
-  timeouts and free API rate limits with configurable retry count and delay
+  timeouts, free API rate limits and reasoning-only replies with
+  configurable retry count and delay
 - **Visible Failures**: A request that cannot start (e.g. the provider has no
   `api_key`) appends its reason to the session as an error message and sends
   a `done` frame to SSE subscribers, so the chat window, `GET /messages` and
@@ -777,7 +778,8 @@ Notes:
  4.12 Auto-Retry Configuration                    *chat-auto-retry-configuration*
 
 chat.nvim automatically retries LLM requests that fail due to connection
-errors, timeouts, or a free API rate limit (429 "requests too frequent").
+errors, timeouts, a free API rate limit (429 "requests too frequent") or a
+reply that carried reasoning content only.
 >
     retry = {
       max_retries = 3,       -- Maximum retry attempts per request
@@ -793,6 +795,15 @@ How it works:
 - Retry count is per-session and reset on each new user message
 - User can cancel a pending retry with `Ctrl-C`
 - Other HTTP errors (400, 401, 500, etc.) are **not** retried
+
+Reasoning-only replies are retried too: some reasoning models stream their
+whole thinking block and then stop without producing any content and
+without calling a tool. Nothing usable reached the history, so the identical
+request is sent again on the same retry budget (`Empty response: reasoning
+content only (no content, no tool call).` followed by the usual hint). A
+truncated reply (finish_reason "length") keeps its own auto-continuation
+path, and a tool-call round continues normally - neither counts as
+reasoning-only.
 
 Rate-limit retries wait longer: the delay starts at `retry_delay` and
 doubles per attempt, capped at 60 seconds. Two cases never take this path -
@@ -998,7 +1009,8 @@ Configure instant messaging platform integrations:
         },
       },
 
-      -- Auto-retry on connection errors, timeouts and rate limits
+      -- Auto-retry on connection errors, timeouts, free rate limits and
+      -- reasoning-only replies
       retry = {
         max_retries = 3,
         retry_delay = 2000,

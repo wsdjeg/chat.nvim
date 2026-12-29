@@ -257,6 +257,43 @@ function TestProgressExtra:testCancelProgressRetryOtherSessionNoSpinner()
   lu.assertEquals(0, self.spinner_stops)
 end
 
+function TestProgressExtra:testIsReasoningOnlyTrueForThinkingWithoutContent()
+  progress.set_session_jobid(self.sid, 40)
+  progress.on_progress_reasoning_content(40, 'thinking hard')
+  lu.assertTrue(progress.is_reasoning_only(40))
+end
+
+function TestProgressExtra:testIsReasoningOnlyFalseWhenContentStreamed()
+  progress.set_session_jobid(self.sid, 41)
+  progress.on_progress_reasoning_content(41, 'thinking hard')
+  progress.on_progress(41, 'the answer')
+  lu.assertFalse(progress.is_reasoning_only(41))
+end
+
+function TestProgressExtra:testIsReasoningOnlyFalseWithoutReasoning()
+  progress.set_session_jobid(self.sid, 42)
+  lu.assertFalse(progress.is_reasoning_only(42))
+end
+
+function TestProgressExtra:testIsReasoningOnlyFalseForUnknownJob()
+  lu.assertFalse(progress.is_reasoning_only(999))
+end
+
+function TestProgressExtra:testIsReasoningOnlyFalseWhenToolCallStreamed()
+  -- A tool-call round has no text either, but the turn is actionable and
+  -- must never be re-sent as a retry.
+  progress.set_session_jobid(self.sid, 43)
+  progress.on_progress_reasoning_content(43, 'thinking hard')
+  require('chat.sessions.tools').on_progress_tool_call(43, {
+    index = 0,
+    id = 'call_1',
+    type = 'function',
+    ['function'] = { name = 'read_file', arguments = '{}' },
+  })
+  lu.assertFalse(progress.is_reasoning_only(43))
+  require('chat.sessions.tools').clear_job_tool_calls(43)
+end
+
 function TestProgressExtra:testCancelProgressStopsLiveJob()
   job.intercept()
   local jid = job.start({ 'sleep', '10' }, {})
@@ -382,6 +419,54 @@ function TestRetryExtra:testDeferredRetryFailureStopsSpinner()
   lu.assertEquals(1, #self.protocol_calls)
   lu.assertEquals(1, self.spinner_stops)
   lu.assertEquals(0, retry.get_retry_count(self.sid))
+end
+
+-- reasoning-only replies share the connection-failure budget ---------------
+
+function TestRetryExtra:testHandleReasoningOnlySchedulesRetry()
+  local hint = retry.handle_reasoning_only(self.sid)
+  lu.assertStrContains(hint, 'Auto-retry 1/3')
+  lu.assertTrue(retry.is_retrying(self.sid))
+  lu.assertEquals(1, retry.get_retry_count(self.sid))
+  lu.assertEquals(1, self.spinner_starts)
+  -- the deferred re-send is the same request, built from the history
+  self.deferred[1].fn()
+  lu.assertEquals(1, #self.protocol_calls)
+  lu.assertEquals(self.sid, self.protocol_calls[1].session)
+end
+
+function TestRetryExtra:testHandleReasoningOnlySharesBudgetWithExitErrors()
+  -- Both paths draw on retry_counts, so an alternation cannot exceed
+  -- max_retries and the exhausted message arrives on the fourth attempt.
+  retry.handle_exit_error(self.sid, 7)
+  retry.handle_reasoning_only(self.sid)
+  retry.handle_exit_error(self.sid, 7)
+  lu.assertEquals(3, retry.get_retry_count(self.sid))
+  local exhausted = retry.handle_reasoning_only(self.sid)
+  lu.assertStrContains(exhausted, 'All 3 auto-retries exhausted')
+  lu.assertFalse(retry.is_retrying(self.sid))
+  lu.assertEquals(0, retry.get_retry_count(self.sid))
+end
+
+function TestRetryExtra:testHandleReasoningOnlyNilSessionIsIgnored()
+  lu.assertNil(retry.handle_reasoning_only(nil))
+end
+
+function TestRetryExtra:testReasoningOnlyBudgetResetsOnSuccessfulResponse()
+  retry.handle_reasoning_only(self.sid)
+  lu.assertEquals(1, retry.get_retry_count(self.sid))
+  -- on_progress_done resets the counter after a normal reply
+  retry.reset_retry_count(self.sid)
+  local hint = retry.handle_reasoning_only(self.sid)
+  lu.assertStrContains(hint, 'Auto-retry 1/3')
+end
+
+function TestRetryExtra:testHandleReasoningOnlyHonoursConfiguredBudget()
+  config.config.retry = { max_retries = 2, retry_delay = 5 }
+  lu.assertStrContains(retry.handle_reasoning_only(self.sid), 'Auto-retry 1/2')
+  lu.assertStrContains(retry.handle_reasoning_only(self.sid), 'Auto-retry 2/2')
+  local exhausted = retry.handle_reasoning_only(self.sid)
+  lu.assertStrContains(exhausted, 'All 2 auto-retries exhausted')
 end
 
 -- =========================================================================

@@ -62,6 +62,10 @@ local function sessions_stub()
     get_progress_reasoning_content = function()
       return S.reasoning_text
     end,
+    -- reasoning-only detection: off unless a test opts in
+    is_reasoning_only = function()
+      return S.reasoning_only == true
+    end,
     on_progress_tool_call_done = function()
       S.tool_done = true
     end,
@@ -102,8 +106,15 @@ end
 
 local function retry_stub()
   return {
+    -- error text for a reasoning-only reply (see chat.sessions.retry)
+    REASONING_ONLY_TEXT = 'Empty response: reasoning content only '
+      .. '(no content, no tool call).',
     handle_exit_error = function()
       return S.retry_hint
+    end,
+    handle_reasoning_only = function()
+      S.reasoning_retry_calls = (S.reasoning_retry_calls or 0) + 1
+      return S.reasoning_retry_hint
     end,
     reset_retry_count = function() end,
     -- API rate-limit retry: default off, tests opt in via S
@@ -182,6 +193,10 @@ local function reset_state()
     api_retry_hint = nil,
     api_retrying = false,
     api_retry_consumed = 0,
+    -- reasoning-only reply detection: off unless a test opts in
+    reasoning_only = false,
+    reasoning_retry_hint = nil,
+    reasoning_retry_calls = 0,
   }
 end
 

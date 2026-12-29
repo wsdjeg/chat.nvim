@@ -1,7 +1,7 @@
--- Auto-retry for LLM requests on connection errors, timeouts and API
--- rate limits.
+-- Auto-retry for LLM requests on connection errors, timeouts, API
+-- rate limits and reasoning-only replies.
 --
--- Two entry points share one per-session budget (`retry_counts`):
+-- Three entry points share one per-session budget (`retry_counts`):
 --   * a retryable curl exit code is handled straight from the job's exit
 --     handler via handle_exit_error()
 --   * an API-level rate-limit error (429, "requests too frequent", ...) is
@@ -9,11 +9,20 @@
 --     consumed at the very end of the exit handler (consume_api_retry): the
 --     claim has to outlive the dying job, otherwise the deferred request
 --     races the progress / spinner cleanup of the failed one
+--   * a reply that carried nothing but reasoning content (no content, no tool
+--     call) is handled at the end of the exit handler via
+--     handle_reasoning_only(): nothing was committed to the history, so the
+--     identical request is re-sent
 local M = {}
 
 local curl = require('chat.curl')
 local log = require('chat.log')
 local tokens = require('chat.tokens')
+
+--- Error text for a reply that streamed nothing but reasoning content.
+--- The auto-retry hint is appended by whoever reports the turn.
+M.REASONING_ONLY_TEXT =
+  'Empty response: reasoning content only (no content, no tool call).'
 
 -- Per-session retry state
 -- retry_counts[session_id] = number of retries attempted so far
@@ -308,6 +317,27 @@ function M.handle_exit_error(session_id, code)
   if not M.is_retryable_error(code) then
     return nil
   end
+  return M.schedule_retry(session_id)
+end
+
+--- Handle a reply that carried nothing but reasoning content.
+---
+--- The model streamed its thinking and then stopped without producing any
+--- content and without calling a tool. Nothing was committed to the history
+--- either, so re-sending the identical request is safe - the same answer the
+--- connection-failure path gives, on the same per-session budget
+--- (`max_retries`) and with the same reset after a normal reply.
+--- @param session_id string|nil The session identifier
+--- @return string|nil Hint message to append to the session, nil when the
+---   session is unknown
+function M.handle_reasoning_only(session_id)
+  if session_id == nil then
+    return nil
+  end
+  log.info(
+    'Auto-retry: reply carried reasoning content only (no content, '
+      .. 'no tool call)'
+  )
   return M.schedule_retry(session_id)
 end
 

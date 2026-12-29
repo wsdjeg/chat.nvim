@@ -66,6 +66,7 @@ M.on_progress_exit = progress.on_progress_exit
 M.on_progress_reasoning_content = progress.on_progress_reasoning_content
 M.get_progress_message = progress.get_progress_message
 M.get_progress_reasoning_content = progress.get_progress_reasoning_content
+M.is_reasoning_only = progress.is_reasoning_only
 M.get_progress_session = progress.get_progress_session
 M.get_session_jobid = progress.get_session_jobid
 M.set_progress_usage = progress.set_progress_usage

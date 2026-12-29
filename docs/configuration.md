@@ -916,7 +916,7 @@ See [Usage > Skills](./usage/#skills-slash-commands) for the list of built-in sk
 
 ## Auto-Retry Configuration
 
-chat.nvim automatically retries LLM requests that fail due to connection errors, timeouts, or a free API rate limit. This helps maintain stable conversations even with intermittent network issues and with providers that throttle bursts of requests.
+chat.nvim automatically retries LLM requests that fail due to connection errors, timeouts, or a free API rate limit — and replies that came back with reasoning content only. This helps maintain stable conversations even with intermittent network issues and with providers that throttle bursts of requests.
 
 ```lua
 retry = {
@@ -927,13 +927,19 @@ retry = {
 
 ### How It Works
 
-- When an LLM request fails with a retryable error, an error message is appended to the session with a retry hint — `Auto-retry 1/3 (2 remaining).` for a connection failure, `Auto-retry 1/3 in 2s.` for a rate limit
+- When an LLM request fails with a retryable error, an error message is appended to the session with a retry hint — `Auto-retry 1/3 (2 remaining).` for a connection failure, `Auto-retry 1/3 in 2s.` for a rate limit, and `Empty response: reasoning content only (no content, no tool call).` followed by `Auto-retry 1/3 (2 remaining).` for a reasoning-only reply
 - The system then automatically schedules a retry after the configured delay
 - Retry count is per-session and reset on each new user message
 - During the retry delay period, `is_in_progress()` returns `true`, preventing new messages from being sent
 - The user can cancel a pending retry with `Ctrl-C`
 - On successful response, the retry count is immediately reset
 - When all auto-retries are exhausted, the error message includes `Press r to retry manually.`
+
+### Reasoning-only replies are retried too
+
+Some reasoning models stream their whole thinking block and then stop without ever producing an answer: no content, no tool call. Nothing usable reached the history, so the identical request is sent again — the same way a connection failure is retried, on the same `max_retries` budget and with the same reset after a normal reply. The reasoning-only output is not committed to the session, because a content-less assistant message would leave the turn with nothing to read.
+
+A truncated reply (`finish_reason == "length"`) keeps its own [auto-continuation](#auto-continuation-configuration) path, and a tool-call round continues normally — neither is treated as a reasoning-only reply.
 
 ### Rate-limit retries wait longer
 
@@ -1243,7 +1249,8 @@ require('chat').setup({
     -- storage_dir omitted: auto-derived from storage_dir .. 'memory/'
   },
 
-  -- Auto-retry on connection errors, timeouts and rate limits
+  -- Auto-retry on connection errors, timeouts, free rate limits and
+  -- reasoning-only replies
   retry = {
     max_retries = 3,
     retry_delay = 2000,
@@ -1341,7 +1348,7 @@ require('chat').setup({
 > 6. **Automatic Scrolling**: The `auto_scroll` option controls whether the result window automatically scrolls to show new content. When enabled (default), it only scrolls if the cursor was already at the bottom, preventing interruptions when reviewing history.
 > 7. **system_prompt Function Support**: The `system_prompt` option can be either a string or a function that returns a string. When a function is provided, it is called each time a new session is created, allowing for dynamic prompts based on time, project context, or external files. The function should handle errors gracefully and return a string value.
 > 8. **RenderMarkdown**: The `render_markdown` option enables/disables the [RenderMarkdown](https://github.com/MeanderingProgrammer/render-markdown.nvim) plugin for the result buffer. Defaults to `true`. Set to `false` if you prefer plain markdown syntax highlighting without rich rendering.
-> 9. **Auto-Retry**: The `retry` option configures automatic retry of LLM requests on connection errors, timeouts and free API rate limits (429). When a retryable error occurs, an error message with retry status is appended to the session (e.g., `Auto-retry 1/3 (2 remaining).`, or `Auto-retry 1/3 in 2s.` for a rate limit). When all retries are exhausted, the message includes `Press r to retry manually.` Retries are per-session and reset on each new user message. Rate-limit retries double their wait per attempt (capped at 60s) and are skipped when output already streamed or the error is quota exhaustion / 5xx. Other HTTP errors (400, 401, 500, etc.) are not retried.
+> 9. **Auto-Retry**: The `retry` option configures automatic retry of LLM requests on connection errors, timeouts, free API rate limits (429) and reasoning-only replies (a turn that streamed thinking but no content and no tool call — nothing reached the history, so the identical request is sent again). When a retryable error occurs, an error message with retry status is appended to the session (e.g., `Auto-retry 1/3 (2 remaining).`, `Auto-retry 1/3 in 2s.` for a rate limit, or `Empty response: reasoning content only (no content, no tool call).` plus the hint). When all retries are exhausted, the message includes `Press r to retry manually.` Retries are per-session and reset on each new user message. Rate-limit retries double their wait per attempt (capped at 60s) and are skipped when output already streamed or the error is quota exhaustion / 5xx. Other HTTP errors (400, 401, 500, etc.) are not retried.
 > 10. **Storage Paths**: All persistent data is stored under `storage_dir` (defaults to `stdpath('data')/chat.nvim/`). Sub-module directories (`memory.storage_dir`, `user.storage_dir`, plans, scheduler) are automatically derived from `storage_dir` unless explicitly overridden. See [Storage Paths](#storage-paths) for the full derivation table.
 > 11. **User Profiles**: The `user` option configures the user profile system (人物画像). When enabled, the AI can use `@user_profile` to read and update user profiles for personalized assistance. Profiles are stored as markdown files under `user.storage_dir` (auto-derived from `storage_dir` if not set).
 > 12. **Skills**: The `skills` option allows registering custom slash commands. Type `/name [args]` in the prompt window to invoke a skill without sending to the LLM. Built-in skills include `/clear`, `/new`, `/delete`, `/trash`, `/restore`, `/model`, `/provider`, `/cwd`, `/pin`, `/title`, `/retry`, `/restart`, and `/help`. See [Usage > Skills](./usage/#skills-slash-commands) for details.

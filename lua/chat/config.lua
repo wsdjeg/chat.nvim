@@ -231,12 +231,14 @@ local default = {
       max_bytes_limit = 204800,
     },
   },
-  -- Auto-retry configuration for LLM requests on connection errors, timeouts
-  -- and free API rate limits (429 "requests too frequent"). A rate-limit
-  -- retry doubles `retry_delay` per attempt, capped at 60s, because the
-  -- server asked us to slow down; the wait is skipped when the error already
-  -- streamed output (re-sending would duplicate it) or looks like quota
-  -- exhaustion (which does not clear on its own).
+  -- Auto-retry configuration for LLM requests on connection errors, timeouts,
+  -- free API rate limits (429 "requests too frequent") and reasoning-only
+  -- replies (a turn that streamed thinking but no content and no tool call -
+  -- nothing reached the history, so the identical request is re-sent). A
+  -- rate-limit retry doubles `retry_delay` per attempt, capped at 60s,
+  -- because the server asked us to slow down; the wait is skipped when the
+  -- error already streamed output (re-sending would duplicate it) or looks
+  -- like quota exhaustion (which does not clear on its own).
   retry = {
     -- Maximum number of retry attempts per request (default: 3)
     max_retries = 3,

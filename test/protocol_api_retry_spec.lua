@@ -33,10 +33,14 @@ local function sessions_stub()
     on_progress = function() end,
     on_progress_reasoning_content = function() end,
     on_progress_tool_call = function() end,
-    on_progress_tool_call_done = function() end,
-    set_progress_finish_reason = function() end,
+    on_progress_tool_call_done = function()
+      S.tool_done = true
+    end,
+    set_progress_finish_reason = function(_, r)
+      S.finish_reason = r
+    end,
     get_progress_finish_reason = function()
-      return nil
+      return S.finish_reason
     end,
     set_progress_usage = function() end,
     get_progress_session = function()
@@ -45,16 +49,26 @@ local function sessions_stub()
     append_message = function(_, msg)
       table.insert(S.appended, msg)
     end,
-    write_cache = function() end,
+    write_cache = function()
+      S.cache_writes = (S.cache_writes or 0) + 1
+    end,
     on_progress_exit = function() end,
     on_progress_partial = function() end,
-    on_progress_done = function() end,
-    on_complete = function() end,
+    on_progress_done = function()
+      S.done = true
+    end,
+    on_complete = function()
+      S.complete = true
+    end,
     get_progress_message = function()
-      return nil
+      return S.progress_text
     end,
     get_progress_reasoning_content = function()
-      return nil
+      return S.reasoning_text
+    end,
+    -- reasoning-only detection: off unless a test opts in
+    is_reasoning_only = function()
+      return S.reasoning_only == true
     end,
     has_pending_async_tools = function()
       return false
@@ -141,6 +155,14 @@ local function reset_state()
     deferred = {},
     protocol_calls = {},
     spinner_starts = 0,
+    cache_writes = 0,
+    finish_reason = nil,
+    progress_text = nil,
+    reasoning_text = nil,
+    done = false,
+    complete = false,
+    -- reasoning-only reply detection: off unless a test opts in
+    reasoning_only = false,
   }
 end
 
@@ -326,6 +348,134 @@ function TestProtocolApiRetry:test_budget_exhaustion_shows_exhausted_hint()
   self.proto.on_exit(610, 0, 0)
   flush()
   lu.assertEquals(before, #S.deferred)
+end
+
+--------------------------------------------------------------------------------
+-- Reasoning-only replies: the model streamed thinking and stopped without
+-- any content and without a tool call. Nothing reached the history, so the
+-- identical request is re-tried on the same budget as a connection failure.
+--------------------------------------------------------------------------------
+
+--- A reply that streamed only a reasoning delta and then finished with stop.
+local REASONING_ONLY_STREAM = {
+  'data: {"choices":[{"delta":{"reasoning_content":"thinking hard"}}]}',
+  '',
+  'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+  '',
+}
+
+function TestProtocolApiRetry:test_reasoning_only_reply_is_retried()
+  S.reasoning_only = true
+  self.proto.on_stdout(701, REASONING_ONLY_STREAM)
+  flush()
+  self.proto.on_exit(701, 0, 0)
+  flush()
+  -- the reasoning-only turn is NOT committed to the history: nothing usable
+  -- streamed, so nothing may become an assistant message
+  lu.assertFalse(S.done, 'no assistant message is flushed')
+  lu.assertFalse(S.complete)
+  lu.assertEquals(1, #S.deferred, 'a retry is armed')
+  lu.assertEquals(2000, S.deferred[1].delay)
+  lu.assertEquals(1, real_retry.get_retry_count(S.session))
+  -- the user is told why the turn restarted
+  lu.assertEquals(1, #S.appended)
+  lu.assertStrContains(S.appended[1].error, 'reasoning content only')
+  lu.assertStrContains(S.appended[1].error, 'Auto-retry 1/3')
+end
+
+function TestProtocolApiRetry:test_reasoning_only_retry_resends_the_request()
+  S.reasoning_only = true
+  self.proto.on_stdout(702, REASONING_ONLY_STREAM)
+  flush()
+  self.proto.on_exit(702, 0, 0)
+  flush()
+  S.deferred[1].fn()
+  lu.assertEquals(1, #S.protocol_calls)
+  lu.assertEquals(S.session, S.protocol_calls[1].session)
+  lu.assertEquals(
+    { { role = 'user', content = 'hi' } },
+    S.protocol_calls[1].messages
+  )
+end
+
+function TestProtocolApiRetry:test_reasoning_only_budget_is_bounded()
+  -- Same budget as a connection failure: three retries, then the exhausted
+  -- message, and nothing more is armed.
+  S.reasoning_only = true
+  for i = 1, 3 do
+    local jid = 710 + i
+    self.proto.on_stdout(jid, REASONING_ONLY_STREAM)
+    flush()
+    self.proto.on_exit(jid, 0, 0)
+    flush()
+    S.appended = {}
+  end
+  lu.assertEquals(3, real_retry.get_retry_count(S.session))
+  local jid = 720
+  self.proto.on_stdout(jid, REASONING_ONLY_STREAM)
+  flush()
+  local before = #S.deferred
+  self.proto.on_exit(jid, 0, 0)
+  flush()
+  lu.assertEquals(1, #S.appended)
+  lu.assertStrContains(S.appended[1].error, 'All 3 auto-retries exhausted')
+  lu.assertStrContains(S.appended[1].error, 'Press r to retry manually')
+  lu.assertEquals(before, #S.deferred, 'nothing more is armed')
+end
+
+function TestProtocolApiRetry:test_reasoning_only_shares_the_connection_budget()
+  -- A connection failure and a reasoning-only reply draw on one counter.
+  S.retry_hint = nil
+  real_retry.handle_exit_error(S.session, 7)
+  S.reasoning_only = true
+  self.proto.on_stdout(730, REASONING_ONLY_STREAM)
+  flush()
+  self.proto.on_exit(730, 0, 0)
+  flush()
+  lu.assertEquals(2, real_retry.get_retry_count(S.session))
+end
+
+function TestProtocolApiRetry:test_reasoning_only_is_not_retried_on_cancel()
+  -- Ctrl-C means the user took over the turn: never spawn a request behind
+  -- their back.
+  S.reasoning_only = true
+  self.proto.on_stdout(740, REASONING_ONLY_STREAM)
+  flush()
+  self.proto.on_exit(740, 0, 2)
+  flush()
+  lu.assertEquals(0, #S.deferred)
+  lu.assertEquals(0, real_retry.get_retry_count(S.session))
+end
+
+function TestProtocolApiRetry:test_reasoning_only_is_not_retried_on_failed_exit()
+  -- A curl failure keeps its own retry path (handle_exit_error).
+  S.reasoning_only = true
+  real_retry.cancel_retry(S.session)
+  self.proto.on_stdout(741, REASONING_ONLY_STREAM)
+  flush()
+  self.proto.on_exit(741, 28, 0)
+  flush()
+  -- the connection-failure path armed exactly one retry, with its own hint
+  lu.assertEquals(1, #S.deferred)
+  lu.assertStrContains(S.appended[1].error, 'Operation timeout')
+  lu.assertEquals(1, real_retry.get_retry_count(S.session))
+end
+
+function TestProtocolApiRetry:test_reasoning_only_truncated_reply_still_continues()
+  -- finish_reason == "length" keeps the auto-continuation path: truncation
+  -- is not an empty reply.
+  S.reasoning_only = true
+  self.proto.on_stdout(750, {
+    'data: {"choices":[{"delta":{"reasoning_content":"thinking hard"}}]}',
+    '',
+    'data: {"choices":[{"delta":{},"finish_reason":"length"}]}',
+    '',
+  })
+  flush()
+  self.proto.on_exit(750, 0, 0)
+  flush()
+  lu.assertEquals(0, #S.deferred, 'no retry: continuation owns this turn')
+  lu.assertEquals(0, real_retry.get_retry_count(S.session))
 end
 
 return TestProtocolApiRetry

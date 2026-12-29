@@ -375,6 +375,7 @@ function M.on_progress_exit(jobid, code, signal)
     pcall(sess_tools.clear_job_tool_calls, jobid)
   end
 end
+
 --- Gets the current streaming message content for a session
 --- @param session_id string The session identifier
 --- @return string|nil The current message content being streamed, nil if none
@@ -387,6 +388,44 @@ end
 --- @return string|nil The current reasoning content being streamed, nil if none
 function M.get_progress_reasoning_content(session_id)
   return progress_reasoning_contents[session_id]
+end
+
+--- Detect a reply that carried nothing but reasoning content.
+---
+--- Some reasoning models stream their whole thinking block and then stop
+--- without ever producing the answer: no content, no tool call. Committing
+--- that would leave a content-less assistant message in the history and give
+--- the user a turn with nothing to read, so the protocol exit handlers ask
+--- this first and re-send the identical request instead.
+---
+--- Checked against the live progress buffers (not the history): the buffers
+--- are still intact when the exit handler decides, and `on_progress_exit`
+--- clears them afterwards.
+--- @param jobid integer The job identifier
+--- @return boolean True when the job streamed reasoning and nothing else
+function M.is_reasoning_only(jobid)
+  local session_id = jobid_session[jobid]
+  if not session_id then
+    return false
+  end
+  local content = progress_messages[session_id]
+  if type(content) == 'string' and content ~= '' then
+    return false
+  end
+  local reasoning = progress_reasoning_contents[session_id]
+  if type(reasoning) ~= 'string' or reasoning == '' then
+    return false
+  end
+  -- A tool call makes the turn actionable even without any text: the tool
+  -- round continues on its own.
+  local ok, sess_tools = pcall(require, 'chat.sessions.tools')
+  if ok and sess_tools then
+    local ok2, calls = pcall(sess_tools.get_job_tool_calls, jobid)
+    if ok2 and type(calls) == 'table' and #calls > 0 then
+      return false
+    end
+  end
+  return true
 end
 
 --- Checks if a session has an active streaming request, pending async tools, or pending auto-retry
@@ -501,7 +540,7 @@ function M.cancel_progress(session_id)
   -- Cancel MCP tool calls and async tool jobs
   if pending then
     async.cancelled_sessions[session_id] = true
-    local ok, mcp = pcall(require, 'chat.mcp')
+    local ok, mcp = pcall(require('chat.mcp'))
     for _, id in ipairs(pending) do
       if id < 0 then
         -- Synthetic handle owned by a built-in tool that is waiting for a
