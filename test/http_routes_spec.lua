@@ -1979,6 +1979,141 @@ function TestHTTPRoutes:test_get_logs_after_with_tail()
   lu.assertEquals(data.next, 4)
 end
 
+--- Fill the runtime log with N synthetic Info lines, message carries the
+--- 1-based raw line number so paging assertions can name the line they expect.
+local function stub_numbered_log(n)
+  local lines = {}
+  for i = 1, n do
+    lines[i] = string.format('[ 10:00:00:001 ] [ Info  ] [    chat.nvim ] line %d', i)
+  end
+  return stub_logger_base(lines)
+end
+
+function TestHTTPRoutes:test_get_logs_tail_reports_total_and_prev()
+  stub_numbered_log(250)
+  local _, status, body = req('GET', '/logs?tail=100')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  -- The whole server buffer is counted, the answer is only the last page.
+  lu.assertEquals(data.total, 250)
+  lu.assertEquals(data.count, 100)
+  lu.assertStrContains(data.logs[1], 'line 151')
+  lu.assertStrContains(data.logs[100], 'line 250')
+  -- Anchor for the next older page: raw line 151.
+  lu.assertEquals(data.prev, 151)
+end
+
+function TestHTTPRoutes:test_get_logs_backward_paging_walks_to_the_top()
+  stub_numbered_log(250)
+
+  -- Page 1: the newest 100 lines.
+  local _, _, body1 = req('GET', '/logs?tail=100')
+  local page1 = vim.json.decode(body1)
+  lu.assertEquals(page1.prev, 151)
+
+  -- Page 2: the 100 lines before that anchor.
+  local _, status2, body2 = req('GET', '/logs?before=' .. page1.prev .. '&tail=100')
+  lu.assertEquals(status2, 200)
+  local page2 = vim.json.decode(body2)
+  lu.assertEquals(page2.count, 100)
+  lu.assertStrContains(page2.logs[1], 'line 51')
+  lu.assertStrContains(page2.logs[100], 'line 150')
+  lu.assertEquals(page2.prev, 51)
+  -- total keeps answering for the whole buffer, not for the window.
+  lu.assertEquals(page2.total, 250)
+
+  -- Page 3: only 50 lines are left, and prev = 0 announces the top.
+  local _, status3, body3 = req('GET', '/logs?before=' .. page2.prev .. '&tail=100')
+  lu.assertEquals(status3, 200)
+  local page3 = vim.json.decode(body3)
+  lu.assertEquals(page3.count, 50)
+  lu.assertStrContains(page3.logs[1], 'line 1')
+  lu.assertStrContains(page3.logs[50], 'line 50')
+  lu.assertEquals(page3.prev, 0)
+end
+
+function TestHTTPRoutes:test_get_logs_prev_zero_when_page_reaches_line_one()
+  stub_numbered_log(4)
+  local _, status, body = req('GET', '/logs?tail=100')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.count, 4)
+  lu.assertEquals(data.total, 4)
+  lu.assertEquals(data.prev, 0)
+end
+
+function TestHTTPRoutes:test_get_logs_before_without_tail_returns_all_older_lines()
+  stub_numbered_log(4)
+  local _, status, body = req('GET', '/logs?before=3')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.count, 2)
+  lu.assertStrContains(data.logs[1], 'line 1')
+  lu.assertStrContains(data.logs[2], 'line 2')
+  lu.assertEquals(data.prev, 0)
+end
+
+function TestHTTPRoutes:test_get_logs_after_and_before_bound_a_window()
+  stub_numbered_log(6)
+  local _, status, body = req('GET', '/logs?after=2&before=5')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.count, 2)
+  lu.assertStrContains(data.logs[1], 'line 3')
+  lu.assertStrContains(data.logs[2], 'line 4')
+  lu.assertEquals(data.prev, 3)
+  lu.assertEquals(data.total, 6)
+end
+
+function TestHTTPRoutes:test_get_logs_before_past_end_starts_over_with_reset()
+  stub_numbered_log(3)
+  -- Anchor above the buffer top: the log was cleared or truncated under it.
+  local _, status, body = req('GET', '/logs?before=99&tail=2')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertTrue(data.reset)
+  lu.assertEquals(data.count, 2)
+  lu.assertStrContains(data.logs[1], 'line 2')
+  lu.assertStrContains(data.logs[2], 'line 3')
+  lu.assertEquals(data.prev, 2)
+end
+
+function TestHTTPRoutes:test_get_logs_before_with_level_filter()
+  stub_logger_base({
+    '[ 10:00:00:001 ] [ Info  ] [    chat.nvim ] info 1',
+    '[ 10:00:01:002 ] [ Error ] [    chat.nvim ] error 1',
+    '[ 10:00:02:003 ] [ Info  ] [    chat.nvim ] info 2',
+    '[ 10:00:03:004 ] [ Error ] [    chat.nvim ] error 2',
+  })
+  -- Window is lines 1..3; the severity filter keeps the Error on line 2, and
+  -- the cursor stays a raw line number so paging never skips a kept line.
+  local _, status, body = req('GET', '/logs?before=4&level=error')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.count, 1)
+  lu.assertStrContains(data.logs[1], 'error 1')
+  lu.assertEquals(data.total, 4)
+  lu.assertEquals(data.prev, 2)
+
+  -- Nothing kept above line 2: empty answer, but the top is announced.
+  local _, status2, body2 = req('GET', '/logs?before=' .. data.prev .. '&level=error')
+  lu.assertEquals(status2, 200)
+  local data2 = vim.json.decode(body2)
+  lu.assertEquals(data2.count, 0)
+  lu.assertEquals(data2.logs, {})
+  lu.assertEquals(data2.prev, 0)
+end
+
+function TestHTTPRoutes:test_get_logs_empty_buffer_prev_zero()
+  stub_logger_base({})
+  local _, status, body = req('GET', '/logs?tail=100')
+  lu.assertEquals(status, 200)
+  local data = vim.json.decode(body)
+  lu.assertEquals(data.count, 0)
+  lu.assertEquals(data.total, 0)
+  lu.assertEquals(data.prev, 0)
+end
+
 function TestHTTPRoutes:test_get_logs_polling_loop_is_incremental()
   local lines = stub_logger_base({
     '[ 10:00:00:001 ] [ Info  ] [    chat.nvim ] line 1',

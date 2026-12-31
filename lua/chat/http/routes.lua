@@ -387,23 +387,36 @@ local function read_log_lines()
 end
 
 --- GET /logs: return runtime log lines
---- Query: ?after=N (line-number cursor: only lines after N),
+--- Query: ?after=N (forward cursor: keep raw lines after N),
+---        ?before=N (backward cursor: keep raw lines before N),
 ---        ?level=error|warn|info|debug (severity filter),
 ---        ?name=substr (filter by logger name substring),
----        ?tail=N (return only the last N lines)
+---        ?tail=N (keep only the last N lines of the window: the page size)
 ---
---- `after` is a cursor in raw buffer line numbers: the `next` value of a
---- previous answer. Filters narrow what is returned but never move the cursor,
---- so a client polling `after=<next>` keeps advancing even when `level` or
---- `name` drops the lines in between. An `after` past the end of the buffer
---- means the log was cleared or truncated: the answer starts over and carries
---- `reset = true`.
+--- Cursors are raw buffer line numbers, never timestamps or content hashes: log
+--- lines carry only `[ HH:MM:SS:mmm ]` with no date, and repeated messages make
+--- content matching ambiguous. Filters narrow what is returned but never move a
+--- cursor, so a client polling `after=<next>` keeps advancing even when `level`
+--- or `name` drops the lines in between.
+---
+--- Backward paging (scrolling up): the first request carries `tail=<page>` only
+--- and reads `total` (every line the server holds) plus `prev` (where the next
+--- older page starts). Every further request sends `before=<prev>` and prepends
+--- the answer. `prev = 0` means line 1 is in the answer: nothing older is left.
+---
+--- A cursor past the end of the buffer (`after > total`, `before > total + 1`)
+--- means the log was cleared or truncated under it: the answer restarts at the
+--- buffer end and carries `reset = true`.
 local function handle_get_logs(client, path)
   local query = path:match('^/logs%?(.*)$')
 
-  local lines = read_log_lines()
-  local total = #lines
+  local raw = read_log_lines()
+  local total = #raw
   local reset = false
+
+  -- The window is a raw line-number range [lo, hi]; the filters narrow it below
+  -- while carrying the raw index, so every cursor stays a raw line number.
+  local lo, hi = 1, total
 
   -- ?after=N : keep only the lines past the cursor
   local after = query and tonumber(query:match('after=(%d+)'))
@@ -413,11 +426,26 @@ local function handle_get_logs(client, path)
       reset = true
       after = 0
     end
-    if after >= total then
-      lines = {}
-    elseif after > 0 then
-      lines = vim.list_slice(lines, after + 1)
+    lo = after + 1
+  end
+
+  -- ?before=N : keep only the lines before the cursor
+  local before = query and tonumber(query:match('before=(%d+)'))
+  if before then
+    if before > total + 1 then
+      -- The anchor fell off the top of a cleared or truncated buffer: answer
+      -- with the newest page again.
+      reset = true
+      before = total + 1
     end
+    if before - 1 < hi then
+      hi = before - 1
+    end
+  end
+
+  local entries = {}
+  for i = lo, hi do
+    entries[#entries + 1] = { idx = i, line = raw[i] }
   end
 
   -- ?level= : keep lines with severity >= requested (Error > Warn > Info > Debug)
@@ -434,13 +462,13 @@ local function handle_get_logs(client, path)
     if min_sev > 0 then
       local sev_names = { Info = 1, Warn = 2, Error = 3, Debug = 0 }
       local filtered = {}
-      for _, line in ipairs(lines) do
-        local sev = sev_names[line:match('^%[[^%]]*%]%s*%[%s*(%a+)') or '']
+      for _, entry in ipairs(entries) do
+        local sev = sev_names[entry.line:match('^%[[^%]]*%]%s*%[%s*(%a+)') or '']
         if sev and sev >= min_sev then
-          filtered[#filtered + 1] = line
+          filtered[#filtered + 1] = entry
         end
       end
-      lines = filtered
+      entries = filtered
     end
   end
 
@@ -449,21 +477,30 @@ local function handle_get_logs(client, path)
   if name_param then
     name_param = url_decode(name_param)
     local filtered = {}
-    for _, line in ipairs(lines) do
-      if line:find(name_param, 1, true) then
-        filtered[#filtered + 1] = line
+    for _, entry in ipairs(entries) do
+      if entry.line:find(name_param, 1, true) then
+        filtered[#filtered + 1] = entry
       end
     end
-    lines = filtered
+    entries = filtered
   end
 
-  -- ?tail=N : keep only the last N lines
-  local tail = query and query:match('tail=(%d+)')
-  if tail then
-    tail = tonumber(tail)
-    if tail and tail < #lines then
-      lines = vim.list_slice(lines, #lines - tail + 1)
-    end
+  -- ?tail=N : keep only the last N lines (the page size, after the filters)
+  local tail = query and tonumber(query:match('tail=(%d+)'))
+  if tail and tail < #entries then
+    entries = vim.list_slice(entries, #entries - tail + 1)
+  end
+
+  local lines = {}
+  for _, entry in ipairs(entries) do
+    lines[#lines + 1] = entry.line
+  end
+
+  -- Cursor for the next older page: the raw line this page starts at, or 0
+  -- when the answer already reaches line 1 and nothing older can be fetched.
+  local prev = 0
+  if #entries > 0 and entries[1].idx > 1 then
+    prev = entries[1].idx
   end
 
   local answer = {
@@ -471,6 +508,7 @@ local function handle_get_logs(client, path)
     count = #lines,
     total = total,
     next = total,
+    prev = prev,
   }
   if reset then
     answer.reset = true

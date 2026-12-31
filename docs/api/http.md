@@ -87,7 +87,7 @@ nvim --headless -c "luafile server.lua"
 | `/skills` | GET | List all registered skills (slash commands) |
 | `/messages` | GET | Get messages for a session |
 | `/session/{id}/search` | GET | Search a session's messages (returns match count and indices) |
-| `/logs` | GET | Get runtime log lines (supports `after`, `level`, `name`, `tail`) |
+| `/logs` | GET | Get runtime log lines (supports `after`, `before`, `level`, `name`, `tail`) |
 | `/logs` | DELETE | Clear the runtime log |
 | `/usage-stats` | GET | Get per provider/model request & token statistics (supports `since`, `hours`, `days` windows) |
 | `/usage-stats` | DELETE | Clear all usage statistics |
@@ -570,10 +570,11 @@ Get the in-memory runtime log lines kept by [logger.nvim](https://github.com/wsd
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `after` | number | No | Line-number cursor: return only the lines after line N in the raw buffer — pass the `next` value of a previous answer to poll incrementally |
+| `after` | number | No | Forward cursor: return only the lines after line N in the raw buffer — pass the `next` value of a previous answer to poll incrementally |
+| `before` | number | No | Backward cursor: return only the lines before line N in the raw buffer — pass the `prev` value of a previous answer to page towards the top |
 | `level` | string | No | Severity filter: `error`, `warn`, `info` or `debug`. Keeps lines with severity >= requested (e.g., `warn` keeps warnings and errors) |
 | `name` | string | No | Substring filter on the logger name field (e.g., `chat.nvim`), useful when several plugins share the runtime log |
-| `tail` | number | No | Return only the last N lines (applied after other filters) |
+| `tail` | number | No | Page size: keep only the last N lines of the window, applied last (so it counts filtered lines) |
 
 **Response (200 OK):**
 
@@ -585,7 +586,8 @@ Get the in-memory runtime log lines kept by [logger.nvim](https://github.com/wsd
   ],
   "count": 2,
   "total": 120,
-  "next": 120
+  "next": 120,
+  "prev": 119
 }
 ```
 
@@ -595,9 +597,31 @@ Get the in-memory runtime log lines kept by [logger.nvim](https://github.com/wsd
 |---|---|---|
 | `logs` | string[] | Log lines, each formatted as `[ HH:MM:SS:mmm ] [ Level ] [ name ] message` |
 | `count` | number | Number of returned lines (after all filters) |
-| `total` | number | Total lines in the raw buffer right now |
-| `next` | number | Cursor for the next request — always the raw buffer end, unaffected by `level`, `name` or `tail` |
-| `reset` | boolean | Present only when `after` pointed past the end of the buffer (log cleared or truncated): the answer starts over from line 1 |
+| `total` | number | Total lines in the raw buffer right now — always the whole buffer, so it answers "how many log lines does the server hold" even when the answer is a single page |
+| `next` | number | Cursor for the next newer request — always the raw buffer end, unaffected by `level`, `name` or `tail` |
+| `prev` | number | Cursor for the next older page: the raw line number the answer starts at, or `0` when the answer already reaches line 1 (nothing older left) |
+| `reset` | boolean | Present only when a cursor pointed past the end of the buffer (log cleared or truncated): the answer starts over from the buffer end |
+
+**Backward paging (scrolling up):**
+
+The first request carries `tail` only: it answers the newest page together with
+`total` (every line the server holds) and `prev` (where the previous page
+starts). Each further request sends `before=<prev>` and prepends its answer to
+what the client already shows. `prev` counts back to `0`, which means line 1 is
+on screen — the top of the log:
+
+```text
+GET /logs?tail=100              → total=1200, prev=1101   ← newest page + total
+GET /logs?before=1101&tail=100  → total=1200, prev=1001
+GET /logs?before=1001&tail=100  → total=1200, prev=901
+...
+GET /logs?before=101&tail=100   → total=1200, prev=0      ← reaches line 1: at the top
+```
+
+An empty `logs` with `prev = 0` means the filters (`level`, `name`) dropped
+every line of that window and nothing older is left either. Logs keep growing
+while a client pages, so a `before` cursor stays valid regardless: `prev` is a
+raw line number, and already fetched lines never shift.
 
 **Incremental polling:**
 
@@ -632,13 +656,19 @@ curl "http://127.0.0.1:7777/logs?name=chat.nvim&tail=50" -H "X-API-Key: your-sec
 
 # Only the lines appended since the previous answer
 curl "http://127.0.0.1:7777/logs?after=120" -H "X-API-Key: your-secret-key"
+
+# Newest 100 lines plus the total the server holds (first page when scrolling up)
+curl "http://127.0.0.1:7777/logs?tail=100" -H "X-API-Key: your-secret-key"
+
+# The 100 lines before that page (repeat with the prev of each answer)
+curl "http://127.0.0.1:7777/logs?before=1101&tail=100" -H "X-API-Key: your-secret-key"
 ```
 
 ---
 
 ### DELETE `/logs`
 
-Clear the in-memory runtime log (shared across all plugins using logger.nvim). Any cursor a polling client holds becomes invalid: its next `GET /logs?after=<next>` answers with `reset: true` and the full new buffer.
+Clear the in-memory runtime log (shared across all plugins using logger.nvim). Any cursor a client holds becomes invalid: its next `GET /logs?after=<next>` (or `before=<prev>`) answers with `reset: true` and the new buffer.
 
 **Response Status Codes:**
 

@@ -2940,9 +2940,11 @@ Notes on selected endpoints:
   same list `/help` prints
 - `/logs` - query `level`, `name` and `tail` narrow the answer; `DELETE /logs`
   clears the runtime ring buffer. `after=N` is a line-number cursor: pass the
-  `next` value of a previous answer to get only the lines appended since. The
-  answer carries `total` and `next`, plus `reset` when the cursor fell behind
-  a cleared buffer
+  `next` value of a previous answer to get only the lines appended since.
+  `before=N` is the backward mirror: pass the `prev` value to page towards the
+  top, so `tail=100` then `before=<prev>&tail=100` walks the log backwards and
+  `prev=0` means line 1 is on screen. The answer carries `total`, `next` and
+  `prev`, plus `reset` when a cursor fell behind a cleared buffer
 - `/usage-stats` - query `since`, `hours` or `days` picks the window; the answer
   carries `window` and `stats[provider][model]`
 - `/trash` - a deleted session stays restorable until its trash file is purged;
