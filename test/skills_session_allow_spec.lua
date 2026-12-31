@@ -100,7 +100,7 @@ end
 
 function TestSkillsSessionAllow:testAllowedAddsTarget()
   add_session('current')
-  add_session('target')
+  add_session('target', 'Fix the API refactor')
 
   local out = skills._builtin_session_allow.handler('target', {
     session = 'current',
@@ -108,9 +108,17 @@ function TestSkillsSessionAllow:testAllowedAddsTarget()
   })
   lu.assertNil(out)
   lu.assertEquals({ 'target' }, sessions.get_session_allowed_sessions('current'))
-  lu.assertStrContains(self:notifyText(), 'Session allowed: target')
-  -- granting is a state change: a receipt, never a session message
-  lu.assertEquals(0, #storage.sessions['current'].messages)
+  -- The confirmation is a notice record, not a popup receipt: it belongs next
+  -- to the listing it changes and must survive the popup scrolling away.
+  local notices = self:noticesOf('current')
+  lu.assertEquals(1, #notices)
+  lu.assertEquals(
+    'Session allowed: Fix the API refactor (target)',
+    notices[1].notice
+  )
+  lu.assertEquals(0, #self.notified)
+  -- still no role, so the model is never billed for it
+  lu.assertEquals(0, #sessions.get_request_messages('current'))
 end
 
 function TestSkillsSessionAllow:testAlreadyAllowedReportsIt()
@@ -122,7 +130,9 @@ function TestSkillsSessionAllow:testAlreadyAllowedReportsIt()
     session = 'current',
     origin = 'local',
   })
-  lu.assertStrContains(self:notifyText(), 'Session already allowed: target')
+  local notices = self:noticesOf('current')
+  lu.assertEquals(1, #notices)
+  lu.assertEquals('Session already allowed: target', notices[1].notice)
 end
 
 function TestSkillsSessionAllow:testUnknownSessionRefused()
@@ -160,7 +170,8 @@ function TestSkillsSessionAllow:testNoArgsAppendsNoticeListingWhitelist()
   lu.assertNil(out)
   local notices = self:noticesOf('current')
   lu.assertEquals(1, #notices)
-  lu.assertStrContains(notices[1].notice, 'Allowed sessions: target')
+  lu.assertStrContains(notices[1].notice, 'Allowed sessions:')
+  lu.assertStrContains(notices[1].notice, '- target')
   -- a notice record, not a receipt popup
   lu.assertEquals(0, #self.notified)
   -- and the result window is told to render it
@@ -194,7 +205,8 @@ function TestSkillsSessionAllow:testStatusArgumentListsWhitelist()
   lu.assertNil(out)
   local notices = self:noticesOf('current')
   lu.assertEquals(1, #notices)
-  lu.assertStrContains(notices[1].notice, 'Allowed sessions: target')
+  lu.assertStrContains(notices[1].notice, 'Allowed sessions:')
+  lu.assertStrContains(notices[1].notice, '- target')
 end
 
 function TestSkillsSessionAllow:testStatusArgumentIsTrimmed()
@@ -237,13 +249,14 @@ function TestSkillsSessionAllow:testNoticeIsAppendedForRemoteOrigins()
   lu.assertNil(out)
   local notices = self:noticesOf('current')
   lu.assertEquals(1, #notices)
-  lu.assertStrContains(notices[1].notice, 'Allowed sessions: target')
+  lu.assertStrContains(notices[1].notice, 'Allowed sessions:')
+  lu.assertStrContains(notices[1].notice, '- target')
   lu.assertEquals(0, #self.notified)
 end
 
 function TestSkillsSessionAllow:testListingCarriesSessionTitle()
   -- An id is a timestamp nobody can recognise: the title is the only handle
-  -- the user has, so the listing names it next to the id.
+  -- the user has, so it leads the line and the id follows in parentheses.
   add_session('current')
   add_session('target', 'Fix the API refactor')
   sessions.allow_session_access('current', 'target')
@@ -255,7 +268,7 @@ function TestSkillsSessionAllow:testListingCarriesSessionTitle()
   local notices = self:noticesOf('current')
   lu.assertEquals(1, #notices)
   lu.assertEquals(
-    'Allowed sessions: target (Fix the API refactor)',
+    'Allowed sessions:\n- Fix the API refactor (target)',
     notices[1].notice
   )
 end
@@ -272,12 +285,12 @@ function TestSkillsSessionAllow:testListingSkipsTitleForUntitledSession()
     origin = 'local',
   })
   local notices = self:noticesOf('current')
-  lu.assertEquals('Allowed sessions: target', notices[1].notice)
+  lu.assertEquals('Allowed sessions:\n- target', notices[1].notice)
 end
 
 function TestSkillsSessionAllow:testListingFlattensTitleNewlines()
   -- A multi-line title (pasted text or a model-generated one) would split
-  -- the notice line, so it is folded onto one line first.
+  -- the entry across lines, so it is folded onto one line first.
   add_session('current')
   add_session('target', '  line one\nline two  ')
   sessions.allow_session_access('current', 'target')
@@ -287,10 +300,15 @@ function TestSkillsSessionAllow:testListingFlattensTitleNewlines()
     origin = 'local',
   })
   local notices = self:noticesOf('current')
-  lu.assertEquals('Allowed sessions: target (line one line two)', notices[1].notice)
+  lu.assertEquals(
+    'Allowed sessions:\n- line one line two (target)',
+    notices[1].notice
+  )
 end
 
 function TestSkillsSessionAllow:testListingTitlesEveryAllowedSession()
+  -- One entry per line: the listing stops being readable as soon as titles
+  -- are added and everything is comma-joined into a single line.
   add_session('current')
   add_session('a', 'Alpha')
   add_session('b', 'Beta')
@@ -302,7 +320,10 @@ function TestSkillsSessionAllow:testListingTitlesEveryAllowedSession()
     origin = 'local',
   })
   local notices = self:noticesOf('current')
-  lu.assertEquals('Allowed sessions: a (Alpha), b (Beta)', notices[1].notice)
+  lu.assertEquals(
+    'Allowed sessions:\n- Alpha (a)\n- Beta (b)',
+    notices[1].notice
+  )
 end
 
 function TestSkillsSessionAllow:testCompleteListsSessionIds()

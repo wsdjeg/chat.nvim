@@ -23,14 +23,14 @@
 --                    always returns nil, so dispatch_skill appends nothing.
 --
 --   notice-type   -> `require('chat.sessions.notices').append(ctx.session, text)`
---                    A state *query* whose answer is the information the user
---                    asked for (/session-allow with no argument or `status`).
---                    The handler still returns nothing, so dispatch_skill
---                    appends nothing: the answer becomes a `notice` record -
---                    stored in the history, visible in the result window,
---                    `GET /messages` and `@get_history`, and never sent to the
---                    model because it carries no role. A receipt would be
---                    gone once the popup scrolls away.
+--                    A state answer whose text IS the information the user
+--                    came for (/session-allow: the whitelist listing and the
+--                    grant confirmation). The handler still returns nothing,
+--                    so dispatch_skill appends nothing: the answer becomes a
+--                    `notice` record - stored in the history, visible in the
+--                    result window, `GET /messages` and `@get_history`, and
+--                    never sent to the model because it carries no role. A
+--                    receipt would be gone once the popup scrolls away.
 --
 -- `M.notify` routes that receipt by ctx.origin:
 --
@@ -802,6 +802,26 @@ M._builtin_title = {
   end,
 }
 
+--- Label one whitelisted session for the `/session-allow` notice: the title
+--- first, the id in parentheses.
+---
+--- The id is a timestamp nobody can recognise, so the title is the only
+--- human-readable handle a session has and it leads the line. An untitled
+--- session keeps the bare id instead of an empty `()`.
+--- @param sessions table the chat.sessions module
+--- @param id string session id
+--- @return string
+local function allowed_session_label(sessions, id)
+  local title = vim.trim(sessions.get_session_title(id) or '')
+  -- Newlines would break the line-per-entry notice layout; the title is
+  -- free-form user input.
+  title = title:gsub('[\r\n]+', ' ')
+  if title == '' then
+    return id
+  end
+  return title .. ' (' .. id .. ')'
+end
+
 --- /session-allow [id] - Allow a session to access this session
 ---
 --- The whitelist belongs to the session being accessed: it lists the session
@@ -809,18 +829,16 @@ M._builtin_title = {
 --- (`send_message_to_session`). It starts empty, so nothing reaches a fresh
 --- session until it opts in here.
 ---
---- No argument or `status` reports the current whitelist as a *notice*
---- record, not a receipt: the answer IS the information the user came for, so
---- it has to stay readable in the result window and reachable through
---- `GET /messages` / `@get_history`. A receipt popup would be gone as soon as
---- it scrolls away, and an assistant message would be sent to the model and
---- forwarded to bridged IM platforms. The notice record carries no `role`, so
---- `get_request_messages` skips it.
+--- Both forms answer through the *notice* channel, never a receipt: the answer
+--- IS the information the user came for, so it has to stay readable in the
+--- result window and reachable through `GET /messages` / `@get_history`. A
+--- receipt popup would be gone as soon as it scrolls away, and an assistant
+--- message would be sent to the model and forwarded to bridged IM platforms.
+--- The notice record carries no `role`, so `get_request_messages` skips it.
 ---
---- Each listed id carries the session's title in parentheses. An id is a
---- timestamp, so the bare id answers "which session is allowed" with a string
---- nobody can recognise; the title is the only human-readable handle a session
---- has. An untitled session keeps the bare id instead of an empty `()`.
+--- The listing is multi-line - a header followed by one `- title (id)` line
+--- per allowed session - and granting an id answers with the same kind of
+--- notice naming what was added, so the confirmation survives scrolling.
 M._builtin_session_allow = {
   name = 'session-allow',
   description = 'Allow a session to access this session (e.g. /session-allow 2024-01-15-10-30-00)',
@@ -839,25 +857,20 @@ M._builtin_session_allow = {
 
     if id == '' or id == 'status' then
       -- Notice-type: the whitelist listing is the answer itself, so it is
-      -- stored as a UI-only notice line (visible in the result window,
+      -- stored as a UI-only notice (visible in the result window,
       -- `GET /messages` and `@get_history`, never sent to the model).
       local list = sessions.get_session_allowed_sessions(ctx.session) or {}
       local text
       if #list == 0 then
         text = 'Session access whitelist is empty. Add with /session-allow <session-id>'
       else
-        local entries = {}
+        -- One entry per line: a comma-joined single line stops being readable
+        -- as soon as the titles are added to the ids.
+        local lines = { 'Allowed sessions:' }
         for _, allowed in ipairs(list) do
-          local title = vim.trim(sessions.get_session_title(allowed) or '')
-          -- Newlines would break the one-line notice layout; the title is
-          -- free-form user input.
-          title = title:gsub('[\r\n]+', ' ')
-          table.insert(
-            entries,
-            title ~= '' and (allowed .. ' (' .. title .. ')') or allowed
-          )
+          table.insert(lines, '- ' .. allowed_session_label(sessions, allowed))
         end
-        text = 'Allowed sessions: ' .. table.concat(entries, ', ')
+        text = table.concat(lines, '\n')
       end
       require('chat.sessions.notices').append(ctx.session, text)
       -- nil: the notice record above already displays it, so dispatch_skill
@@ -878,10 +891,15 @@ M._builtin_session_allow = {
 
     local already = sessions.is_session_allowed(ctx.session, id)
     sessions.allow_session_access(ctx.session, id)
-    if already then
-      return M.notify(ctx, 'Session already allowed: ' .. id)
-    end
-    return M.notify(ctx, 'Session allowed: ' .. id)
+    -- Notice-type, not a receipt: the confirmation belongs next to the listing
+    -- it changes, so it has to survive the popup scrolling away.
+    require('chat.sessions.notices').append(
+      ctx.session,
+      (already and 'Session already allowed: ' or 'Session allowed: ')
+        .. allowed_session_label(sessions, id)
+    )
+    -- nil: the notice record above is the display.
+    return nil
   end,
 }
 

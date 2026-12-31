@@ -563,7 +563,7 @@ chat.nvim includes a built-in skill system that lets you type `/name [args]` in 
 | `/cwd <path>`     | Change working directory                             |
 | `/pin`            | Toggle pin status of current session                 |
 | `/title [text]`   | Set session title (shows input UI if no text given)  |
-| `/session-allow [session-id]` | Allow another session to read this one and send messages into it; with no argument (or `status`) appends the current whitelist as a notice line, each id followed by the session title |
+| `/session-allow [session-id]` | Allow another session to read this one and send messages into it; the grant is confirmed by a notice line, and with no argument (or `status`) the current whitelist is appended as a notice listing, one `- title (id)` entry per line |
 | `/image <path> [caption]` | Send a local image to the model (see [Images](#images)) |
 | `/retry`          | Retry last request                                   |
 | `/restart`        | Restart Neovim via `:restart` (Neovim 0.12+); refused only while a request is in flight |
@@ -777,7 +777,8 @@ The handler can return:
 >   string or `ChatSkillResult`; this *is* appended and forwarded.
 > - **State-type** → `return skills.notify(ctx, ...)`, which appends nothing
 >   for every origin.
-> - **Notice-type** (`/session-allow` with no argument or `status`) →
+> - **Notice-type** (`/session-allow`: the whitelist listing and the grant
+>   confirmation) →
 >   `require('chat.sessions.notices').append(ctx.session, text)`. The answer
 >   itself is the information the user asked for, so it becomes a `notice`
 >   record: stored in the history, rendered in the result window, returned by
@@ -931,14 +932,27 @@ cannot grant itself access. Self-access is refused, and the current session
 never appears in the accessible list.
 
 `/session-allow` with no argument (or `status`) appends the listing to the
-session as a **notice** line — a UI-only record with no `role`. Each id is
-followed by the session title in parentheses (omitted for an untitled
-session), because a bare id is a timestamp that says nothing about which
-session it is. It stays readable in the result window and through
-`GET /messages` / `@get_history` (`kind = "notice"`), while
+session as a **notice** record — a UI-only message with no `role`, one entry
+per line:
+
+```text
+Allowed sessions:
+- Fix the API refactor (2026-07-17-07-49-19)
+- 聊天会话 (2026-07-18-09-12-30)
+```
+
+The session title leads each line and the id follows in parentheses (bare id
+for an untitled session), because a bare id is a timestamp that says nothing
+about which session it is. The listing stays readable in the result window and
+through `GET /messages` / `@get_history` (`kind = "notice"`), while
 `get_request_messages` skips it, so the model never sees the whitelist and the
-turn is not billed for it. Granting an id is a state change and answers with a
-transient receipt popup instead.
+turn is not billed for it.
+
+Granting an id answers the same way — a notice record reading
+`Session allowed: Fix the API refactor (2026-07-17-07-49-19)` (or
+`Session already allowed: ...` when the id was listed already) — so the
+confirmation sits next to the listing it changed instead of vanishing with a
+popup. Refusals (self-access, unknown session) remain transient receipts.
 
 `@send_message_to_session` checks the **target** session's whitelist before
 queueing the message, so a session that has not opted in refuses the message.
