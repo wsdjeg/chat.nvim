@@ -62,9 +62,11 @@ function TestSkillsSessionAllow:tearDown()
 end
 
 --- @param id string
-local function add_session(id)
+--- @param title? string
+local function add_session(id, title)
   storage.sessions[id] = {
     id = id,
+    title = title,
     messages = {},
     provider = 'p',
     model = 'm',
@@ -237,6 +239,70 @@ function TestSkillsSessionAllow:testNoticeIsAppendedForRemoteOrigins()
   lu.assertEquals(1, #notices)
   lu.assertStrContains(notices[1].notice, 'Allowed sessions: target')
   lu.assertEquals(0, #self.notified)
+end
+
+function TestSkillsSessionAllow:testListingCarriesSessionTitle()
+  -- An id is a timestamp nobody can recognise: the title is the only handle
+  -- the user has, so the listing names it next to the id.
+  add_session('current')
+  add_session('target', 'Fix the API refactor')
+  sessions.allow_session_access('current', 'target')
+
+  skills._builtin_session_allow.handler('', {
+    session = 'current',
+    origin = 'local',
+  })
+  local notices = self:noticesOf('current')
+  lu.assertEquals(1, #notices)
+  lu.assertEquals(
+    'Allowed sessions: target (Fix the API refactor)',
+    notices[1].notice
+  )
+end
+
+function TestSkillsSessionAllow:testListingSkipsTitleForUntitledSession()
+  -- Untitled sessions must not render an empty "()" - the bare id says
+  -- everything there is to say.
+  add_session('current')
+  add_session('target', '')
+  sessions.allow_session_access('current', 'target')
+
+  skills._builtin_session_allow.handler('status', {
+    session = 'current',
+    origin = 'local',
+  })
+  local notices = self:noticesOf('current')
+  lu.assertEquals('Allowed sessions: target', notices[1].notice)
+end
+
+function TestSkillsSessionAllow:testListingFlattensTitleNewlines()
+  -- A multi-line title (pasted text or a model-generated one) would split
+  -- the notice line, so it is folded onto one line first.
+  add_session('current')
+  add_session('target', '  line one\nline two  ')
+  sessions.allow_session_access('current', 'target')
+
+  skills._builtin_session_allow.handler('', {
+    session = 'current',
+    origin = 'local',
+  })
+  local notices = self:noticesOf('current')
+  lu.assertEquals('Allowed sessions: target (line one line two)', notices[1].notice)
+end
+
+function TestSkillsSessionAllow:testListingTitlesEveryAllowedSession()
+  add_session('current')
+  add_session('a', 'Alpha')
+  add_session('b', 'Beta')
+  sessions.allow_session_access('current', 'a')
+  sessions.allow_session_access('current', 'b')
+
+  skills._builtin_session_allow.handler('', {
+    session = 'current',
+    origin = 'local',
+  })
+  local notices = self:noticesOf('current')
+  lu.assertEquals('Allowed sessions: a (Alpha), b (Beta)', notices[1].notice)
 end
 
 function TestSkillsSessionAllow:testCompleteListsSessionIds()

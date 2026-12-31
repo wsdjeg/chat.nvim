@@ -563,7 +563,7 @@ chat.nvim includes a built-in skill system that lets you type `/name [args]` in 
 | `/cwd <path>`     | Change working directory                             |
 | `/pin`            | Toggle pin status of current session                 |
 | `/title [text]`   | Set session title (shows input UI if no text given)  |
-| `/session-allow [session-id]` | Allow another session to read this one and send messages into it; with no argument (or `status`) appends the current whitelist as a notice line |
+| `/session-allow [session-id]` | Allow another session to read this one and send messages into it; with no argument (or `status`) appends the current whitelist as a notice line, each id followed by the session title |
 | `/image <path> [caption]` | Send a local image to the model (see [Images](#images)) |
 | `/retry`          | Retry last request                                   |
 | `/restart`        | Restart Neovim via `:restart` (Neovim 0.12+); refused only while a request is in flight |
@@ -931,11 +931,14 @@ cannot grant itself access. Self-access is refused, and the current session
 never appears in the accessible list.
 
 `/session-allow` with no argument (or `status`) appends the listing to the
-session as a **notice** line — a UI-only record with no `role`. It stays
-readable in the result window and through `GET /messages` / `@get_history`
-(`kind = "notice"`), while `get_request_messages` skips it, so the model never
-sees the whitelist and the turn is not billed for it. Granting an id is a
-state change and answers with a transient receipt popup instead.
+session as a **notice** line — a UI-only record with no `role`. Each id is
+followed by the session title in parentheses (omitted for an untitled
+session), because a bare id is a timestamp that says nothing about which
+session it is. It stays readable in the result window and through
+`GET /messages` / `@get_history` (`kind = "notice"`), while
+`get_request_messages` skips it, so the model never sees the whitelist and the
+turn is not billed for it. Granting an id is a state change and answers with a
+transient receipt popup instead.
 
 `@send_message_to_session` checks the **target** session's whitelist before
 queueing the message, so a session that has not opted in refuses the message.

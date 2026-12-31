@@ -816,6 +816,11 @@ M._builtin_title = {
 --- it scrolls away, and an assistant message would be sent to the model and
 --- forwarded to bridged IM platforms. The notice record carries no `role`, so
 --- `get_request_messages` skips it.
+---
+--- Each listed id carries the session's title in parentheses. An id is a
+--- timestamp, so the bare id answers "which session is allowed" with a string
+--- nobody can recognise; the title is the only human-readable handle a session
+--- has. An untitled session keeps the bare id instead of an empty `()`.
 M._builtin_session_allow = {
   name = 'session-allow',
   description = 'Allow a session to access this session (e.g. /session-allow 2024-01-15-10-30-00)',
@@ -841,7 +846,18 @@ M._builtin_session_allow = {
       if #list == 0 then
         text = 'Session access whitelist is empty. Add with /session-allow <session-id>'
       else
-        text = 'Allowed sessions: ' .. table.concat(list, ', ')
+        local entries = {}
+        for _, allowed in ipairs(list) do
+          local title = vim.trim(sessions.get_session_title(allowed) or '')
+          -- Newlines would break the one-line notice layout; the title is
+          -- free-form user input.
+          title = title:gsub('[\r\n]+', ' ')
+          table.insert(
+            entries,
+            title ~= '' and (allowed .. ' (' .. title .. ')') or allowed
+          )
+        end
+        text = 'Allowed sessions: ' .. table.concat(entries, ', ')
       end
       require('chat.sessions.notices').append(ctx.session, text)
       -- nil: the notice record above already displays it, so dispatch_skill
