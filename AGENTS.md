@@ -132,6 +132,7 @@ Always run `@git_status` after `@git_push`.
 | New / changed **HTTP endpoint** | `lua/chat/http/routes.lua`, `docs/api/http.md` (Endpoint Details + Overview), `docs/api/index.md` (Endpoints list), `doc/chat.txt` (`8. HTTP API`) |
 | New / changed **IM integration** | `lua/chat/integrations/<name>.lua`, `docs/integrations/<name>.md`, `docs/integrations/index.md` (Supported Platforms + Comparison + Configuration), `doc/chat.txt` (`10. IM Integration`), `README.md` + `docs/index.md` (platform count/list) |
 | Changed **keybinding** | `docs/usage/index.md` (Key Bindings), `doc/chat.txt` (`5.6 Key Bindings`), `README.md` (Key Binding table) |
+| Changed **crawl policy / site plumbing** | `docs/robots.txt` (hand-written whitelist), `docs/_includes/head_custom.html` (feed + sitemap discovery links); never add `docs/sitemap.xml` or `docs/feed.xml` (see 5.3) |
 
 ### 5.2 Counts That Must Stay in Sync
 
@@ -179,6 +180,10 @@ Where each count lives:
   Then `## Usage`, `## Examples`, `## Parameters`, `## Notes` — match the sibling pages.
 - **`doc/chat.txt`** is hand-maintained vim help: 78-column wrap, `*tags*` right-aligned on the heading line, tables as `| ... |`, examples wrapped in `>` / `<`. Update `CONTENTS` when adding a section.
 - **Tool descriptions** (`lua/chat/tools/*.lua`) are prompt text for the model, not user docs: terse there, long form in `docs/tools/<name>.md`.
+- **Site plumbing** (`docs/` is a Jekyll 4 site on Cloudflare Pages, `url: https://nvim.chat`, `baseurl: ""`):
+  - `docs/robots.txt` is hand-written, no front matter: whitelist policy — search engines and link-preview bots `Allow: /`, AI training crawlers (`GPTBot`, `CCBot`, `ClaudeBot`, `Google-Extended`, ...) and `User-agent: *` `Disallow: /`. robots.txt matches UA by substring, so `Googlebot` already covers `Googlebot-Image`/`-News`/`-Video`.
+  - `docs/sitemap.xml` and `docs/feed.xml` are **generated** by `jekyll-sitemap` and `jekyll-feed`. Never add them as pages: both generators check `file_exists?()` on the source and would skip their own output, and the site has no `_posts` for a hand-written feed to list.
+  - Discovery links live in `docs/_includes/head_custom.html` (just-the-docs overrides `head.html` to include it): `rel="alternate"` with `application/atom+xml` (the generated feed is Atom, not RSS) plus `rel="sitemap"`.
 
 ### 5.4 Verification Pass
 

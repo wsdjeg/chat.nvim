@@ -1,0 +1,56 @@
+# robots.txt — https://nvim.chat
+# Whitelist policy: only the search engines and link-preview services listed
+# below may crawl the site. Everything else — AI training crawlers included —
+# is denied.
+#
+# robots.txt matches User-agent by substring, so the Googlebot group already
+# covers Googlebot-Image / Googlebot-News / Googlebot-Video and needs no extra
+# entry. `Sogou web spider` is Sogou's real UA string, not a truncation.
+# Google-Extended and Applebot-Extended are virtual UAs: they control AI
+# training use only, so they stay denied even though Googlebot/Applebot may
+# index the pages.
+
+# ── Search engines ──
+User-agent: Googlebot
+User-agent: Bingbot
+User-agent: Baiduspider
+User-agent: Slurp
+User-agent: DuckDuckBot
+User-agent: Sogou web spider
+User-agent: YandexBot
+User-agent: Applebot
+User-agent: 360Spider
+User-agent: HaosouSpider
+User-agent: Yeti
+User-agent: SeznamBot
+Allow: /
+
+# ── Social / IM link previews ──
+User-agent: Twitterbot
+User-agent: facebookexternalhit
+User-agent: LinkedInBot
+User-agent: Pinterest
+User-agent: TelegramBot
+User-agent: WhatsApp
+User-agent: Discordbot
+User-agent: Slackbot
+Allow: /
+
+# ── AI training / LLM crawling: denied on purpose ──
+User-agent: GPTBot
+User-agent: CCBot
+User-agent: ClaudeBot
+User-agent: Anthropic-ai
+User-agent: PerplexityBot
+User-agent: Amazonbot
+User-agent: Bytespider
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+Disallow: /
+
+# ── Every other crawler ──
+User-agent: *
+Disallow: /
+
+Sitemap: https://nvim.chat/sitemap.xml
+

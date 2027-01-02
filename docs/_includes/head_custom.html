@@ -1,0 +1,8 @@
+<!-- Feed and sitemap discovery. Both files are produced by plugins, not by
+     hand-written templates: jekyll-feed writes /feed.xml (Atom) and
+     jekyll-sitemap writes /sitemap.xml. Adding either as a page under docs/
+     would make the plugin skip its own output via file_exists?(), so only the
+     discovery links belong here. -->
+<link rel="alternate" type="application/atom+xml" title="{{ site.title | escape }}" href="{{ '/feed.xml' | absolute_url }}">
+<link rel="sitemap" type="application/xml" href="{{ '/sitemap.xml' | absolute_url }}">
+
